@@ -1,12 +1,10 @@
 import { Bot, Check, Copy, Link2, Play, Shuffle, Users } from 'lucide-react';
 import { useState } from 'react';
 import { COLOR_THEME } from '../game/boardGeometry';
-import { createShowcaseTokens } from '../game/ludoEngine';
 import { CLOCKWISE_COLORS } from '../game/presets';
 import type { AiDifficulty, GameMode, PlayerColor } from '../game/types';
 import { buildInviteUrl, generateRoomCode, sanitizeRoomCode } from '../multiplayer/roomTransport';
 import type { UserProfile } from '../profile/profileStore';
-import { LudoBoard } from './LudoBoard';
 import { PlayPalLogo } from './PlayPalLogo';
 import { ProfileButton } from './ProfileButton';
 
@@ -30,8 +28,6 @@ interface TitleHubProps {
   profile: UserProfile | null;
   onOpenProfile: () => void;
 }
-
-const SHOWCASE_TOKENS = createShowcaseTokens();
 
 export function TitleHub({
   mode,
@@ -75,13 +71,13 @@ export function TitleHub({
   };
 
   return (
-    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col justify-between items-center px-4 py-5 sm:px-6 lg:px-10">
+    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col justify-center items-center px-4 py-6 sm:px-6 lg:px-10">
       {profile && (
-        <div className="w-full max-w-[1160px] flex justify-end mb-2 sm:mb-0 sm:absolute sm:top-5 sm:right-6 sm:w-auto z-20">
+        <div className="w-full max-w-[960px] flex justify-end mb-2 sm:mb-0 sm:absolute sm:top-5 sm:right-6 sm:w-auto z-20">
           <ProfileButton profile={profile} onClick={onOpenProfile} />
         </div>
       )}
-      <div className="w-full max-w-[1160px] flex flex-col gap-6 sm:gap-7">
+      <div className="w-full max-w-[540px] flex flex-col items-center gap-6 sm:gap-7">
         {/* Centered Top Brand Header */}
         <header className="w-full flex items-center justify-center pt-1">
           <button
@@ -94,10 +90,8 @@ export function TitleHub({
           </button>
         </header>
 
-        {/* Asymmetric Hero Showcase: Left Controls + Right Live Ludo Board Centerpiece */}
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,480px)] gap-8 lg:gap-12 items-center">
-          {/* Left: Match Setup */}
-          <div className="flex flex-col gap-4 max-w-[540px] w-full mx-auto lg:mx-0">
+        {/* Centered Match Setup */}
+        <div className="flex flex-col gap-4 w-full">
             {/* Launch Panel */}
             <div className="player-card-frame rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
               {/* Mode Tabs */}
@@ -333,25 +327,14 @@ export function TitleHub({
               </button>
             </div>
 
-            <div className="text-xs text-blue-100/80 flex items-center justify-center lg:justify-start gap-2 flex-wrap">
-              <span>Space to roll</span>
-              <span aria-hidden="true">·</span>
-              <span>Click pin to move</span>
-              <span aria-hidden="true">·</span>
-              <span>P to pause</span>
-              <span aria-hidden="true">·</span>
-              <span>M to mute</span>
-            </div>
-          </div>
-
-          {/* Right: Live Centerpiece Ludo Board matching the screenshot */}
-          <div className="w-full max-w-[460px] mx-auto lg:max-w-none pointer-events-none select-none">
-            <LudoBoard
-              tokens={SHOWCASE_TOKENS}
-              movableTokenIds={[]}
-              onTokenClick={() => {}}
-              interactive={false}
-            />
+          <div className="text-xs text-blue-100/80 flex items-center justify-center gap-2 flex-wrap">
+            <span>Space to roll</span>
+            <span aria-hidden="true">·</span>
+            <span>Click pin to move</span>
+            <span aria-hidden="true">·</span>
+            <span>P to pause</span>
+            <span aria-hidden="true">·</span>
+            <span>M to mute</span>
           </div>
         </div>
       </div>

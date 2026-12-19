@@ -1,8 +1,6 @@
-import { Play } from 'lucide-react';
-import { createShowcaseTokens } from '../game/ludoEngine';
+import { Dices, Play } from 'lucide-react';
 import { ARCADE_GAMES, type ArcadeGameTile } from '../game/presets';
 import type { UserProfile } from '../profile/profileStore';
-import { LudoBoard } from './LudoBoard';
 import { PlayPalLogo } from './PlayPalLogo';
 import { ProfileButton } from './ProfileButton';
 
@@ -12,18 +10,14 @@ interface LandingPageProps {
   onOpenGame: (route: string) => void;
 }
 
-const SHOWCASE_TOKENS = createShowcaseTokens();
-
 function GameCardArt({ gameId }: { gameId: string }) {
   if (gameId === 'ludo') {
     return (
-      <div className="w-full max-w-[240px] mx-auto pointer-events-none select-none transition-transform duration-200 group-hover:scale-[1.03]">
-        <LudoBoard
-          tokens={SHOWCASE_TOKENS}
-          movableTokenIds={[]}
-          onTokenClick={() => {}}
-          interactive={false}
-        />
+      <div
+        className="w-24 h-24 rounded-3xl bg-[#052654] border-2 border-amber-300/60 flex items-center justify-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_8px_20px_rgba(0,0,0,0.3)] transition-transform duration-200 group-hover:scale-105"
+        aria-hidden="true"
+      >
+        <Dices className="w-12 h-12 text-amber-300" />
       </div>
     );
   }

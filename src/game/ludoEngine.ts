@@ -78,34 +78,6 @@ export function createInitialGameState(players: PlayerConfig[]): LudoGameState {
   };
 }
 
-/**
- * Creates a lively showcase board state for the title screen preview matching the reference screenshot.
- */
-export function createShowcaseTokens(): TokenState[] {
-  return [
-    // Blue: 3 in base, 1 advanced near red arm
-    { id: 'blue-0', color: 'blue', index: 0, progress: -1 },
-    { id: 'blue-1', color: 'blue', index: 1, progress: -1 },
-    { id: 'blue-2', color: 'blue', index: 2, progress: -1 },
-    { id: 'blue-3', color: 'blue', index: 3, progress: 12 },
-    // Red: 3 in base, 1 descending near home
-    { id: 'red-0', color: 'red', index: 0, progress: -1 },
-    { id: 'red-1', color: 'red', index: 1, progress: -1 },
-    { id: 'red-2', color: 'red', index: 2, progress: -1 },
-    { id: 'red-3', color: 'red', index: 3, progress: 4 },
-    // Yellow: 3 in base, 1 sitting safely on top star square (6,2)
-    { id: 'yellow-0', color: 'yellow', index: 0, progress: -1 },
-    { id: 'yellow-1', color: 'yellow', index: 1, progress: -1 },
-    { id: 'yellow-2', color: 'yellow', index: 2, progress: -1 },
-    { id: 'yellow-3', color: 'yellow', index: 3, progress: 21 },
-    // Green: 4 in base
-    { id: 'green-0', color: 'green', index: 0, progress: -1 },
-    { id: 'green-1', color: 'green', index: 1, progress: -1 },
-    { id: 'green-2', color: 'green', index: 2, progress: -1 },
-    { id: 'green-3', color: 'green', index: 3, progress: -1 },
-  ];
-}
-
 export function getActivePlayer(state: LudoGameState): PlayerConfig {
   return state.players[state.activePlayerIndex];
 }

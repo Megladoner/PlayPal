@@ -1,0 +1,751 @@
+import {
+  HelpCircle,
+  MessageSquare,
+  Pause,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { soundEngine } from './audio/soundEngine';
+import { ChatDrawer } from './components/ChatDrawer';
+import { LudoBoard } from './components/LudoBoard';
+import { PauseModal, RulesModal, VictoryModal } from './components/Modals';
+import { PlayerCard } from './components/PlayerCard';
+import { TitleHub } from './components/TitleHub';
+import { COLOR_THEME, getTokenBoardPosition } from './game/boardGeometry';
+import {
+  applyDiceRoll,
+  applyTokenMove,
+  chooseAiMove,
+  createInitialGameState,
+  getActivePlayer,
+  getAutoMoveTokenId,
+  getFinishedCount,
+  rollDiceValue,
+} from './game/ludoEngine';
+import { buildPlayersForMatch } from './game/presets';
+import type {
+  AiDifficulty,
+  AppScreen,
+  ChatMessage,
+  GameMode,
+  LudoGameState,
+  PlayerColor,
+  RoomSyncEnvelope,
+} from './game/types';
+import {
+  generateRoomCode,
+  RoomTransport,
+  sanitizeRoomCode,
+  type TransportMode,
+} from './multiplayer/roomTransport';
+
+const DICE_ROLL_DURATION_MS = 680;
+const HOP_STEP_MS = 220;
+const AUTO_MOVE_DELAY_MS = 280;
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function getQueryDefaults(): { autostart: boolean; roomFromUrl: string } {
+  if (typeof window === 'undefined') {
+    return { autostart: false, roomFromUrl: '' };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const autostart = params.get('autostart') === '1';
+  const roomFromUrl = sanitizeRoomCode(params.get('room') ?? '');
+  return { autostart, roomFromUrl };
+}
+
+export default function App() {
+  const queryDefaults = useMemo(() => getQueryDefaults(), []);
+  const peerIdRef = useRef<string>(makeId('peer'));
+
+  const [screen, setScreen] = useState<AppScreen>(queryDefaults.autostart ? 'playing' : 'title');
+  const [mode, setMode] = useState<GameMode>(queryDefaults.roomFromUrl ? 'room' : 'computer');
+  const [playerCount, setPlayerCount] = useState<2 | 3 | 4>(4);
+  const [difficulty, setDifficulty] = useState<AiDifficulty>('medium');
+  const [preferredColor, setPreferredColor] = useState<PlayerColor>('blue');
+  const [playerName, setPlayerName] = useState<string>('You');
+  const [roomCode, setRoomCode] = useState<string>(queryDefaults.roomFromUrl || '');
+  const [transportMode, setTransportMode] = useState<TransportMode>('offline');
+
+  const [gameState, setGameState] = useState<LudoGameState>(() =>
+    createInitialGameState(buildPlayersForMatch('computer', 4, 'You', { preferredColor: 'blue' })),
+  );
+  const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
+  const [chatOpen, setChatOpen] = useState<boolean>(false);
+  const [rulesOpen, setRulesOpen] = useState<boolean>(false);
+  const [unreadChat, setUnreadChat] = useState<number>(0);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [speechBubbles, setSpeechBubbles] = useState<Partial<Record<PlayerColor, string>>>({});
+  const [rollTrigger, setRollTrigger] = useState<number>(0);
+  const [lastDiceByColor, setLastDiceByColor] = useState<Record<PlayerColor, number>>({
+    blue: 1,
+    red: 1,
+    green: 1,
+    yellow: 1,
+  });
+  const [captureShake, setCaptureShake] = useState<boolean>(false);
+  const [burstEffect, setBurstEffect] = useState<{ x: number; y: number; color: string; id: number } | null>(null);
+  const [hoppingTokenId, setHoppingTokenId] = useState<string | null>(null);
+  const [hopTick, setHopTick] = useState<number>(0);
+
+  const timersRef = useRef<number[]>([]);
+  const bubbleTimersRef = useRef<Partial<Record<PlayerColor, number>>>({});
+  const transportRef = useRef<RoomTransport | null>(null);
+  const rolledLocallyRef = useRef<boolean>(false);
+  const stateRef = useRef<LudoGameState>(gameState);
+  stateRef.current = gameState;
+
+  const scheduleTimeout = useCallback((fn: () => void, ms: number): number => {
+    const id = window.setTimeout(() => {
+      timersRef.current = timersRef.current.filter((t) => t !== id);
+      fn();
+    }, ms);
+    timersRef.current.push(id);
+    return id;
+  }, []);
+
+  const cancelTimeout = useCallback((id: number) => {
+    window.clearTimeout(id);
+    timersRef.current = timersRef.current.filter((t) => t !== id);
+  }, []);
+
+  const clearScheduledTimers = useCallback(() => {
+    for (const id of timersRef.current) {
+      window.clearTimeout(id);
+    }
+    timersRef.current = [];
+  }, []);
+
+  // Sync document.body.dataset.state for accessibility & automated state inspection
+  useEffect(() => {
+    document.body.dataset.state = screen;
+  }, [screen]);
+
+  // Clear timers on unmount
+  useEffect(() => {
+    return () => {
+      clearScheduledTimers();
+      Object.values(bubbleTimersRef.current).forEach((t) => {
+        if (t !== undefined) window.clearTimeout(t);
+      });
+      transportRef.current?.close();
+    };
+  }, [clearScheduledTimers]);
+
+  const showSpeechBubble = useCallback((color: PlayerColor, text: string) => {
+    setSpeechBubbles((prev) => ({ ...prev, [color]: text }));
+    const existing = bubbleTimersRef.current[color];
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+    }
+    bubbleTimersRef.current[color] = window.setTimeout(() => {
+      setSpeechBubbles((prev) => {
+        const next = { ...prev };
+        delete next[color];
+        return next;
+      });
+    }, 3200);
+  }, []);
+
+  const pushChatMessage = useCallback(
+    (msg: ChatMessage, broadcast = true) => {
+      setMessages((prev) => [...prev.slice(-60), msg]);
+      if (msg.senderColor !== 'system') {
+        showSpeechBubble(msg.senderColor, msg.text);
+        soundEngine.playChatPop();
+        if (!chatOpen) {
+          setUnreadChat((c) => c + 1);
+        }
+      }
+      if (broadcast && transportRef.current) {
+        transportRef.current.send('chat', msg);
+      }
+    },
+    [chatOpen, showSpeechBubble],
+  );
+
+  // Room Transport lifecycle for real-time cross-tab / Cloudflare Worker sync
+  useEffect(() => {
+    if (mode !== 'room' || !roomCode || screen === 'title') {
+      transportRef.current?.close();
+      transportRef.current = null;
+      return;
+    }
+
+    const transport = new RoomTransport({
+      roomCode,
+      senderId: peerIdRef.current,
+      onStatusChange: (nextMode) => {
+        setTransportMode(nextMode);
+      },
+      onMessage: (envelope: RoomSyncEnvelope) => {
+        if (envelope.type === 'chat') {
+          const incoming = envelope.payload as ChatMessage;
+          setMessages((prev) => [...prev.slice(-60), incoming]);
+          if (incoming.senderColor !== 'system') {
+            showSpeechBubble(incoming.senderColor, incoming.text);
+            soundEngine.playChatPop();
+          }
+        } else if (envelope.type === 'game_state') {
+          const incomingState = envelope.payload as LudoGameState;
+          if (incomingState && Array.isArray(incomingState.players)) {
+            rolledLocallyRef.current = false;
+            stateRef.current = incomingState;
+            setGameState(incomingState);
+            if (incomingState.turnPhase === 'finished') {
+              setScreen('gameover');
+            }
+          }
+        } else if (envelope.type === 'request_sync') {
+          transport.send('game_state', stateRef.current);
+        }
+      },
+    });
+
+    transportRef.current = transport;
+    transport.send('request_sync', { name: playerName });
+
+    return () => {
+      transport.close();
+      if (transportRef.current === transport) {
+        transportRef.current = null;
+      }
+    };
+  }, [mode, playerName, roomCode, screen, showSpeechBubble]);
+
+  const broadcastStateIfRoom = useCallback((next: LudoGameState) => {
+    if (transportRef.current) {
+      transportRef.current.send('game_state', next);
+    }
+  }, []);
+
+  const startNewMatch = useCallback(
+    (overrideRoomCode?: string) => {
+      soundEngine.unlock();
+      soundEngine.playButtonClick();
+      clearScheduledTimers();
+
+      const resolvedRoom = mode === 'room' ? overrideRoomCode || roomCode || generateRoomCode(6) : '';
+      if (mode === 'room') {
+        setRoomCode(resolvedRoom);
+      }
+
+      const players = buildPlayersForMatch(mode, playerCount, playerName, {
+        preferredColor,
+      });
+      const initial = createInitialGameState(players);
+      rolledLocallyRef.current = false;
+      stateRef.current = initial;
+      setGameState(initial);
+      setMessages(
+        mode === 'room'
+          ? [
+              {
+                id: makeId('sys'),
+                senderName: 'System',
+                senderColor: 'system',
+                text: `Room ${resolvedRoom} ready. Share the invite link to play together.`,
+                timestamp: Date.now(),
+              },
+            ]
+          : [],
+      );
+      setUnreadChat(0);
+      setSpeechBubbles({});
+      setLastDiceByColor({ blue: 1, red: 1, green: 1, yellow: 1 });
+      setCaptureShake(false);
+      setBurstEffect(null);
+      setHoppingTokenId(null);
+      setScreen('playing');
+      broadcastStateIfRoom(initial);
+    },
+    [broadcastStateIfRoom, clearScheduledTimers, mode, playerCount, playerName, preferredColor, roomCode],
+  );
+
+  // Trigger a tactile 3D dice roll with realistic sound effects
+  const triggerRoll = useCallback(() => {
+    const current = stateRef.current;
+    if (screen !== 'playing' || current.turnPhase !== 'await_roll') return;
+
+    soundEngine.unlock();
+    const rolledValue = rollDiceValue();
+    const rollerColor = getActivePlayer(current).color;
+    setRollTrigger((n) => n + 1);
+    setLastDiceByColor((prev) => ({ ...prev, [rollerColor]: rolledValue }));
+    soundEngine.playDiceRoll();
+
+    rolledLocallyRef.current = true;
+    const rollingState: LudoGameState = {
+      ...current,
+      turnPhase: 'rolling',
+      diceValue: rolledValue,
+    };
+    stateRef.current = rollingState;
+    setGameState(rollingState);
+
+    scheduleTimeout(() => {
+      soundEngine.playDiceLand(rolledValue);
+      const latest = stateRef.current;
+      if (latest.turnPhase !== 'rolling') return;
+
+      const resolved = applyDiceRoll(latest, rolledValue);
+      if (resolved.lastRollWasForfeited) {
+        soundEngine.playForfeit();
+      }
+      stateRef.current = resolved;
+      setGameState(resolved);
+      broadcastStateIfRoom(resolved);
+    }, DICE_ROLL_DURATION_MS);
+  }, [broadcastStateIfRoom, scheduleTimeout, screen]);
+
+  // Execute a token move with step-by-step hop animations and event audio
+  const executeMove = useCallback(
+    (tokenId: string) => {
+      const current = stateRef.current;
+      if (screen !== 'playing' || current.turnPhase !== 'await_move') return;
+      if (!current.movableTokenIds.includes(tokenId)) return;
+
+      soundEngine.unlock();
+      const result = applyTokenMove(current, tokenId);
+      const tokenColor = result.nextState.tokens.find((t) => t.id === tokenId)?.color ?? 'blue';
+      const tokenIdx = result.nextState.tokens.find((t) => t.id === tokenId)?.index ?? 0;
+
+      // Mark phase as moving synchronously to prevent duplicate triggers
+      const movingState: LudoGameState = {
+        ...current,
+        turnPhase: 'moving',
+        movableTokenIds: [],
+      };
+      stateRef.current = movingState;
+      setGameState(movingState);
+
+      const steps = result.pathSteps;
+      steps.forEach((stepProgress, idx) => {
+        scheduleTimeout(() => {
+          soundEngine.playTokenHop(idx);
+          setHoppingTokenId(tokenId);
+          setHopTick((tick) => tick + 1);
+          setGameState((prev) => ({
+            ...prev,
+            tokens: prev.tokens.map((t) => (t.id === tokenId ? { ...t, progress: stepProgress } : t)),
+          }));
+        }, idx * HOP_STEP_MS);
+      });
+
+      const settleDelay = Math.max(steps.length * HOP_STEP_MS + 90, 260);
+      scheduleTimeout(() => {
+        setHoppingTokenId(null);
+        const landPos = getTokenBoardPosition(tokenColor, tokenIdx, result.toProgress);
+        const triggerBurst = (color: string) => {
+          const effectId = Date.now() + Math.random();
+          setBurstEffect({ x: landPos.x, y: landPos.y, color, id: effectId });
+          scheduleTimeout(() => {
+            setBurstEffect((prev) => (prev?.id === effectId ? null : prev));
+          }, 500);
+        };
+
+        if (result.gameEnded) {
+          soundEngine.playVictory();
+          triggerBurst('#facc15');
+        } else if (result.capturedTokenIds.length > 0) {
+          soundEngine.playCapture();
+          setCaptureShake(true);
+          triggerBurst('#ef4444');
+          scheduleTimeout(() => setCaptureShake(false), 360);
+        } else if (result.reachedHome) {
+          soundEngine.playHomeArrival();
+          triggerBurst('#4ade80');
+        } else if (result.fromProgress === -1) {
+          soundEngine.playUnlock();
+        } else if (result.landedOnSafe) {
+          soundEngine.playSafeStar();
+        }
+
+        stateRef.current = result.nextState;
+        setGameState(result.nextState);
+        broadcastStateIfRoom(result.nextState);
+
+        if (result.gameEnded) {
+          scheduleTimeout(() => setScreen('gameover'), 480);
+        }
+      }, settleDelay);
+    },
+    [broadcastStateIfRoom, scheduleTimeout, screen],
+  );
+
+  // Automatic AI Bot turn handling
+  useEffect(() => {
+    if (screen !== 'playing' || rulesOpen) return;
+    const active = getActivePlayer(gameState);
+    if (!active || !active.isBot) return;
+
+    if (gameState.turnPhase === 'await_roll') {
+      const id = scheduleTimeout(() => triggerRoll(), 680);
+      return () => cancelTimeout(id);
+    }
+
+    if (gameState.turnPhase === 'await_move') {
+      const choice = chooseAiMove(gameState, difficulty);
+      if (choice) {
+        const id = scheduleTimeout(() => executeMove(choice), 540);
+        return () => cancelTimeout(id);
+      }
+    }
+  }, [cancelTimeout, difficulty, executeMove, gameState, rulesOpen, scheduleTimeout, screen, triggerRoll]);
+
+  // Smart automatic move execution when a player has exactly one eligible playable token
+  const activePlayer = getActivePlayer(gameState);
+  const autoMoveTokenId = useMemo(
+    () => (activePlayer.isBot ? null : getAutoMoveTokenId(gameState)),
+    [activePlayer.isBot, gameState],
+  );
+
+  useEffect(() => {
+    if (screen !== 'playing' || rulesOpen) return;
+    if (!autoMoveTokenId) return;
+    if (mode === 'room' && !rolledLocallyRef.current) return;
+
+    const id = scheduleTimeout(() => {
+      executeMove(autoMoveTokenId);
+    }, AUTO_MOVE_DELAY_MS);
+    return () => cancelTimeout(id);
+  }, [autoMoveTokenId, cancelTimeout, executeMove, mode, rulesOpen, scheduleTimeout, screen]);
+
+  // Global keyboard shortcuts (Enter/Space on Title, Space to roll, P/Esc pause, M mute)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      if (isTyping) return;
+
+      if (screen === 'title' && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        startNewMatch();
+        return;
+      }
+
+      if (e.key.toLowerCase() === 'm') {
+        const nextMuted = soundEngine.toggleMute();
+        setMuted(nextMuted);
+        return;
+      }
+
+      if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
+        if (chatOpen) {
+          setChatOpen(false);
+          return;
+        }
+        if (rulesOpen) {
+          setRulesOpen(false);
+          return;
+        }
+        if (screen === 'playing') {
+          setScreen('paused');
+        } else if (screen === 'paused') {
+          setScreen('playing');
+        }
+        return;
+      }
+
+      if (screen === 'playing' && e.key === ' ') {
+        const active = getActivePlayer(stateRef.current);
+        if (active && !active.isBot && stateRef.current.turnPhase === 'await_roll') {
+          e.preventDefault();
+          triggerRoll();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [chatOpen, rulesOpen, screen, startNewMatch, triggerRoll]);
+
+  const handleToggleMute = () => {
+    const nextMuted = soundEngine.toggleMute();
+    setMuted(nextMuted);
+  };
+
+  const handleOpenChat = () => {
+    setChatOpen((open) => {
+      const next = !open;
+      if (next) setUnreadChat(0);
+      return next;
+    });
+  };
+
+  const handleSendChat = (text: string, isReaction = false) => {
+    const active = getActivePlayer(gameState);
+    const localSender =
+      mode === 'local'
+        ? active
+        : gameState.players.find((p) => !p.isBot) ?? gameState.players[0];
+
+    pushChatMessage({
+      id: makeId('msg'),
+      senderName: localSender.name,
+      senderColor: localSender.color,
+      text,
+      timestamp: Date.now(),
+      isReaction,
+    });
+  };
+
+  // Map colors to the 4 corner seats matching the attached screenshot:
+  // Top-Left: Blue | Top-Right: Red | Bottom-Left: Yellow | Bottom-Right: Green
+  const playerByColor = (color: PlayerColor) =>
+    gameState.players.find((p) => p.color === color);
+
+  const renderCornerCard = (color: PlayerColor, side: 'left' | 'right', compact = false) => {
+    const player = playerByColor(color);
+    if (!player) {
+      return <div className={compact ? 'flex-1' : 'hidden lg:block w-full max-w-[250px]'} aria-hidden="true" />;
+    }
+    const isActive = activePlayer.color === color && gameState.turnPhase !== 'finished';
+    const isRolling = isActive && gameState.turnPhase === 'rolling';
+    const canRoll = isActive && !player.isBot && gameState.turnPhase === 'await_roll';
+    const finishedCount = getFinishedCount(gameState, color);
+    const rankIdx = gameState.rankings.indexOf(color);
+    const rank = rankIdx >= 0 ? rankIdx + 1 : undefined;
+
+    return (
+      <PlayerCard
+        player={player}
+        side={side}
+        isActive={isActive}
+        isRolling={isRolling}
+        canRoll={canRoll}
+        diceValue={isActive ? gameState.diceValue : lastDiceByColor[color]}
+        rollTrigger={rollTrigger}
+        finishedCount={finishedCount}
+        rank={rank}
+        speechText={speechBubbles[color] ?? null}
+        onRoll={triggerRoll}
+        compact={compact}
+      />
+    );
+  };
+
+  if (screen === 'title') {
+    return (
+      <TitleHub
+        mode={mode}
+        onModeChange={setMode}
+        playerCount={playerCount}
+        onPlayerCountChange={setPlayerCount}
+        difficulty={difficulty}
+        onDifficultyChange={setDifficulty}
+        preferredColor={preferredColor}
+        onPreferredColorChange={setPreferredColor}
+        playerName={playerName}
+        onPlayerNameChange={setPlayerName}
+        roomCode={roomCode}
+        onRoomCodeChange={setRoomCode}
+        onStartGame={startNewMatch}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`min-h-screen w-full ludo-arena-bg flex flex-col justify-between overflow-x-hidden transition-[padding] duration-200 ${
+        chatOpen ? 'lg:pr-[340px]' : ''
+      }`}
+    >
+      {/* Compact top utility strip */}
+      <div className="w-full px-3 sm:px-5 pt-2.5 pb-1 flex items-center justify-between gap-2 z-20">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              setScreen('paused');
+            }}
+            aria-label="Pause game"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-amber-400/70 text-white flex items-center justify-center shadow-md transition-colors cursor-pointer shrink-0"
+          >
+            <Pause className="w-4 h-4" />
+          </button>
+          <span
+            data-testid="turn-banner"
+            className="px-3 py-1.5 rounded-xl bg-[#062d61]/90 border border-white/15 text-xs sm:text-sm font-semibold text-white truncate max-w-[52vw] sm:max-w-[360px]"
+            aria-live="polite"
+          >
+            <span
+              className="inline-block w-2 h-2 rounded-full mr-2 align-middle"
+              style={{ backgroundColor: COLOR_THEME[activePlayer.color].primary }}
+              aria-hidden="true"
+            />
+            {gameState.lastEventMessage}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              setRulesOpen(true);
+            }}
+            aria-label="Game rules"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white flex items-center justify-center shadow-md transition-colors cursor-pointer"
+          >
+            <HelpCircle className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              handleToggleMute();
+            }}
+            aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+            data-testid="mute-button"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white flex items-center justify-center shadow-md transition-colors cursor-pointer"
+          >
+            {muted ? <VolumeX className="w-4 h-4 text-rose-300" /> : <Volume2 className="w-4 h-4 text-emerald-300" />}
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              handleOpenChat();
+            }}
+            aria-label="Open chat"
+            data-testid="chat-button"
+            className="relative h-9 sm:h-10 px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-amber-400/75 text-white flex items-center gap-1.5 text-xs font-semibold shadow-md transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <MessageSquare className="w-4 h-4 text-amber-300" />
+            <span className="hidden sm:inline">Chat</span>
+            {unreadChat > 0 && (
+              <span className="ml-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
+                {unreadChat}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Main Arena: Desktop 3-column (left cards | square board | right cards), Mobile vertical (top 2 | board | bottom 2) */}
+      <main className="flex-1 w-full max-w-[1360px] mx-auto px-3 sm:px-6 py-2 sm:py-3 flex flex-col justify-center items-center">
+        {/* Mobile Top Row (Blue + Red) */}
+        <div className="w-full flex lg:hidden items-end justify-between gap-2.5 mb-3">
+          <div className="flex-1 flex justify-start">{renderCornerCard('blue', 'left', true)}</div>
+          <div className="flex-1 flex justify-end">{renderCornerCard('red', 'right', true)}</div>
+        </div>
+
+        {/* Desktop 3-Column Frame */}
+        <div
+          className={`w-full flex items-stretch justify-center ${
+            chatOpen ? 'gap-3 lg:gap-4' : 'gap-4 lg:gap-8'
+          }`}
+        >
+          {/* Left Side Cards (Blue top-left, Yellow bottom-left) */}
+          <div
+            className={`hidden lg:flex flex-col justify-between items-start py-2 shrink-0 min-w-0 transition-all duration-200 ${
+              chatOpen ? 'w-[205px] xl:w-[235px]' : 'w-[235px] xl:w-[250px]'
+            }`}
+          >
+            {renderCornerCard('blue', 'left', false)}
+            {renderCornerCard('yellow', 'left', false)}
+          </div>
+
+          {/* Center 15×15 Ludo Board */}
+          <div className="flex-1 min-w-0 max-w-[min(92vw,74vh,640px)] flex items-center justify-center">
+            <LudoBoard
+              tokens={gameState.tokens}
+              movableTokenIds={activePlayer.isBot ? [] : gameState.movableTokenIds}
+              activeColor={activePlayer.color}
+              onTokenClick={executeMove}
+              captureShake={captureShake}
+              burstEffect={burstEffect}
+              hoppingTokenId={hoppingTokenId}
+              hopTick={hopTick}
+            />
+          </div>
+
+          {/* Right Side Cards (Red top-right, Green bottom-right) */}
+          <div
+            className={`hidden lg:flex flex-col justify-between items-end py-2 shrink-0 min-w-0 transition-all duration-200 ${
+              chatOpen ? 'w-[205px] xl:w-[235px]' : 'w-[235px] xl:w-[250px]'
+            }`}
+          >
+            {renderCornerCard('red', 'right', false)}
+            {renderCornerCard('green', 'right', false)}
+          </div>
+        </div>
+
+        {/* Mobile Bottom Row (Yellow + Green) */}
+        <div className="w-full flex lg:hidden items-start justify-between gap-2.5 mt-3">
+          <div className="flex-1 flex justify-start">{renderCornerCard('yellow', 'left', true)}</div>
+          <div className="flex-1 flex justify-end">{renderCornerCard('green', 'right', true)}</div>
+        </div>
+      </main>
+
+      {/* Subtle bottom safe margin hint */}
+      <footer className="w-full px-4 pb-2.5 pt-1 text-center text-[11px] text-blue-100/80 flex items-center justify-center gap-x-2 gap-y-0.5 flex-wrap">
+        <span className="whitespace-nowrap">
+          {mode === 'room' && roomCode
+            ? `Room ${roomCode}`
+            : mode === 'local'
+              ? 'Local Pass & Play'
+              : `Vs AI (${difficulty})`}
+        </span>
+        <span aria-hidden="true">·</span>
+        <span className="whitespace-nowrap tabular-nums">Turn {gameState.turnNumber}</span>
+        {activePlayer.isBot ? (
+          <span className="whitespace-nowrap text-blue-100/90">
+            · {activePlayer.name} is thinking…
+          </span>
+        ) : gameState.turnPhase === 'await_roll' ? (
+          <span className="whitespace-nowrap text-amber-200 font-semibold">
+            · Tap the glowing die <span className="hidden sm:inline">or press Space</span>
+          </span>
+        ) : gameState.turnPhase === 'await_move' ? (
+          <span className="whitespace-nowrap text-emerald-200 font-semibold">
+            · {autoMoveTokenId ? 'Moving automatically…' : 'Select a bouncing pin to move'}
+          </span>
+        ) : null}
+      </footer>
+
+      {/* Chat Drawer */}
+      <ChatDrawer
+        open={chatOpen}
+        onClose={() => setChatOpen(false)}
+        messages={messages}
+        onSendMessage={handleSendChat}
+        roomCode={mode === 'room' ? roomCode : null}
+        transportMode={transportMode}
+      />
+
+      {/* Modals */}
+      {rulesOpen && <RulesModal onClose={() => setRulesOpen(false)} />}
+      {screen === 'paused' && (
+        <PauseModal
+          onResume={() => setScreen('playing')}
+          onRestart={() => startNewMatch()}
+          onExitToTitle={() => {
+            clearScheduledTimers();
+            setChatOpen(false);
+            setScreen('title');
+          }}
+        />
+      )}
+      {screen === 'gameover' && (
+        <VictoryModal
+          state={gameState}
+          onPlayAgain={() => startNewMatch()}
+          onExitToTitle={() => {
+            clearScheduledTimers();
+            setChatOpen(false);
+            setScreen('title');
+          }}
+        />
+      )}
+    </div>
+  );
+}

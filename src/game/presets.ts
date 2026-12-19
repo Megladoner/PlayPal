@@ -1,0 +1,172 @@
+import type { GameMode, PlayerColor, PlayerConfig } from './types';
+
+export const CLOCKWISE_COLORS: PlayerColor[] = ['blue', 'red', 'green', 'yellow'];
+
+export const SEAT_ORDER_BY_COUNT: Record<2 | 3 | 4, PlayerColor[]> = {
+  2: ['blue', 'green'],
+  3: ['blue', 'red', 'green'],
+  4: ['blue', 'red', 'green', 'yellow'],
+};
+
+const OPPOSITE_COLOR: Record<PlayerColor, PlayerColor> = {
+  blue: 'green',
+  green: 'blue',
+  red: 'yellow',
+  yellow: 'red',
+};
+
+const HUMAN_AVATARS: Array<PlayerConfig['avatarId']> = ['rose', 'explorer', 'portrait', 'crown'];
+const BOT_AVATARS: Array<PlayerConfig['avatarId']> = ['robot1', 'robot2', 'robot3'];
+
+const DEFAULT_COINS = [2840, 4100, 4670, 1950];
+
+function shuffleColors(rng: () => number): PlayerColor[] {
+  const arr = [...CLOCKWISE_COLORS];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export function getSeatsForPreferredColor(
+  preferredColor: PlayerColor,
+  playerCount: 2 | 3 | 4,
+): PlayerColor[] {
+  if (playerCount === 2) {
+    return [preferredColor, OPPOSITE_COLOR[preferredColor]];
+  }
+  const startIdx = CLOCKWISE_COLORS.indexOf(preferredColor);
+  const rotated = [
+    ...CLOCKWISE_COLORS.slice(startIdx),
+    ...CLOCKWISE_COLORS.slice(0, startIdx),
+  ];
+  return rotated.slice(0, playerCount);
+}
+
+export function getRandomizedSeats(
+  playerCount: 2 | 3 | 4,
+  rng: () => number = Math.random,
+): PlayerColor[] {
+  return shuffleColors(rng).slice(0, playerCount);
+}
+
+export interface BuildPlayersOptions {
+  preferredColor?: PlayerColor;
+  rng?: () => number;
+}
+
+export function buildPlayersForMatch(
+  mode: GameMode,
+  playerCount: 2 | 3 | 4,
+  hostName: string,
+  options: BuildPlayersOptions = {},
+): PlayerConfig[] {
+  const cleanHost = hostName.trim() || 'You';
+  const rng = options.rng ?? Math.random;
+
+  // Vs AI uses the player's preferred color; Local & Room always randomize colors
+  const colors =
+    mode === 'computer'
+      ? getSeatsForPreferredColor(options.preferredColor ?? 'blue', playerCount)
+      : getRandomizedSeats(playerCount, rng);
+
+  return colors.map((color, idx) => {
+    if (idx === 0) {
+      return {
+        id: `player-${color}`,
+        color,
+        name: mode === 'local' ? `${cleanHost} (P1)` : cleanHost,
+        isBot: false,
+        level: 3,
+        coins: DEFAULT_COINS[0],
+        avatarId: HUMAN_AVATARS[0],
+        regionLabel: mode === 'room' ? 'Host' : 'You',
+        regionCode: 'GL',
+        connected: true,
+      };
+    }
+
+    if (mode === 'local') {
+      return {
+        id: `player-${color}`,
+        color,
+        name: `Player ${idx + 1}`,
+        isBot: false,
+        level: idx + 1,
+        coins: DEFAULT_COINS[idx % DEFAULT_COINS.length],
+        avatarId: HUMAN_AVATARS[idx % HUMAN_AVATARS.length],
+        regionLabel: 'Local',
+        regionCode: 'GL',
+        connected: true,
+      };
+    }
+
+    // Both Vs AI and Room bot-fill seats are cleanly named "Computer 1", "Computer 2", ...
+    return {
+      id: `player-${color}`,
+      color,
+      name: `Computer ${idx}`,
+      isBot: true,
+      level: idx + 1,
+      coins: DEFAULT_COINS[idx % DEFAULT_COINS.length],
+      avatarId: BOT_AVATARS[(idx - 1) % BOT_AVATARS.length],
+      regionLabel: mode === 'room' ? 'Bot Fill' : 'Computer',
+      regionCode: 'AI',
+      connected: true,
+    };
+  });
+}
+
+export const QUICK_REACTIONS = [
+  'Nice roll!',
+  'Lucky 6!',
+  'Good game!',
+  'Oops!',
+  'Watch out!',
+  'Well played!',
+];
+
+export interface ArcadeGameTile {
+  id: string;
+  title: string;
+  players: string;
+  status: 'live' | 'soon';
+  accent: string;
+  description: string;
+}
+
+export const ARCADE_GAMES: ArcadeGameTile[] = [
+  {
+    id: 'ludo',
+    title: 'Classic Ludo',
+    players: '2–4 Players',
+    status: 'live',
+    accent: '#26a6f5',
+    description: '3D dice, captures, safe stars, AI bots, local play & room chat.',
+  },
+  {
+    id: 'chess',
+    title: 'Chess',
+    players: '2 Players',
+    status: 'soon',
+    accent: '#f4c430',
+    description: 'Timed matches, puzzles, and room invites.',
+  },
+  {
+    id: 'snakes',
+    title: 'Snakes & Ladders',
+    players: '2–4 Players',
+    status: 'soon',
+    accent: '#12994a',
+    description: 'Classic climb-and-slide board race with friends.',
+  },
+  {
+    id: 'checkers',
+    title: 'Checkers',
+    players: '2 Players',
+    status: 'soon',
+    accent: '#e61c24',
+    description: 'Fast tactical jumps and king promotions.',
+  },
+];

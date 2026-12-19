@@ -1,0 +1,6 @@
+{
+  "name": "PlayPal - Casual Games & Ludo",
+  "description": "Play classic Ludo with friends online, locally, or against smart AI opponents with 3D animated dice, realistic sound effects, and real-time room chat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

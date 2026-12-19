@@ -1,15 +1,42 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createInitialGameState } from '../game/ludoEngine';
 import {
   addMemberToLobby,
   buildPlayersFromLobby,
   canHostStartLobby,
+  clearRoomSession,
+  convertSeatsToBots,
   createRoomLobby,
+  expireDisconnectedMembers,
+  getOrCreatePeerId,
   isPlayersTurnInRoom,
+  isSessionFresh,
+  LOBBY_GRACE_MS,
+  loadRoomSession,
+  markMemberDisconnected,
+  PLAYING_GRACE_MS,
   removeMemberFromLobby,
+  saveRoomSession,
+  SESSION_MAX_AGE_MS,
+  syncPlayerConnectionInState,
   updateLobbyFillWithBots,
   updateLobbyMaxPlayers,
+  type StorageLike,
 } from './roomState';
+
+function createMockStorage(): StorageLike {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+    removeItem: (key) => {
+      map.delete(key);
+    },
+  };
+}
 
 test('creating a room lobby assigns the creator as host with locked player count and bot fill off', () => {
   const lobby = createRoomLobby('abc123', 3, {
@@ -180,4 +207,131 @@ test('buildPlayersFromLobby preserves real human peers, randomizes colors, and e
   assert.equal(isPlayersTurnInRoom(guestSeat, 'host-1', true), false);
   assert.equal(isPlayersTurnInRoom(botSeat, 'host-1', true), true);
   assert.equal(isPlayersTurnInRoom(botSeat, 'guest-1', false), false);
+});
+
+test('room session persists peerId, checks freshness, and clears cleanly', () => {
+  const storage = createMockStorage();
+
+  const firstPeerId = getOrCreatePeerId(storage);
+  assert.ok(firstPeerId.startsWith('peer-'));
+  // Reloading returns the exact same peerId
+  assert.equal(getOrCreatePeerId(storage), firstPeerId);
+  assert.equal(isSessionFresh(loadRoomSession(storage), 1000), false);
+
+  saveRoomSession({ peerId: firstPeerId, roomCode: 'room77', savedAt: 1000 }, storage);
+  const loaded = loadRoomSession(storage);
+  assert.ok(loaded);
+  assert.equal(loaded.peerId, firstPeerId);
+  assert.equal(loaded.roomCode, 'ROOM77');
+  assert.equal(isSessionFresh(loaded, 1000 + 60_000), true);
+  assert.equal(isSessionFresh(loaded, 1000 + SESSION_MAX_AGE_MS + 1), false);
+
+  clearRoomSession(storage);
+  assert.equal(loadRoomSession(storage), null);
+});
+
+test('disconnect marks member away without removal or host reassignment until grace expires', () => {
+  let lobby = createRoomLobby(
+    'GRACE1',
+    2,
+    { peerId: 'host-1', name: 'Host', avatarId: 'crown' },
+    { now: 1000 },
+  );
+  lobby = addMemberToLobby(
+    lobby,
+    { peerId: 'guest-1', name: 'Guest', avatarId: 'cat' },
+    2000,
+  ).lobby;
+
+  // Host disconnects in waiting lobby at t=5000
+  const disconnected = markMemberDisconnected(lobby, 'host-1', 5000);
+  assert.equal(disconnected.members.length, 2);
+  assert.equal(disconnected.hostId, 'host-1'); // Host NOT reassigned during grace
+  assert.equal(disconnected.members[0].connected, false);
+  assert.equal(disconnected.members[0].disconnectedAt, 5000);
+
+  // Before 60s lobby grace expires, host stays in lobby
+  const beforeExpiry = expireDisconnectedMembers(disconnected, 5000 + LOBBY_GRACE_MS - 1);
+  assert.equal(beforeExpiry.expiredPeerIds.length, 0);
+  assert.equal(beforeExpiry.lobby.hostId, 'host-1');
+  assert.equal(beforeExpiry.lobby.members.length, 2);
+
+  // Host reconnects within grace -> marked connected again, disconnectedAt cleared
+  const rejoined = addMemberToLobby(
+    beforeExpiry.lobby,
+    { peerId: 'host-1', name: 'Host', avatarId: 'crown' },
+    20_000,
+  );
+  assert.equal(rejoined.accepted, true);
+  assert.equal(rejoined.rejoined, true);
+  assert.equal(rejoined.lobby.members[0].connected, true);
+  assert.equal(rejoined.lobby.members[0].disconnectedAt, undefined);
+
+  // If host disconnects and grace expires -> removed and host transferred to connected guest
+  const droppedAgain = markMemberDisconnected(rejoined.lobby, 'host-1', 30_000);
+  const expired = expireDisconnectedMembers(droppedAgain, 30_000 + LOBBY_GRACE_MS);
+  assert.deepEqual(expired.expiredPeerIds, ['host-1']);
+  assert.equal(expired.hostChanged, true);
+  assert.equal(expired.lobby.members.length, 1);
+  assert.equal(expired.lobby.hostId, 'guest-1');
+  assert.equal(expired.lobby.members[0].isHost, true);
+});
+
+test('returning member can rejoin mid-match, and expired seats convert to bots without stalling', () => {
+  let lobby = createRoomLobby(
+    'PLAY99',
+    2,
+    { peerId: 'host-1', name: 'Host', avatarId: 'fox' },
+    { now: 0 },
+  );
+  lobby = addMemberToLobby(
+    lobby,
+    { peerId: 'guest-1', name: 'Maya', avatarId: 'cat' },
+    1000,
+  ).lobby;
+  lobby = { ...lobby, status: 'playing' };
+
+  let state = createInitialGameState(buildPlayersFromLobby(lobby, () => 0.25));
+
+  // Unknown peer rejected during running match
+  const stranger = addMemberToLobby(
+    lobby,
+    { peerId: 'stranger-9', name: 'Intruder', avatarId: 'bolt' },
+    2000,
+  );
+  assert.equal(stranger.accepted, false);
+  assert.equal(stranger.reason, 'match_started');
+
+  // Guest disconnects mid-match
+  lobby = markMemberDisconnected(lobby, 'guest-1', 10_000);
+  state = syncPlayerConnectionInState(state, lobby);
+  const guestWhileAway = state.players.find((p) => p.ownerPeerId === 'guest-1');
+  assert.equal(guestWhileAway?.connected, false);
+
+  // Existing member CAN rejoin mid-match before 90s playing grace expires
+  const rejoinAttempt = addMemberToLobby(
+    lobby,
+    { peerId: 'guest-1', name: 'Maya', avatarId: 'cat' },
+    10_000 + 30_000,
+  );
+  assert.equal(rejoinAttempt.accepted, true);
+  assert.equal(rejoinAttempt.rejoined, true);
+  state = syncPlayerConnectionInState(state, rejoinAttempt.lobby);
+  assert.equal(state.players.find((p) => p.ownerPeerId === 'guest-1')?.connected, true);
+
+  // If guest disconnects and stays away past 90s -> removed & seat converted to AI bot
+  const dropped = markMemberDisconnected(rejoinAttempt.lobby, 'guest-1', 50_000);
+  const stillHeld = expireDisconnectedMembers(dropped, 50_000 + PLAYING_GRACE_MS - 1);
+  assert.equal(stillHeld.expiredPeerIds.length, 0);
+
+  const expired = expireDisconnectedMembers(dropped, 50_000 + PLAYING_GRACE_MS);
+  assert.deepEqual(expired.expiredPeerIds, ['guest-1']);
+
+  const withBot = convertSeatsToBots(state, expired.expiredPeerIds);
+  const formerGuest = withBot.players.find((p) => p.name === 'Maya');
+  assert.ok(formerGuest);
+  assert.equal(formerGuest.isBot, true);
+  assert.equal(formerGuest.regionLabel, 'AI Bot');
+  assert.equal(formerGuest.ownerPeerId, undefined);
+  assert.equal(formerGuest.connected, true);
 });

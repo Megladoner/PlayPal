@@ -4,11 +4,13 @@ import {
   Pause,
   Volume2,
   VolumeX,
+  WifiOff,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
 import { ChatDrawer } from './components/ChatDrawer';
 import { LandingPage } from './components/LandingPage';
+import { LocalSetup } from './components/LocalSetup';
 import { LudoBoard } from './components/LudoBoard';
 import { PauseModal, RulesModal, VictoryModal } from './components/Modals';
 import { PlayerCard } from './components/PlayerCard';
@@ -26,7 +28,7 @@ import {
   getFinishedCount,
   rollDiceValue,
 } from './game/ludoEngine';
-import { buildPlayersForMatch } from './game/presets';
+import { buildPlayersForMatch, type LocalPlayerInput } from './game/presets';
 import type {
   AiDifficulty,
   AppScreen,
@@ -46,9 +48,16 @@ import {
   buildPlayersFromLobby,
   canHostStartLobby,
   clampPlayerCount,
+  clearRoomSession,
+  convertSeatsToBots,
   createRoomLobby,
+  getOrCreatePeerId,
   isPlayersTurnInRoom,
+  isSessionFresh,
+  loadRoomSession,
   removeMemberFromLobby,
+  saveRoomSession,
+  syncPlayerConnectionInState,
   updateLobbyFillWithBots,
   updateLobbyMaxPlayers,
 } from './multiplayer/roomState';
@@ -62,6 +71,7 @@ import {
 import {
   createUserProfile,
   loadProfile,
+  PRESET_AVATARS,
   recordLudoMatchStats,
   saveProfile,
   updateUserProfile,
@@ -113,9 +123,43 @@ function makeRoomMember(peerId: string, profile: UserProfile, displayName?: stri
   };
 }
 
+function createLocalDraftPlayers(
+  count: 2 | 3 | 4,
+  profile: UserProfile | null,
+  displayName: string,
+): LocalPlayerInput[] {
+  const hostAvatarId = profile?.avatarId ?? 'explorer';
+  const hostAvatarUrl = profile?.avatarType === 'custom' ? profile.customImageDataUrl : undefined;
+  const hostName = (displayName.trim() || profile?.name || 'You').slice(0, 18);
+
+  const guestAvatarPool = PRESET_AVATARS.map((a) => a.id).filter(
+    (id) => hostAvatarUrl || id !== hostAvatarId,
+  );
+
+  return Array.from({ length: count }, (_, idx) => {
+    if (idx === 0) {
+      return {
+        name: hostName,
+        avatarId: hostAvatarId,
+        avatarUrl: hostAvatarUrl,
+      };
+    }
+    return {
+      name: '',
+      avatarId: guestAvatarPool[(idx - 1) % guestAvatarPool.length],
+    };
+  });
+}
+
 export default function App() {
   const queryDefaults = useMemo(() => getQueryDefaults(), []);
-  const peerIdRef = useRef<string>(makeId('peer'));
+  const savedSession = useMemo(() => loadRoomSession(), []);
+  const autoRejoinRoomCode = useMemo(() => {
+    if (queryDefaults.roomFromUrl) return queryDefaults.roomFromUrl;
+    return isSessionFresh(savedSession) ? savedSession!.roomCode : '';
+  }, [queryDefaults.roomFromUrl, savedSession]);
+  const [localPeerId] = useState<string>(() => getOrCreatePeerId());
+  const peerIdRef = useRef<string>(localPeerId);
 
   const [profile, setProfile] = useState<UserProfile | null>(() => loadProfile());
   const [profileMenuOpen, setProfileMenuOpen] = useState<boolean>(false);
@@ -125,19 +169,23 @@ export default function App() {
   const [checkingRoom, setCheckingRoom] = useState<boolean>(false);
   const [roomMissingNotice, setRoomMissingNotice] = useState<string | null>(null);
   const [roomLobby, setRoomLobby] = useState<RoomLobbyState | null>(null);
+  const [localDraftPlayers, setLocalDraftPlayers] = useState<LocalPlayerInput[] | null>(null);
   const matchIdRef = useRef<string>(makeId('match'));
   const recordedMatchIdRef = useRef<string | null>(null);
   const autoJoinedInitialRef = useRef<boolean>(false);
 
-  const [route, setRoute] = useState<string>(queryDefaults.route);
+  const [route, setRoute] = useState<string>(() =>
+    autoRejoinRoomCode && loadProfile() ? '/ludo' : queryDefaults.route,
+  );
   const [screen, setScreen] = useState<AppScreen>(queryDefaults.autostart ? 'playing' : 'title');
-  const [mode, setMode] = useState<GameMode>(queryDefaults.roomFromUrl ? 'room' : 'computer');
+  const [mode, setMode] = useState<GameMode>(autoRejoinRoomCode ? 'room' : 'computer');
   const [playerCount, setPlayerCount] = useState<2 | 3 | 4>(queryDefaults.playersFromUrl ?? 4);
   const [difficulty, setDifficulty] = useState<AiDifficulty>('medium');
   const [preferredColor, setPreferredColor] = useState<PlayerColor>('blue');
   const [playerName, setPlayerName] = useState<string>(() => loadProfile()?.name ?? 'You');
-  const [roomCode, setRoomCode] = useState<string>(queryDefaults.roomFromUrl || '');
+  const [roomCode, setRoomCode] = useState<string>(autoRejoinRoomCode || '');
   const [transportMode, setTransportMode] = useState<TransportMode>('offline');
+  const [socketConnected, setSocketConnected] = useState<boolean>(true);
 
   const [gameState, setGameState] = useState<LudoGameState>(() => {
     const existing = loadProfile();
@@ -338,9 +386,13 @@ export default function App() {
     [chatOpen, showSpeechBubble],
   );
 
-  const redirectToHomeWithNotice = useCallback((message: string) => {
+  const redirectToHomeWithNotice = useCallback((message: string, clearSaved = true) => {
+    if (clearSaved) {
+      clearRoomSession();
+    }
     transportRef.current?.close();
     transportRef.current = null;
+    setSocketConnected(true);
     setRoomLobby(null);
     lobbyRef.current = null;
     setRoomCode('');
@@ -359,13 +411,14 @@ export default function App() {
   const showRoomNoticeAndReset = redirectToHomeWithNotice;
 
   // Room Transport lifecycle — stays active in room_lobby, playing, paused, and gameover!
+  // Closing or unmounting NEVER sends 'leave'; only the explicit Leave button sends 'leave'.
   useEffect(() => {
     if (mode !== 'room' || !roomCode || screen === 'title') {
       if (transportRef.current) {
-        transportRef.current.send('leave', { peerId: peerIdRef.current });
         transportRef.current.close();
         transportRef.current = null;
       }
+      setSocketConnected(true);
       return;
     }
 
@@ -385,10 +438,20 @@ export default function App() {
           maxPlayers: current?.maxPlayers ?? 4,
           status: current?.status ?? 'waiting',
           hostName: current?.members.find((m) => m.isHost)?.name ?? null,
+          memberIds: current?.members.map((m) => m.peerId) ?? [],
         };
       },
-      onStatusChange: (nextMode) => {
+      onStatusChange: (nextMode, isConnected) => {
         setTransportMode(nextMode);
+        setSocketConnected(isConnected);
+      },
+      onReconnect: () => {
+        const activeProfile = profileRef.current;
+        if (activeProfile) {
+          const member = makeRoomMember(peerIdRef.current, activeProfile, playerNameRef.current);
+          transport.send('join', { member });
+        }
+        transport.send('request_sync', null);
       },
       onMessage: (envelope: RoomSyncEnvelope) => {
         if (envelope.type === 'join') {
@@ -429,6 +492,11 @@ export default function App() {
           if (next !== currentLobby) {
             lobbyRef.current = next;
             setRoomLobby(next);
+            const converted = convertSeatsToBots(stateRef.current, [departingId]);
+            if (converted !== stateRef.current) {
+              stateRef.current = converted;
+              setGameState(converted);
+            }
             if (next.hostId === peerIdRef.current && next.status === 'waiting') {
               transport.send('lobby_state', next);
             }
@@ -449,6 +517,11 @@ export default function App() {
             lobbyRef.current = incoming;
             setRoomLobby(incoming);
             setPlayerCount(incoming.maxPlayers);
+            const synced = syncPlayerConnectionInState(stateRef.current, incoming);
+            if (synced !== stateRef.current) {
+              stateRef.current = synced;
+              setGameState(synced);
+            }
           }
           return;
         }
@@ -459,7 +532,7 @@ export default function App() {
             message?: string;
           };
           if (!err.targetPeerId || err.targetPeerId === peerIdRef.current) {
-            showRoomNoticeAndReset(err.message || `Could not join room ${roomCode}.`);
+            showRoomNoticeAndReset(err.message || `Could not join room ${roomCode}.`, true);
           }
           return;
         }
@@ -529,20 +602,26 @@ export default function App() {
               return;
             }
             rolledLocallyRef.current = false;
-            stateRef.current = incomingState;
-            setGameState(incomingState);
-            if (incomingState.turnPhase === 'finished') {
+            const withConn = lobbyRef.current
+              ? syncPlayerConnectionInState(incomingState, lobbyRef.current)
+              : incomingState;
+            stateRef.current = withConn;
+            setGameState(withConn);
+            if (withConn.turnPhase === 'finished') {
               setScreen('gameover');
+            } else if (screenRef.current === 'room_lobby') {
+              setScreen('playing');
             }
           }
           return;
         }
 
         if (envelope.type === 'request_sync') {
-          if (screenRef.current === 'room_lobby' && lobbyRef.current?.hostId === peerIdRef.current) {
+          if (lobbyRef.current?.hostId === peerIdRef.current) {
             transport.send('lobby_state', lobbyRef.current);
-          } else if (screenRef.current !== 'room_lobby' && lobbyRef.current?.hostId === peerIdRef.current) {
-            transport.send('game_state', stateRef.current);
+            if (screenRef.current !== 'room_lobby') {
+              transport.send('game_state', stateRef.current);
+            }
           }
         }
       },
@@ -555,6 +634,7 @@ export default function App() {
       const member = makeRoomMember(peerIdRef.current, currentProfile, playerNameRef.current);
       if (isJoiningRef.current) {
         transport.send('join', { member });
+        transport.send('request_sync', null);
         isJoiningRef.current = false;
       } else {
         const currentLobby = lobbyRef.current;
@@ -568,27 +648,65 @@ export default function App() {
         }
       }
     }
-
-    const handleBeforeUnload = () => {
-      transport.send('leave', { peerId: peerIdRef.current });
-    };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
   }, [clearScheduledTimers, mode, playerCount, roomCode, screen, showRoomNoticeAndReset, showSpeechBubble]);
 
-  // Clean up transport only when leaving room mode or returning to title/landing
+  // Clean up transport only when leaving room mode or returning to title/landing (never sends 'leave')
   useEffect(() => {
     if (mode !== 'room' || screen === 'title' || !isLudoRoute) {
       if (transportRef.current) {
-        transportRef.current.send('leave', { peerId: peerIdRef.current });
         transportRef.current.close();
         transportRef.current = null;
       }
+      setSocketConnected(true);
     }
   }, [isLudoRoute, mode, screen]);
+
+  // Optional screen wake lock during an active multiplayer match so mobile screens stay awake
+  useEffect(() => {
+    if (mode !== 'room' || screen !== 'playing') return;
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return;
+
+    let released = false;
+    let sentinel: { release: () => Promise<void> } | null = null;
+    const wakeLockApi = (
+      navigator as unknown as {
+        wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+      }
+    ).wakeLock;
+
+    const acquire = () => {
+      if (released || !wakeLockApi || document.visibilityState !== 'visible') return;
+      wakeLockApi
+        .request('screen')
+        .then((lock) => {
+          if (released) {
+            void lock.release().catch(() => {});
+          } else {
+            sentinel = lock;
+          }
+        })
+        .catch(() => {
+          // Silently ignore unsupported or rejected wake lock requests
+        });
+    };
+
+    acquire();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        acquire();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      released = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (sentinel) {
+        void sentinel.release().catch(() => {});
+        sentinel = null;
+      }
+    };
+  }, [mode, screen]);
 
   const broadcastStateIfRoom = useCallback((next: LudoGameState) => {
     if (transportRef.current) {
@@ -602,45 +720,48 @@ export default function App() {
       if (!code || !profileRef.current) return;
 
       setCheckingRoom(true);
-      const result = await probeRoom(code);
+      const result = await probeRoom(code, 800, peerIdRef.current);
       setCheckingRoom(false);
 
       if (!result.exists) {
-        redirectToHomeWithNotice(`Room ${code} doesn't exist anymore. Taking you to the home page…`);
+        redirectToHomeWithNotice(`Room ${code} doesn't exist anymore. Taking you to the home page…`, true);
         return;
       }
-      if (result.status === 'playing') {
-        redirectToHomeWithNotice(`Room ${code} has already started playing.`);
+      if (result.status === 'playing' && !result.isMember) {
+        redirectToHomeWithNotice(`Room ${code} has already started playing.`, true);
         return;
       }
       if (
+        !result.isMember &&
         typeof result.players === 'number' &&
         typeof result.maxPlayers === 'number' &&
         result.players >= result.maxPlayers
       ) {
-        redirectToHomeWithNotice(`Room ${code} is already full (${result.players}/${result.maxPlayers}).`);
+        redirectToHomeWithNotice(`Room ${code} is already full (${result.players}/${result.maxPlayers}).`, true);
         return;
       }
 
       const resolvedMax = result.maxPlayers ?? playersHint ?? 4;
       const selfMember = makeRoomMember(peerIdRef.current, profileRef.current, playerNameRef.current);
-      // Provisional lobby state while authoritative lobby_state arrives from host/server
+      // Provisional lobby state while authoritative lobby_state (and game_state if playing) arrives
       const provisional: RoomLobbyState = {
         roomCode: code,
         hostId: '__pending__',
         maxPlayers: resolvedMax,
         fillWithBots: false,
-        status: 'waiting',
+        status: result.status ?? 'waiting',
         members: [
           {
             ...selfMember,
             isHost: false,
             joinedAt: Date.now(),
+            connected: true,
           },
         ],
         updatedAt: 0,
       };
 
+      saveRoomSession({ peerId: peerIdRef.current, roomCode: code });
       isJoiningRef.current = true;
       setMode('room');
       setRoomCode(code);
@@ -658,13 +779,13 @@ export default function App() {
     [redirectToHomeWithNotice],
   );
 
-  // Returning users who click a shared invite link auto-join the room lobby right away
+  // Returning users with an invite URL OR a fresh saved session (<10m) auto-rejoin straight away
   useEffect(() => {
     if (autoJoinedInitialRef.current) return;
-    if (!profile || !queryDefaults.roomFromUrl) return;
+    if (!profile || !autoRejoinRoomCode) return;
     autoJoinedInitialRef.current = true;
-    void joinExistingRoom(queryDefaults.roomFromUrl, queryDefaults.playersFromUrl);
-  }, [joinExistingRoom, profile, queryDefaults.playersFromUrl, queryDefaults.roomFromUrl]);
+    void joinExistingRoom(autoRejoinRoomCode, queryDefaults.playersFromUrl);
+  }, [autoRejoinRoomCode, joinExistingRoom, profile, queryDefaults.playersFromUrl]);
 
   const handleCreateRoom = useCallback(
     (rawCode: string) => {
@@ -677,6 +798,7 @@ export default function App() {
       const hostMember = makeRoomMember(peerIdRef.current, profile, playerName);
       const lobby = createRoomLobby(code, playerCount, hostMember, { fillWithBots: false });
 
+      saveRoomSession({ peerId: peerIdRef.current, roomCode: code });
       isJoiningRef.current = false;
       setMode('room');
       setRoomCode(code);
@@ -703,11 +825,13 @@ export default function App() {
   const handleLeaveRoom = useCallback(() => {
     soundEngine.playButtonClick();
     clearScheduledTimers();
+    clearRoomSession();
     if (transportRef.current) {
       transportRef.current.send('leave', { peerId: peerIdRef.current });
       transportRef.current.close();
       transportRef.current = null;
     }
+    setSocketConnected(true);
     setRoomLobby(null);
     lobbyRef.current = null;
     setRoomCode('');
@@ -780,39 +904,65 @@ export default function App() {
     transportRef.current?.send('start_game', initial);
   }, [clearScheduledTimers]);
 
-  const startNewMatch = useCallback(() => {
-    if (mode === 'room') {
-      handleStartRoomMatch();
-      return;
-    }
-
+  const handleOpenLocalSetup = useCallback(() => {
     soundEngine.unlock();
     soundEngine.playButtonClick();
     clearScheduledTimers();
+    setLocalDraftPlayers(createLocalDraftPlayers(playerCount, profile, playerName));
+    setScreen('local_setup');
+  }, [clearScheduledTimers, playerCount, playerName, profile]);
 
-    const effectiveName = playerName.trim() || profile?.name || 'You';
-    const players = buildPlayersForMatch(mode, playerCount, effectiveName, {
-      preferredColor,
-      hostAvatarId: profile?.avatarId,
-      hostAvatarUrl: profile?.avatarType === 'custom' ? profile.customImageDataUrl : undefined,
-    });
-    const initial = createInitialGameState(players);
-    matchIdRef.current = makeId('match');
-    recordedMatchIdRef.current = null;
-    rolledLocallyRef.current = false;
-    lastAnimatedMoveIdRef.current = null;
-    lastLandedRollIdRef.current = null;
-    stateRef.current = initial;
-    setGameState(initial);
-    setMessages([]);
-    setUnreadChat(0);
-    setSpeechBubbles({});
-    setLastDiceByColor({ blue: 1, red: 1, green: 1, yellow: 1 });
-    setCaptureShake(false);
-    setBurstEffect(null);
-    setHoppingTokenId(null);
-    setScreen('playing');
-  }, [clearScheduledTimers, handleStartRoomMatch, mode, playerCount, playerName, preferredColor, profile]);
+  const handleUpdateLocalDraftPlayer = useCallback(
+    (index: number, patch: Partial<LocalPlayerInput>) => {
+      setLocalDraftPlayers((prev) => {
+        if (!prev) return prev;
+        return prev.map((entry, idx) => (idx === index ? { ...entry, ...patch } : entry));
+      });
+    },
+    [],
+  );
+
+  const startNewMatch = useCallback(
+    (overrideLocalParticipants?: LocalPlayerInput[]) => {
+      if (mode === 'room') {
+        handleStartRoomMatch();
+        return;
+      }
+
+      soundEngine.unlock();
+      soundEngine.playButtonClick();
+      clearScheduledTimers();
+
+      const effectiveName = playerName.trim() || profile?.name || 'You';
+      const localList =
+        mode === 'local'
+          ? overrideLocalParticipants ?? localDraftPlayers ?? undefined
+          : undefined;
+      const players = buildPlayersForMatch(mode, playerCount, effectiveName, {
+        preferredColor,
+        hostAvatarId: profile?.avatarId,
+        hostAvatarUrl: profile?.avatarType === 'custom' ? profile.customImageDataUrl : undefined,
+        localParticipants: localList,
+      });
+      const initial = createInitialGameState(players);
+      matchIdRef.current = makeId('match');
+      recordedMatchIdRef.current = null;
+      rolledLocallyRef.current = false;
+      lastAnimatedMoveIdRef.current = null;
+      lastLandedRollIdRef.current = null;
+      stateRef.current = initial;
+      setGameState(initial);
+      setMessages([]);
+      setUnreadChat(0);
+      setSpeechBubbles({});
+      setLastDiceByColor({ blue: 1, red: 1, green: 1, yellow: 1 });
+      setCaptureShake(false);
+      setBurstEffect(null);
+      setHoppingTokenId(null);
+      setScreen('playing');
+    },
+    [clearScheduledTimers, handleStartRoomMatch, localDraftPlayers, mode, playerCount, playerName, preferredColor, profile],
+  );
 
   const isRoomHost = Boolean(roomLobby && roomLobby.hostId === peerIdRef.current);
 
@@ -996,76 +1146,92 @@ export default function App() {
   };
 
   // Trigger a tactile 3D dice roll with realistic sound effects
-  const triggerRoll = useCallback(() => {
-    const current = stateRef.current;
-    if (screen !== 'playing' || current.turnPhase !== 'await_roll') return;
-    const roller = getActivePlayer(current);
-    if (mode === 'room' && !isPlayersTurnInRoom(roller, peerIdRef.current, isRoomHost)) return;
-
-    soundEngine.unlock();
-    const rolledValue = rollDiceValue();
-    const rollerColor = roller.color;
-    const rollId = makeId('roll');
-
-    clearRollTimers();
-    activeRollIdRef.current = rollId;
-    activeRollStartedAtRef.current = Date.now();
-    setRollTrigger((n) => n + 1);
-    setLastDiceByColor((prev) => ({ ...prev, [rollerColor]: rolledValue }));
-    soundEngine.playDiceRoll();
-
-    if (mode === 'room' && transportRef.current) {
-      const rollPayload: DiceRollPayload = { rollId, color: rollerColor, value: rolledValue };
-      transportRef.current.send('dice_roll', rollPayload);
-    }
-
-    rolledLocallyRef.current = true;
-    const rollingState: LudoGameState = {
-      ...current,
-      turnPhase: 'rolling',
-      diceValue: rolledValue,
-    };
-    stateRef.current = rollingState;
-    setGameState(rollingState);
-
-    const landTimer = scheduleTimeout(() => {
-      rollTimersRef.current = [];
-      activeRollIdRef.current = null;
-      lastLandedRollIdRef.current = rollId;
-      soundEngine.playDiceLand(rolledValue);
-      const latest = stateRef.current;
-      if (latest.turnPhase !== 'rolling') return;
-
-      const resolved = applyDiceRoll(latest, rolledValue);
-      if (resolved.lastRollWasForfeited) {
-        soundEngine.playForfeit();
+  const triggerRoll = useCallback(
+    (allowAwayOverride = false) => {
+      const current = stateRef.current;
+      if (screen !== 'playing' || current.turnPhase !== 'await_roll') return;
+      const roller = getActivePlayer(current);
+      if (
+        mode === 'room' &&
+        !(allowAwayOverride === true && isRoomHost && roller.connected === false) &&
+        !isPlayersTurnInRoom(roller, peerIdRef.current, isRoomHost)
+      ) {
+        return;
       }
-      stateRef.current = resolved;
-      setGameState(resolved);
+
+      soundEngine.unlock();
+      const rolledValue = rollDiceValue();
+      const rollerColor = roller.color;
+      const rollId = makeId('roll');
+
+      clearRollTimers();
+      activeRollIdRef.current = rollId;
+      activeRollStartedAtRef.current = Date.now();
+      setRollTrigger((n) => n + 1);
+      setLastDiceByColor((prev) => ({ ...prev, [rollerColor]: rolledValue }));
+      soundEngine.playDiceRoll();
 
       if (mode === 'room' && transportRef.current) {
-        const landPayload: DiceLandPayload = {
-          rollId,
-          color: rollerColor,
-          value: rolledValue,
-          forfeited: resolved.lastRollWasForfeited,
-          nextState: resolved,
-        };
-        transportRef.current.send('dice_land', landPayload);
-      } else {
-        broadcastStateIfRoom(resolved);
+        const rollPayload: DiceRollPayload = { rollId, color: rollerColor, value: rolledValue };
+        transportRef.current.send('dice_roll', rollPayload);
       }
-    }, DICE_ROLL_DURATION_MS);
-    rollTimersRef.current.push(landTimer);
-  }, [broadcastStateIfRoom, clearRollTimers, isRoomHost, mode, scheduleTimeout, screen]);
+
+      rolledLocallyRef.current = true;
+      const rollingState: LudoGameState = {
+        ...current,
+        turnPhase: 'rolling',
+        diceValue: rolledValue,
+      };
+      stateRef.current = rollingState;
+      setGameState(rollingState);
+
+      const landTimer = scheduleTimeout(() => {
+        rollTimersRef.current = [];
+        activeRollIdRef.current = null;
+        lastLandedRollIdRef.current = rollId;
+        soundEngine.playDiceLand(rolledValue);
+        const latest = stateRef.current;
+        if (latest.turnPhase !== 'rolling') return;
+
+        const resolved = applyDiceRoll(latest, rolledValue);
+        if (resolved.lastRollWasForfeited) {
+          soundEngine.playForfeit();
+        }
+        stateRef.current = resolved;
+        setGameState(resolved);
+
+        if (mode === 'room' && transportRef.current) {
+          const landPayload: DiceLandPayload = {
+            rollId,
+            color: rollerColor,
+            value: rolledValue,
+            forfeited: resolved.lastRollWasForfeited,
+            nextState: resolved,
+          };
+          transportRef.current.send('dice_land', landPayload);
+        } else {
+          broadcastStateIfRoom(resolved);
+        }
+      }, DICE_ROLL_DURATION_MS);
+      rollTimersRef.current.push(landTimer);
+    },
+    [broadcastStateIfRoom, clearRollTimers, isRoomHost, mode, scheduleTimeout, screen],
+  );
 
   // Execute a token move with synchronized step-by-step hop animations and event audio
   const executeMove = useCallback(
-    (tokenId: string) => {
+    (tokenId: string, allowAwayOverride = false) => {
       const current = stateRef.current;
       if (screen !== 'playing' || current.turnPhase !== 'await_move') return;
       if (!current.movableTokenIds.includes(tokenId)) return;
-      if (mode === 'room' && !isPlayersTurnInRoom(getActivePlayer(current), peerIdRef.current, isRoomHost)) return;
+      const mover = getActivePlayer(current);
+      if (
+        mode === 'room' &&
+        !(allowAwayOverride === true && isRoomHost && mover.connected === false) &&
+        !isPlayersTurnInRoom(mover, peerIdRef.current, isRoomHost)
+      ) {
+        return;
+      }
 
       soundEngine.unlock();
       const result = applyTokenMove(current, tokenId);
@@ -1115,6 +1281,27 @@ export default function App() {
       }
     }
   }, [cancelTimeout, difficulty, executeMove, gameState, isRoomHost, mode, rulesOpen, scheduleTimeout, screen, triggerRoll]);
+
+  // Away-player turn safeguard: if a human opponent is temporarily disconnected in Room mode,
+  // host auto-plays their turn after 15s so the match never stalls while waiting for them.
+  useEffect(() => {
+    if (mode !== 'room' || !isRoomHost || screen !== 'playing' || rulesOpen) return;
+    const active = getActivePlayer(gameState);
+    if (!active || active.isBot || active.connected !== false) return;
+    if (active.ownerPeerId === peerIdRef.current) return;
+
+    if (gameState.turnPhase === 'await_roll') {
+      const id = scheduleTimeout(() => triggerRoll(true), 15_000);
+      return () => cancelTimeout(id);
+    }
+    if (gameState.turnPhase === 'await_move') {
+      const choice = chooseAiMove(gameState, 'medium') ?? gameState.movableTokenIds[0];
+      if (choice) {
+        const id = scheduleTimeout(() => executeMove(choice, true), 4_000);
+        return () => cancelTimeout(id);
+      }
+    }
+  }, [cancelTimeout, executeMove, gameState, isRoomHost, mode, rulesOpen, scheduleTimeout, screen, triggerRoll]);
 
   // Smart automatic move execution when a player has exactly one eligible playable token
   const activePlayer = getActivePlayer(gameState);
@@ -1207,7 +1394,11 @@ export default function App() {
 
       if (screen === 'title' && (e.key === 'Enter' || e.key === ' ')) {
         e.preventDefault();
-        startNewMatch();
+        if (mode === 'local') {
+          handleOpenLocalSetup();
+        } else if (mode === 'computer') {
+          startNewMatch();
+        }
         return;
       }
 
@@ -1250,7 +1441,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [chatOpen, checkingRoom, isLudoRoute, mode, profile, profileMenuOpen, roomMissingNotice, rulesOpen, screen, startNewMatch, triggerRoll]);
+  }, [chatOpen, checkingRoom, handleOpenLocalSetup, isLudoRoute, mode, profile, profileMenuOpen, roomMissingNotice, rulesOpen, screen, startNewMatch, triggerRoll]);
 
   const handleToggleMute = () => {
     const nextMuted = soundEngine.toggleMute();
@@ -1316,7 +1507,7 @@ export default function App() {
         finishedCount={finishedCount}
         rank={rank}
         speechText={speechBubbles[color] ?? null}
-        onRoll={triggerRoll}
+        onRoll={() => triggerRoll(false)}
         compact={compact}
         isLocalOwner={isLocalOwner}
       />
@@ -1390,6 +1581,7 @@ export default function App() {
           lobby={roomLobby}
           localPeerId={peerIdRef.current}
           transportMode={transportMode}
+          socketConnected={socketConnected}
           profile={profile}
           messages={messages}
           unreadChat={unreadChat}
@@ -1420,6 +1612,32 @@ export default function App() {
     );
   }
 
+  if (screen === 'local_setup' && localDraftPlayers) {
+    return (
+      <>
+        <LocalSetup
+          players={localDraftPlayers}
+          profile={profile}
+          onUpdatePlayer={handleUpdateLocalDraftPlayer}
+          onStartMatch={() => startNewMatch(localDraftPlayers)}
+          onBack={() => {
+            setLocalDraftPlayers(null);
+            setScreen('title');
+          }}
+          onOpenProfile={() => setProfileMenuOpen(true)}
+        />
+        {profileMenuOpen && (
+          <ProfileModal
+            mode="manage"
+            profile={profile}
+            onSave={handleUpdateProfile}
+            onClose={() => setProfileMenuOpen(false)}
+          />
+        )}
+      </>
+    );
+  }
+
   if (screen === 'title') {
     return (
       <>
@@ -1436,7 +1654,13 @@ export default function App() {
           onPlayerNameChange={setPlayerName}
           roomCode={roomCode}
           onRoomCodeChange={setRoomCode}
-          onStartGame={startNewMatch}
+          onStartGame={() => {
+            if (mode === 'local') {
+              handleOpenLocalSetup();
+            } else {
+              startNewMatch();
+            }
+          }}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={(code) => void joinExistingRoom(code, null)}
           onBackHome={() => navigateTo('/')}
@@ -1539,6 +1763,19 @@ export default function App() {
         </div>
       </div>
 
+      {/* Compact Reconnecting banner during active Room matches when WebSocket drops */}
+      {isRoomMode && !socketConnected && (
+        <div
+          data-testid="game-reconnecting-banner"
+          role="status"
+          aria-live="polite"
+          className="mx-auto mt-1 px-4 py-1.5 rounded-xl bg-amber-500/25 border border-amber-300/60 text-xs font-semibold text-amber-100 flex items-center gap-2 z-20"
+        >
+          <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+          <span>Reconnecting…</span>
+        </div>
+      )}
+
       {/* Main Arena: Desktop 3-column (left cards | square board | right cards), Mobile vertical (top 2 | board | bottom 2) */}
       <main className="flex-1 w-full max-w-[1360px] mx-auto px-3 sm:px-6 py-2 sm:py-3 flex flex-col justify-center items-center">
         {/* Mobile Top Row (Blue + Red) */}
@@ -1569,7 +1806,7 @@ export default function App() {
               tokens={gameState.tokens}
               movableTokenIds={activePlayer.isBot || !isMyHumanTurn ? [] : gameState.movableTokenIds}
               activeColor={activePlayer.color}
-              onTokenClick={executeMove}
+              onTokenClick={(tokenId) => executeMove(tokenId, false)}
               captureShake={captureShake}
               burstEffect={burstEffect}
               hoppingTokenId={hoppingTokenId}
@@ -1644,8 +1881,13 @@ export default function App() {
           onResume={() => setScreen('playing')}
           onRestart={() => startNewMatch()}
           onExitToTitle={() => {
+            if (mode === 'room') {
+              handleLeaveRoom();
+              return;
+            }
             clearScheduledTimers();
             setChatOpen(false);
+            setLocalDraftPlayers(null);
             setScreen('title');
           }}
         />
@@ -1655,8 +1897,13 @@ export default function App() {
           state={gameState}
           onPlayAgain={() => startNewMatch()}
           onExitToTitle={() => {
+            if (mode === 'room') {
+              handleLeaveRoom();
+              return;
+            }
             clearScheduledTimers();
             setChatOpen(false);
+            setLocalDraftPlayers(null);
             setScreen('title');
           }}
         />

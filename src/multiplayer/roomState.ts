@@ -1,8 +1,124 @@
 import { getRandomizedSeats } from '../game/presets';
-import type { PlayerConfig, RoomLobbyState, RoomMember } from '../game/types';
+import type { LudoGameState, PlayerConfig, RoomLobbyState, RoomMember } from '../game/types';
 
 const BOT_AVATARS: Array<PlayerConfig['avatarId']> = ['robot1', 'robot2', 'robot3'];
 const DEFAULT_COINS = [2840, 4100, 4670, 1950];
+
+export const LOBBY_GRACE_MS = 60_000;
+export const PLAYING_GRACE_MS = 90_000;
+export const SESSION_STORAGE_KEY = 'playpal_room_session';
+export const SESSION_MAX_AGE_MS = 10 * 60 * 1000;
+
+export interface RoomSession {
+  peerId: string;
+  roomCode: string;
+  savedAt: number;
+}
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+function getDefaultStorage(): StorageLike | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    // ignore storage access errors
+  }
+  return null;
+}
+
+export function makePeerId(): string {
+  return `peer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function loadRoomSession(storage: StorageLike | null = getDefaultStorage()): RoomSession | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<RoomSession>;
+    if (typeof parsed.peerId !== 'string' || !parsed.peerId.trim()) return null;
+    return {
+      peerId: parsed.peerId,
+      roomCode: typeof parsed.roomCode === 'string' ? parsed.roomCode.toUpperCase() : '',
+      savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveRoomSession(
+  session: { peerId: string; roomCode: string; savedAt?: number },
+  storage: StorageLike | null = getDefaultStorage(),
+): RoomSession {
+  const next: RoomSession = {
+    peerId: session.peerId,
+    roomCode: session.roomCode.toUpperCase(),
+    savedAt: session.savedAt ?? Date.now(),
+  };
+  if (storage) {
+    try {
+      storage.setItem(SESSION_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore quota/private-mode errors
+    }
+  }
+  return next;
+}
+
+export function clearRoomSession(
+  storage: StorageLike | null = getDefaultStorage(),
+  preservePeerId?: string,
+): void {
+  if (!storage) return;
+  try {
+    if (preservePeerId) {
+      const next: RoomSession = { peerId: preservePeerId, roomCode: '', savedAt: 0 };
+      storage.setItem(SESSION_STORAGE_KEY, JSON.stringify(next));
+    } else {
+      storage.removeItem(SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function getOrCreatePeerId(storage: StorageLike | null = getDefaultStorage()): string {
+  const existing = loadRoomSession(storage);
+  if (existing?.peerId) {
+    return existing.peerId;
+  }
+  const peerId = makePeerId();
+  if (storage) {
+    try {
+      const next: RoomSession = { peerId, roomCode: '', savedAt: 0 };
+      storage.setItem(SESSION_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+  return peerId;
+}
+
+export function isSessionFresh(
+  session: RoomSession | null,
+  now: number = Date.now(),
+  maxAgeMs: number = SESSION_MAX_AGE_MS,
+): boolean {
+  if (!session || !session.roomCode || !session.savedAt) return false;
+  return now - session.savedAt >= 0 && now - session.savedAt <= maxAgeMs;
+}
+
+function pickNextHostId(members: RoomMember[]): string {
+  const connected = members.find((m) => m.connected !== false);
+  return (connected ?? members[0]).peerId;
+}
 
 export function clampPlayerCount(raw: unknown): 2 | 3 | 4 {
   const num = Number(raw);
@@ -30,6 +146,7 @@ export function createRoomLobby(
         name: host.name.trim() || 'Player',
         isHost: true,
         joinedAt: now,
+        connected: true,
       },
     ],
     updatedAt: now,
@@ -39,6 +156,7 @@ export function createRoomLobby(
 export interface AddMemberResult {
   lobby: RoomLobbyState;
   accepted: boolean;
+  rejoined?: boolean;
   reason?: 'room_full' | 'match_started';
 }
 
@@ -51,14 +169,18 @@ export function addMemberToLobby(
   if (existingIdx >= 0) {
     const existing = lobby.members[existingIdx];
     const updatedMembers = [...lobby.members];
-    updatedMembers[existingIdx] = {
+    const rejoinedMember: RoomMember = {
       ...existing,
       name: incoming.name.trim() || existing.name,
       avatarId: incoming.avatarId,
-      avatarUrl: incoming.avatarUrl,
+      avatarUrl: incoming.avatarUrl ?? existing.avatarUrl,
+      connected: true,
     };
+    delete rejoinedMember.disconnectedAt;
+    updatedMembers[existingIdx] = rejoinedMember;
     return {
       accepted: true,
+      rejoined: true,
       lobby: {
         ...lobby,
         members: updatedMembers,
@@ -82,6 +204,7 @@ export function addMemberToLobby(
       name: incoming.name.trim() || 'Player',
       isHost: false,
       joinedAt: now,
+      connected: true,
     },
   ];
 
@@ -92,6 +215,95 @@ export function addMemberToLobby(
       members: nextMembers,
       updatedAt: now,
     },
+  };
+}
+
+export function markMemberDisconnected(
+  lobby: RoomLobbyState,
+  peerId: string,
+  now: number = Date.now(),
+): RoomLobbyState {
+  const idx = lobby.members.findIndex((m) => m.peerId === peerId);
+  if (idx < 0) return lobby;
+  const target = lobby.members[idx];
+  if (target.connected === false && target.disconnectedAt !== undefined) {
+    return lobby;
+  }
+  const updatedMembers = [...lobby.members];
+  updatedMembers[idx] = {
+    ...target,
+    connected: false,
+    disconnectedAt: target.disconnectedAt ?? now,
+  };
+  return {
+    ...lobby,
+    members: updatedMembers,
+    updatedAt: now,
+  };
+}
+
+export function getMemberGraceMs(status: RoomLobbyState['status']): number {
+  return status === 'playing' ? PLAYING_GRACE_MS : LOBBY_GRACE_MS;
+}
+
+export interface ExpireMembersResult {
+  lobby: RoomLobbyState;
+  expiredPeerIds: string[];
+  hostChanged: boolean;
+}
+
+export function expireDisconnectedMembers(
+  lobby: RoomLobbyState,
+  now: number = Date.now(),
+): ExpireMembersResult {
+  const graceMs = getMemberGraceMs(lobby.status);
+  const expiredPeerIds: string[] = [];
+  const remaining: RoomMember[] = [];
+
+  for (const member of lobby.members) {
+    if (
+      member.connected === false &&
+      typeof member.disconnectedAt === 'number' &&
+      now - member.disconnectedAt >= graceMs
+    ) {
+      expiredPeerIds.push(member.peerId);
+    } else {
+      remaining.push(member);
+    }
+  }
+
+  if (expiredPeerIds.length === 0) {
+    return { lobby, expiredPeerIds, hostChanged: false };
+  }
+
+  if (remaining.length === 0) {
+    return {
+      lobby: {
+        ...lobby,
+        members: [],
+        updatedAt: now,
+      },
+      expiredPeerIds,
+      hostChanged: true,
+    };
+  }
+
+  const stillHasHost = remaining.some((m) => m.peerId === lobby.hostId);
+  const nextHostId = stillHasHost ? lobby.hostId : pickNextHostId(remaining);
+  const normalized = remaining.map((m) => ({
+    ...m,
+    isHost: m.peerId === nextHostId,
+  }));
+
+  return {
+    lobby: {
+      ...lobby,
+      hostId: nextHostId,
+      members: normalized,
+      updatedAt: now,
+    },
+    expiredPeerIds,
+    hostChanged: !stillHasHost,
   };
 }
 
@@ -114,7 +326,7 @@ export function removeMemberFromLobby(
   }
 
   const stillHasHost = remaining.some((m) => m.peerId === lobby.hostId);
-  const nextHostId = stillHasHost ? lobby.hostId : remaining[0].peerId;
+  const nextHostId = stillHasHost ? lobby.hostId : pickNextHostId(remaining);
   const normalized = remaining.map((m) => ({
     ...m,
     isHost: m.peerId === nextHostId,
@@ -125,6 +337,66 @@ export function removeMemberFromLobby(
     hostId: nextHostId,
     members: normalized,
     updatedAt: now,
+  };
+}
+
+export function convertSeatsToBots(
+  state: LudoGameState,
+  departedPeerIds: string[],
+): LudoGameState {
+  if (departedPeerIds.length === 0) return state;
+  const departedSet = new Set(departedPeerIds);
+  let changed = false;
+  const nextPlayers = state.players.map((player) => {
+    if (!player.isBot && player.ownerPeerId && departedSet.has(player.ownerPeerId)) {
+      changed = true;
+      const converted: PlayerConfig = {
+        ...player,
+        isBot: true,
+        isHost: false,
+        connected: true,
+        regionLabel: 'AI Bot',
+        regionCode: 'AI',
+      };
+      delete converted.ownerPeerId;
+      return converted;
+    }
+    return player;
+  });
+  if (!changed) return state;
+  return {
+    ...state,
+    players: nextPlayers,
+  };
+}
+
+export function syncPlayerConnectionInState(
+  state: LudoGameState,
+  lobby: RoomLobbyState,
+): LudoGameState {
+  const memberById = new Map(lobby.members.map((m) => [m.peerId, m]));
+  let changed = false;
+  const nextPlayers = state.players.map((player) => {
+    if (player.isBot || !player.ownerPeerId) return player;
+    const member = memberById.get(player.ownerPeerId);
+    if (!member) return player;
+    const isConnected = member.connected !== false;
+    const isHost = member.peerId === lobby.hostId;
+    if (player.connected !== isConnected || player.isHost !== isHost) {
+      changed = true;
+      return {
+        ...player,
+        connected: isConnected,
+        isHost,
+        regionLabel: isHost ? 'Host' : 'Joined',
+      };
+    }
+    return player;
+  });
+  if (!changed) return state;
+  return {
+    ...state,
+    players: nextPlayers,
   };
 }
 

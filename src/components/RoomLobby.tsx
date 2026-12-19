@@ -26,6 +26,7 @@ interface RoomLobbyProps {
   lobby: RoomLobbyState;
   localPeerId: string;
   transportMode: TransportMode;
+  socketConnected?: boolean;
   profile: UserProfile;
   messages: ChatMessage[];
   unreadChat: number;
@@ -41,6 +42,7 @@ export function RoomLobby({
   lobby,
   localPeerId,
   transportMode,
+  socketConnected = true,
   profile,
   messages,
   unreadChat,
@@ -112,6 +114,19 @@ export function RoomLobby({
           <ProfileButton profile={profile} onClick={onOpenProfile} />
         </div>
       </div>
+
+      {/* Reconnecting banner when WebSocket connection drops */}
+      {!socketConnected && (
+        <div
+          data-testid="lobby-reconnecting-banner"
+          role="status"
+          aria-live="polite"
+          className="w-full max-w-[760px] mb-3 rounded-xl bg-amber-500/20 border border-amber-300/60 px-4 py-2 text-center text-xs font-semibold text-amber-100 flex items-center justify-center gap-2"
+        >
+          <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+          <span>Reconnecting…</span>
+        </div>
+      )}
 
       {/* Main Lobby Card */}
       <div className="w-full max-w-[760px] player-card-frame rounded-3xl p-5 sm:p-7 flex flex-col gap-5">
@@ -226,10 +241,20 @@ export function RoomLobby({
                           Joined
                         </span>
                       )}
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-200">
-                        <span className="w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
-                        Online
-                      </span>
+                      {member.connected === false ? (
+                        <span
+                          data-testid={`lobby-member-away-${idx}`}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-300/50 text-[11px] font-semibold text-amber-200"
+                        >
+                          <span className="w-2 h-2 rounded-full bg-amber-400" aria-hidden="true" />
+                          Away
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-200">
+                          <span className="w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
+                          Online
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>

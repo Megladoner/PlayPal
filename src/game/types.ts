@@ -4,7 +4,7 @@ export type GameMode = 'computer' | 'local' | 'room';
 
 export type AiDifficulty = 'easy' | 'medium' | 'hard';
 
-export type AppScreen = 'title' | 'room_lobby' | 'playing' | 'paused' | 'gameover';
+export type AppScreen = 'title' | 'local_setup' | 'room_lobby' | 'playing' | 'paused' | 'gameover';
 
 export type TurnPhase = 'await_roll' | 'rolling' | 'await_move' | 'moving' | 'finished';
 
@@ -17,6 +17,8 @@ export interface RoomMember {
   avatarUrl?: string;
   isHost: boolean;
   joinedAt: number;
+  connected?: boolean;
+  disconnectedAt?: number;
 }
 
 export interface RoomLobbyState {
@@ -165,7 +167,9 @@ export interface RoomSyncEnvelope {
     | 'request_sync'
     | 'presence'
     | 'room_ping'
-    | 'room_pong';
+    | 'room_pong'
+    | 'ping'
+    | 'pong';
   payload: unknown;
   sentAt: number;
 }

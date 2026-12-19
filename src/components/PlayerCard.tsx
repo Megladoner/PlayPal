@@ -142,14 +142,26 @@ export function PlayerCard({
             </span>
           </div>
           <span className="flex items-center gap-1 text-[10px] font-medium text-blue-100/90 shrink-0">
-            {player.isBot ? (
-              <Bot className="w-3 h-3 text-amber-300" />
-            ) : player.isHost ? (
-              <Crown className="w-3 h-3 text-amber-300" />
+            {!player.isBot && player.connected === false ? (
+              <span
+                data-testid={`player-away-${player.color}`}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/25 border border-amber-300/55 text-[10px] font-bold text-amber-200"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-300" aria-hidden="true" />
+                Away
+              </span>
             ) : (
-              <Globe2 className="w-3 h-3 text-sky-300" />
+              <>
+                {player.isBot ? (
+                  <Bot className="w-3 h-3 text-amber-300" />
+                ) : player.isHost ? (
+                  <Crown className="w-3 h-3 text-amber-300" />
+                ) : (
+                  <Globe2 className="w-3 h-3 text-sky-300" />
+                )}
+                {!compact && <span>{player.isBot ? 'AI' : player.regionLabel}</span>}
+              </>
             )}
-            {!compact && <span>{player.isBot ? 'AI' : player.regionLabel}</span>}
           </span>
         </div>
 

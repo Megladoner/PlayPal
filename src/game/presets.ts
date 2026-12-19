@@ -51,11 +51,18 @@ export function getRandomizedSeats(
   return shuffleColors(rng).slice(0, playerCount);
 }
 
+export interface LocalPlayerInput {
+  name: string;
+  avatarId: PlayerConfig['avatarId'];
+  avatarUrl?: string;
+}
+
 export interface BuildPlayersOptions {
   preferredColor?: PlayerColor;
   rng?: () => number;
   hostAvatarId?: PlayerConfig['avatarId'];
   hostAvatarUrl?: string;
+  localParticipants?: LocalPlayerInput[];
 }
 
 export function buildPlayersForMatch(
@@ -73,7 +80,27 @@ export function buildPlayersForMatch(
       ? getSeatsForPreferredColor(options.preferredColor ?? 'blue', playerCount)
       : getRandomizedSeats(playerCount, rng);
 
+  const localList = mode === 'local' ? options.localParticipants : undefined;
+
   return colors.map((color, idx) => {
+    if (localList && localList[idx]) {
+      const entry = localList[idx];
+      const fallbackName = idx === 0 ? cleanHost : `Player ${idx + 1}`;
+      return {
+        id: `player-${color}`,
+        color,
+        name: entry.name.trim() || fallbackName,
+        isBot: false,
+        level: idx === 0 ? 3 : idx + 1,
+        coins: DEFAULT_COINS[idx % DEFAULT_COINS.length],
+        avatarId: entry.avatarId,
+        avatarUrl: entry.avatarUrl,
+        regionLabel: idx === 0 ? 'You' : 'Local',
+        regionCode: 'GL',
+        connected: true,
+      };
+    }
+
     if (idx === 0) {
       return {
         id: `player-${color}`,

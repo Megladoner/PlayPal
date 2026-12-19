@@ -249,6 +249,34 @@ test('Local and Room modes assign unique randomized colors ignoring preferredCol
   assert.equal(roomPlayers[2].name, 'Computer 2');
 });
 
+test('Local mode supports match-only custom names and avatars with fallback names and randomized colors', () => {
+  const players = buildPlayersForMatch('local', 3, 'Alex', {
+    rng: () => 0.4,
+    localParticipants: [
+      { name: 'Alex', avatarId: 'fox', avatarUrl: 'data:image/jpeg;base64,p1' },
+      { name: 'Maya', avatarId: 'cat' },
+      { name: '   ', avatarId: 'crown' },
+    ],
+  });
+
+  assert.equal(players.length, 3);
+  assert.equal(new Set(players.map((p) => p.color)).size, 3);
+  assert.ok(players.every((p) => !p.isBot));
+
+  assert.equal(players[0].name, 'Alex');
+  assert.equal(players[0].avatarId, 'fox');
+  assert.equal(players[0].avatarUrl, 'data:image/jpeg;base64,p1');
+  assert.equal(players[0].regionLabel, 'You');
+
+  assert.equal(players[1].name, 'Maya');
+  assert.equal(players[1].avatarId, 'cat');
+  assert.equal(players[1].regionLabel, 'Local');
+
+  // Blank friend name falls back cleanly to "Player 3"
+  assert.equal(players[2].name, 'Player 3');
+  assert.equal(players[2].avatarId, 'crown');
+});
+
 test('smart auto-move triggers for a single playable token on non-6 rolls across all 4 colors', () => {
   const players = buildPlayersForMatch('computer', 4, 'Alice', { preferredColor: 'blue' });
   const baseState = createInitialGameState(players);

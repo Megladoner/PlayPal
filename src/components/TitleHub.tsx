@@ -323,7 +323,13 @@ export function TitleHub({
                 className="w-full h-12 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 active:scale-[0.99] text-slate-950 font-display font-bold text-lg flex items-center justify-center gap-2 shadow-[0_6px_18px_rgba(16,185,129,0.4)] border-2 border-emerald-200/80 transition-all cursor-pointer"
               >
                 {mode === 'room' ? <Users className="w-5 h-5" /> : <Play className="w-5 h-5 fill-current" />}
-                <span>{mode === 'room' ? `Open ${playerCount}P Room Lobby` : 'Play Ludo'}</span>
+                <span>
+                  {mode === 'room'
+                    ? `Open ${playerCount}P Room Lobby`
+                    : mode === 'local'
+                      ? 'Set Up Players'
+                      : 'Play Ludo'}
+                </span>
               </button>
             </div>
 

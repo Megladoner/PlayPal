@@ -8,6 +8,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
 import { ChatDrawer } from './components/ChatDrawer';
+import { LandingPage } from './components/LandingPage';
 import { LudoBoard } from './components/LudoBoard';
 import { PauseModal, RulesModal, VictoryModal } from './components/Modals';
 import { PlayerCard } from './components/PlayerCard';
@@ -48,20 +49,31 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-function getQueryDefaults(): { autostart: boolean; roomFromUrl: string } {
+function normalizeRoute(pathname: string): string {
+  const trimmed = pathname.replace(/\/+$/, '');
+  return trimmed || '/';
+}
+
+function getQueryDefaults(): { route: string; autostart: boolean; roomFromUrl: string } {
   if (typeof window === 'undefined') {
-    return { autostart: false, roomFromUrl: '' };
+    return { route: '/', autostart: false, roomFromUrl: '' };
   }
   const params = new URLSearchParams(window.location.search);
   const autostart = params.get('autostart') === '1';
   const roomFromUrl = sanitizeRoomCode(params.get('room') ?? '');
-  return { autostart, roomFromUrl };
+  let route = normalizeRoute(window.location.pathname);
+  // Keep direct ?room= or ?autostart= links working cleanly on /ludo
+  if (route === '/' && (roomFromUrl || autostart)) {
+    route = '/ludo';
+  }
+  return { route, autostart, roomFromUrl };
 }
 
 export default function App() {
   const queryDefaults = useMemo(() => getQueryDefaults(), []);
   const peerIdRef = useRef<string>(makeId('peer'));
 
+  const [route, setRoute] = useState<string>(queryDefaults.route);
   const [screen, setScreen] = useState<AppScreen>(queryDefaults.autostart ? 'playing' : 'title');
   const [mode, setMode] = useState<GameMode>(queryDefaults.roomFromUrl ? 'room' : 'computer');
   const [playerCount, setPlayerCount] = useState<2 | 3 | 4>(4);
@@ -120,10 +132,56 @@ export default function App() {
     timersRef.current = [];
   }, []);
 
+  const isLudoRoute = route === '/ludo';
+
+  const navigateTo = useCallback(
+    (targetRoute: string) => {
+      const clean = normalizeRoute(targetRoute);
+      if (typeof window !== 'undefined' && normalizeRoute(window.location.pathname) !== clean) {
+        window.history.pushState(null, '', clean);
+      }
+      if (clean !== '/ludo') {
+        clearScheduledTimers();
+        setChatOpen(false);
+        setRulesOpen(false);
+        setScreen('title');
+      } else {
+        setScreen('title');
+      }
+      setRoute(clean);
+    },
+    [clearScheduledTimers],
+  );
+
+  // Sync browser Back/Forward navigation
+  useEffect(() => {
+    const onPopState = () => {
+      const nextRoute = normalizeRoute(window.location.pathname);
+      if (nextRoute !== '/ludo') {
+        clearScheduledTimers();
+        setChatOpen(false);
+        setRulesOpen(false);
+        setScreen('title');
+      } else {
+        setScreen('title');
+      }
+      setRoute(nextRoute);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [clearScheduledTimers]);
+
+  // Normalize /?room=... or /?autostart=1 URLs to /ludo cleanly
+  useEffect(() => {
+    if (typeof window !== 'undefined' && route === '/ludo' && normalizeRoute(window.location.pathname) === '/') {
+      window.history.replaceState(null, '', `/ludo${window.location.search}`);
+    }
+  }, [route]);
+
   // Sync document.body.dataset.state for accessibility & automated state inspection
   useEffect(() => {
-    document.body.dataset.state = screen;
-  }, [screen]);
+    document.body.dataset.state = isLudoRoute ? screen : 'landing';
+  }, [isLudoRoute, screen]);
 
   // Clear timers on unmount
   useEffect(() => {
@@ -418,6 +476,7 @@ export default function App() {
   // Global keyboard shortcuts (Enter/Space on Title, Space to roll, P/Esc pause, M mute)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!isLudoRoute) return;
       const target = e.target as HTMLElement | null;
       const isTyping =
         target &&
@@ -464,7 +523,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [chatOpen, rulesOpen, screen, startNewMatch, triggerRoll]);
+  }, [chatOpen, isLudoRoute, rulesOpen, screen, startNewMatch, triggerRoll]);
 
   const handleToggleMute = () => {
     const nextMuted = soundEngine.toggleMute();
@@ -531,6 +590,10 @@ export default function App() {
     );
   };
 
+  if (!isLudoRoute) {
+    return <LandingPage onOpenGame={navigateTo} />;
+  }
+
   if (screen === 'title') {
     return (
       <TitleHub
@@ -547,6 +610,7 @@ export default function App() {
         roomCode={roomCode}
         onRoomCodeChange={setRoomCode}
         onStartGame={startNewMatch}
+        onBackHome={() => navigateTo('/')}
       />
     );
   }

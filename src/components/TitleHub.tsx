@@ -2,10 +2,11 @@ import { Bot, Check, Copy, Link2, Play, Shuffle, Users } from 'lucide-react';
 import { useState } from 'react';
 import { COLOR_THEME } from '../game/boardGeometry';
 import { createShowcaseTokens } from '../game/ludoEngine';
-import { ARCADE_GAMES, CLOCKWISE_COLORS } from '../game/presets';
+import { CLOCKWISE_COLORS } from '../game/presets';
 import type { AiDifficulty, GameMode, PlayerColor } from '../game/types';
 import { buildInviteUrl, generateRoomCode, sanitizeRoomCode } from '../multiplayer/roomTransport';
 import { LudoBoard } from './LudoBoard';
+import { PlayPalLogo } from './PlayPalLogo';
 
 interface TitleHubProps {
   mode: GameMode;
@@ -21,6 +22,7 @@ interface TitleHubProps {
   roomCode: string;
   onRoomCodeChange: (code: string) => void;
   onStartGame: (overrideRoomCode?: string) => void;
+  onBackHome: () => void;
 }
 
 const SHOWCASE_TOKENS = createShowcaseTokens();
@@ -39,6 +41,7 @@ export function TitleHub({
   roomCode,
   onRoomCodeChange,
   onStartGame,
+  onBackHome,
 }: TitleHubProps) {
   const [joinInput, setJoinInput] = useState(roomCode);
   const [copied, setCopied] = useState(false);
@@ -67,19 +70,15 @@ export function TitleHub({
     <div className="min-h-screen w-full ludo-arena-bg flex flex-col justify-between items-center px-4 py-5 sm:px-6 lg:px-10">
       <div className="w-full max-w-[1160px] flex flex-col gap-6 sm:gap-7">
         {/* Centered Top Brand Header */}
-        <header className="w-full flex items-center justify-center gap-3 pt-1">
-          <svg viewBox="0 0 48 48" className="w-11 h-11 sm:w-12 sm:h-12 shrink-0 drop-shadow-[0_4px_10px_rgba(0,0,0,0.35)]" aria-hidden="true">
-            <rect x="3" y="3" width="42" height="42" rx="11" fill="#0b4ea2" stroke="#f4c430" strokeWidth="3" />
-            <rect x="11" y="11" width="26" height="26" rx="6" fill="#ffffff" />
-            <circle cx="18" cy="18" r="2.7" fill="#26a6f5" />
-            <circle cx="30" cy="18" r="2.7" fill="#e61c24" />
-            <circle cx="24" cy="24" r="2.9" fill="#dc2626" />
-            <circle cx="18" cy="30" r="2.7" fill="#f5d216" />
-            <circle cx="30" cy="30" r="2.7" fill="#12994a" />
-          </svg>
-          <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-white leading-none text-center [text-shadow:0_3px_10px_rgba(0,0,0,0.35)]">
-            PlayPal
-          </h1>
+        <header className="w-full flex items-center justify-center pt-1">
+          <button
+            type="button"
+            onClick={onBackHome}
+            aria-label="Back to PlayPal home"
+            className="cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 transition-opacity hover:opacity-90"
+          >
+            <PlayPalLogo size="md" />
+          </button>
         </header>
 
         {/* Asymmetric Hero Showcase: Left Controls + Right Live Ludo Board Centerpiece */}
@@ -293,9 +292,6 @@ export function TitleHub({
                       className="flex-1 min-w-0 h-9 rounded-lg bg-[#083066] border border-white/20 px-3 text-xs font-mono text-white uppercase tracking-wider focus:outline-none focus:ring-2 focus:ring-amber-300"
                     />
                   </div>
-                  <p className="text-[11px] text-blue-200/75 leading-snug">
-                    Colors are randomized in room play. Syncs across browser tabs out of the box; deploy the included Cloudflare Worker for global rooms.
-                  </p>
                 </div>
               )}
 
@@ -328,37 +324,10 @@ export function TitleHub({
               tokens={SHOWCASE_TOKENS}
               movableTokenIds={[]}
               onTokenClick={() => {}}
+              interactive={false}
             />
           </div>
         </div>
-
-        {/* Bottom Arcade Preview Strip: Ludo live + Chess, Snakes & Ladders, Checkers upcoming */}
-        <section aria-label="Game library" className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-2">
-          {ARCADE_GAMES.map((game) => (
-            <div
-              key={game.id}
-              className={`rounded-2xl p-3.5 border transition-colors ${
-                game.status === 'live'
-                  ? 'bg-[#093e82]/90 border-amber-400/90'
-                  : 'bg-[#072c5e]/70 border-white/15'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <span className="font-display font-semibold text-sm text-white truncate">
-                  {game.title}
-                </span>
-                <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{ backgroundColor: game.accent }}
-                  aria-hidden="true"
-                />
-              </div>
-              <div className="text-[11px] text-blue-200/85">
-                {game.players} · {game.status === 'live' ? 'Playable now' : 'Coming next'}
-              </div>
-            </div>
-          ))}
-        </section>
       </div>
     </div>
   );

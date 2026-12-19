@@ -1,0 +1,82 @@
+import { Play } from 'lucide-react';
+import { createShowcaseTokens } from '../game/ludoEngine';
+import { ARCADE_GAMES, type ArcadeGameTile } from '../game/presets';
+import { LudoBoard } from './LudoBoard';
+import { PlayPalLogo } from './PlayPalLogo';
+
+interface LandingPageProps {
+  onOpenGame: (route: string) => void;
+}
+
+const SHOWCASE_TOKENS = createShowcaseTokens();
+
+function GameCardArt({ gameId }: { gameId: string }) {
+  if (gameId === 'ludo') {
+    return (
+      <div className="w-full max-w-[240px] mx-auto pointer-events-none select-none transition-transform duration-200 group-hover:scale-[1.03]">
+        <LudoBoard
+          tokens={SHOWCASE_TOKENS}
+          movableTokenIds={[]}
+          onTokenClick={() => {}}
+          interactive={false}
+        />
+      </div>
+    );
+  }
+
+  return null;
+}
+
+export function LandingPage({ onOpenGame }: LandingPageProps) {
+  const activeGames: ArcadeGameTile[] = ARCADE_GAMES.filter((g) => g.status === 'live');
+  const isSingle = activeGames.length === 1;
+
+  return (
+    <div className="min-h-screen w-full ludo-arena-bg flex flex-col items-center justify-center px-4 py-10 sm:px-6">
+      <div className="w-full max-w-[960px] flex flex-col items-center gap-10 sm:gap-12">
+        <header className="w-full flex items-center justify-center">
+          <PlayPalLogo size="lg" />
+        </header>
+
+        <main
+          aria-label="Active games"
+          className={`w-full grid gap-6 ${
+            isSingle
+              ? 'grid-cols-1 max-w-[320px] sm:max-w-[340px]'
+              : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+          }`}
+        >
+          {activeGames.map((game) => (
+            <button
+              key={game.id}
+              type="button"
+              data-testid={`game-card-${game.id}`}
+              onClick={() => onOpenGame(game.route)}
+              className="group player-card-frame rounded-3xl p-5 sm:p-6 flex flex-col items-center gap-5 text-center transition-all duration-200 hover:-translate-y-1 hover:shadow-[0_14px_32px_rgba(4,22,54,0.6),0_0_0_2px_rgba(253,224,71,0.9)] active:translate-y-0 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300/80 cursor-pointer"
+            >
+              <GameCardArt gameId={game.id} />
+
+              <div className="w-full flex items-center justify-between gap-3 pt-1">
+                <div className="text-left min-w-0">
+                  <div className="font-display text-2xl font-bold text-white leading-tight truncate">
+                    {game.title}
+                  </div>
+                  <div className="text-xs font-medium text-blue-100/85 mt-0.5">
+                    {game.players}
+                  </div>
+                </div>
+
+                <span
+                  className="w-11 h-11 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 text-slate-950 flex items-center justify-center shadow-[0_4px_14px_rgba(16,185,129,0.45)] border border-emerald-200/80 shrink-0 transition-transform duration-200 group-hover:scale-105"
+                  aria-hidden="true"
+                >
+                  <Play className="w-5 h-5 fill-current ml-0.5" />
+                </span>
+              </div>
+            </button>
+          ))}
+        </main>
+      </div>
+    </div>
+  );
+}

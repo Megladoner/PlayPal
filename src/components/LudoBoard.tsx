@@ -24,6 +24,8 @@ interface LudoBoardProps {
   hoppingTokenId?: string | null;
   /** Incremented each square stepped so the jump keyframe restarts cleanly */
   hopTick?: number;
+  /** When false, renders pins as static spans so the board can sit inside clickable cards */
+  interactive?: boolean;
 }
 
 const CELL_STROKE = '#64748b';
@@ -87,6 +89,7 @@ function TokenPin({
   isActiveColor,
   isHopping,
   hopTick,
+  interactive,
   onClick,
   zIndex,
   styleLeft,
@@ -98,6 +101,7 @@ function TokenPin({
   isActiveColor: boolean;
   isHopping: boolean;
   hopTick: number;
+  interactive: boolean;
   onClick: () => void;
   zIndex: number;
   styleLeft: string;
@@ -109,35 +113,21 @@ function TokenPin({
     token.progress === -1 ? ' in base' : token.progress === MAX_PROGRESS ? ' at home' : ` on step ${token.progress}`
   }${isMovable ? ', movable' : ''}`;
 
-  return (
-    <button
-      type="button"
-      onClick={(e) => {
-        e.currentTarget.blur();
-        if (isMovable) {
-          onClick();
-        }
-      }}
-      aria-label={label}
-      data-testid={`token-${token.id}`}
-      data-progress={token.progress}
-      data-movable={isMovable ? 'true' : 'false'}
-      data-hopping={isHopping ? 'true' : 'false'}
-      tabIndex={isMovable ? 0 : -1}
-      disabled={!isMovable}
-      className={`absolute flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yellow-300 ${
-        isMovable ? 'cursor-pointer' : 'cursor-default pointer-events-none'
-      }`}
-      style={{
-        left: styleLeft,
-        top: styleTop,
-        width: `${GRID_UNIT * 1.15}%`,
-        height: `${GRID_UNIT * 1.15}%`,
-        transform: `translate(-50%, -50%) scale(${scale})`,
-        transition: 'left 205ms cubic-bezier(0.32, 0.05, 0.25, 1), top 205ms cubic-bezier(0.32, 0.05, 0.25, 1), transform 180ms ease-out',
-        zIndex: isHopping ? 70 : isMovable ? zIndex + 40 : zIndex + (isActiveColor ? 10 : 0),
-      }}
-    >
+  const className = `absolute flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yellow-300 ${
+    isMovable ? 'cursor-pointer' : 'cursor-default pointer-events-none'
+  }`;
+  const pinStyle = {
+    left: styleLeft,
+    top: styleTop,
+    width: `${GRID_UNIT * 1.15}%`,
+    height: `${GRID_UNIT * 1.15}%`,
+    transform: `translate(-50%, -50%) scale(${scale})`,
+    transition: 'left 205ms cubic-bezier(0.32, 0.05, 0.25, 1), top 205ms cubic-bezier(0.32, 0.05, 0.25, 1), transform 180ms ease-out',
+    zIndex: isHopping ? 70 : isMovable ? zIndex + 40 : zIndex + (isActiveColor ? 10 : 0),
+  };
+
+  const innerContent = (
+    <>
       {/* Pulsing target ring for movable pins */}
       {isMovable && (
         <span
@@ -191,6 +181,43 @@ function TokenPin({
           <ellipse cx="18.6" cy="12.6" rx="3.4" ry="2.2" transform="rotate(-24 18.6 12.6)" fill="rgba(255,255,255,0.62)" />
         </svg>
       </span>
+    </>
+  );
+
+  if (!interactive) {
+    return (
+      <span
+        aria-hidden="true"
+        data-testid={`token-${token.id}`}
+        data-progress={token.progress}
+        className={className}
+        style={pinStyle}
+      >
+        {innerContent}
+      </span>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.currentTarget.blur();
+        if (isMovable) {
+          onClick();
+        }
+      }}
+      aria-label={label}
+      data-testid={`token-${token.id}`}
+      data-progress={token.progress}
+      data-movable={isMovable ? 'true' : 'false'}
+      data-hopping={isHopping ? 'true' : 'false'}
+      tabIndex={isMovable ? 0 : -1}
+      disabled={!isMovable}
+      className={className}
+      style={pinStyle}
+    >
+      {innerContent}
     </button>
   );
 }
@@ -204,6 +231,7 @@ export function LudoBoard({
   burstEffect = null,
   hoppingTokenId = null,
   hopTick = 0,
+  interactive = true,
 }: LudoBoardProps) {
   // Group overlapping tokens by rounded grid coordinate so stacked pins offset cleanly
   const grouped = new Map<string, TokenState[]>();
@@ -372,6 +400,7 @@ export function LudoBoard({
             isActiveColor={token.color === activeColor}
             isHopping={hoppingTokenId === token.id}
             hopTick={hopTick}
+            interactive={interactive}
             onClick={() => onTokenClick(token.id)}
             zIndex={10 + idxInGroup}
             styleLeft={`${leftPct}%`}

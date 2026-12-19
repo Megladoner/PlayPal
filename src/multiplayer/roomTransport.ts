@@ -35,6 +35,7 @@ export function sanitizeRoomCode(raw: string): string {
 export function buildInviteUrl(roomCode: string): string {
   if (typeof window === 'undefined') return '';
   const url = new URL(window.location.href);
+  url.pathname = '/ludo';
   url.searchParams.delete('autostart');
   url.searchParams.set('room', roomCode);
   return url.toString();

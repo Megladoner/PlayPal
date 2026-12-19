@@ -130,6 +130,7 @@ export const QUICK_REACTIONS = [
 export interface ArcadeGameTile {
   id: string;
   title: string;
+  route: string;
   players: string;
   status: 'live' | 'soon';
   accent: string;
@@ -140,6 +141,7 @@ export const ARCADE_GAMES: ArcadeGameTile[] = [
   {
     id: 'ludo',
     title: 'Classic Ludo',
+    route: '/ludo',
     players: '2–4 Players',
     status: 'live',
     accent: '#26a6f5',
@@ -148,6 +150,7 @@ export const ARCADE_GAMES: ArcadeGameTile[] = [
   {
     id: 'chess',
     title: 'Chess',
+    route: '/chess',
     players: '2 Players',
     status: 'soon',
     accent: '#f4c430',
@@ -156,6 +159,7 @@ export const ARCADE_GAMES: ArcadeGameTile[] = [
   {
     id: 'snakes',
     title: 'Snakes & Ladders',
+    route: '/snakes',
     players: '2–4 Players',
     status: 'soon',
     accent: '#12994a',
@@ -164,6 +168,7 @@ export const ARCADE_GAMES: ArcadeGameTile[] = [
   {
     id: 'checkers',
     title: 'Checkers',
+    route: '/checkers',
     players: '2 Players',
     status: 'soon',
     accent: '#e61c24',

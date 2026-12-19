@@ -31,12 +31,15 @@ import type {
   AiDifficulty,
   AppScreen,
   ChatMessage,
+  DiceLandPayload,
+  DiceRollPayload,
   GameMode,
   LudoGameState,
   PlayerColor,
   RoomLobbyState,
   RoomMember,
   RoomSyncEnvelope,
+  TokenMovePayload,
 } from './game/types';
 import {
   addMemberToLobby,
@@ -180,6 +183,25 @@ export default function App() {
   const screenRef = useRef<AppScreen>(screen);
   screenRef.current = screen;
 
+  // Synchronized animation coordination refs (prevents mid-hop snapping or duplicate replays)
+  const moveTimersRef = useRef<number[]>([]);
+  const rollTimersRef = useRef<number[]>([]);
+  const activeMoveIdRef = useRef<string | null>(null);
+  const lastAnimatedMoveIdRef = useRef<string | null>(null);
+  const pendingStateRef = useRef<LudoGameState | null>(null);
+  const activeRollIdRef = useRef<string | null>(null);
+  const activeRollStartedAtRef = useRef<number>(0);
+  const lastLandedRollIdRef = useRef<string | null>(null);
+  const remoteHandlersRef = useRef<{
+    onDiceRoll: (payload: DiceRollPayload) => void;
+    onDiceLand: (payload: DiceLandPayload) => void;
+    onTokenMove: (payload: TokenMovePayload) => void;
+  }>({
+    onDiceRoll: () => {},
+    onDiceLand: () => {},
+    onTokenMove: () => {},
+  });
+
   const scheduleTimeout = useCallback((fn: () => void, ms: number): number => {
     const id = window.setTimeout(() => {
       timersRef.current = timersRef.current.filter((t) => t !== id);
@@ -194,11 +216,32 @@ export default function App() {
     timersRef.current = timersRef.current.filter((t) => t !== id);
   }, []);
 
+  const clearMoveTimers = useCallback(() => {
+    for (const id of moveTimersRef.current) {
+      window.clearTimeout(id);
+      timersRef.current = timersRef.current.filter((t) => t !== id);
+    }
+    moveTimersRef.current = [];
+  }, []);
+
+  const clearRollTimers = useCallback(() => {
+    for (const id of rollTimersRef.current) {
+      window.clearTimeout(id);
+      timersRef.current = timersRef.current.filter((t) => t !== id);
+    }
+    rollTimersRef.current = [];
+  }, []);
+
   const clearScheduledTimers = useCallback(() => {
     for (const id of timersRef.current) {
       window.clearTimeout(id);
     }
     timersRef.current = [];
+    moveTimersRef.current = [];
+    rollTimersRef.current = [];
+    activeMoveIdRef.current = null;
+    pendingStateRef.current = null;
+    activeRollIdRef.current = null;
   }, []);
 
   const isLudoRoute = route === '/ludo';
@@ -425,6 +468,8 @@ export default function App() {
           const incomingState = envelope.payload as LudoGameState;
           if (!incomingState || !Array.isArray(incomingState.players)) return;
           clearScheduledTimers();
+          lastAnimatedMoveIdRef.current = null;
+          lastLandedRollIdRef.current = null;
           matchIdRef.current = makeId('match');
           recordedMatchIdRef.current = null;
           rolledLocallyRef.current = false;
@@ -439,16 +484,26 @@ export default function App() {
         }
 
         if (envelope.type === 'dice_roll') {
-          const payload = (envelope.payload ?? {}) as { color?: PlayerColor; value?: number };
-          if (!payload.color || !payload.value) return;
-          setRollTrigger((n) => n + 1);
-          setLastDiceByColor((prev) => ({ ...prev, [payload.color!]: payload.value! }));
-          soundEngine.playDiceRoll();
-          setGameState((prev) =>
-            prev.turnPhase === 'await_roll'
-              ? { ...prev, turnPhase: 'rolling', diceValue: payload.value! }
-              : prev,
-          );
+          const payload = envelope.payload as DiceRollPayload;
+          if (payload && payload.color && payload.value) {
+            remoteHandlersRef.current.onDiceRoll(payload);
+          }
+          return;
+        }
+
+        if (envelope.type === 'dice_land') {
+          const payload = envelope.payload as DiceLandPayload;
+          if (payload && payload.nextState && Array.isArray(payload.nextState.players)) {
+            remoteHandlersRef.current.onDiceLand(payload);
+          }
+          return;
+        }
+
+        if (envelope.type === 'token_move') {
+          const payload = envelope.payload as TokenMovePayload;
+          if (payload && payload.moveId && payload.tokenId && Array.isArray(payload.pathSteps)) {
+            remoteHandlersRef.current.onTokenMove(payload);
+          }
           return;
         }
 
@@ -468,6 +523,11 @@ export default function App() {
         if (envelope.type === 'game_state') {
           const incomingState = envelope.payload as LudoGameState;
           if (incomingState && Array.isArray(incomingState.players)) {
+            // Never snap or teleport a token mid-hop; defer until active hop animation lands
+            if (activeMoveIdRef.current) {
+              pendingStateRef.current = incomingState;
+              return;
+            }
             rolledLocallyRef.current = false;
             stateRef.current = incomingState;
             setGameState(incomingState);
@@ -706,6 +766,8 @@ export default function App() {
     matchIdRef.current = makeId('match');
     recordedMatchIdRef.current = null;
     rolledLocallyRef.current = false;
+    lastAnimatedMoveIdRef.current = null;
+    lastLandedRollIdRef.current = null;
     stateRef.current = initial;
     setGameState(initial);
     setLastDiceByColor({ blue: 1, red: 1, green: 1, yellow: 1 });
@@ -738,6 +800,8 @@ export default function App() {
     matchIdRef.current = makeId('match');
     recordedMatchIdRef.current = null;
     rolledLocallyRef.current = false;
+    lastAnimatedMoveIdRef.current = null;
+    lastLandedRollIdRef.current = null;
     stateRef.current = initial;
     setGameState(initial);
     setMessages([]);
@@ -752,6 +816,185 @@ export default function App() {
 
   const isRoomHost = Boolean(roomLobby && roomLobby.hostId === peerIdRef.current);
 
+  const settleMoveEffects = useCallback(
+    (payload: TokenMovePayload) => {
+      const landPos = getTokenBoardPosition(payload.tokenColor, payload.tokenIndex, payload.toProgress);
+      const triggerBurst = (color: string) => {
+        const effectId = Date.now() + Math.random();
+        setBurstEffect({ x: landPos.x, y: landPos.y, color, id: effectId });
+        scheduleTimeout(() => {
+          setBurstEffect((prev) => (prev?.id === effectId ? null : prev));
+        }, 500);
+      };
+
+      if (payload.gameEnded) {
+        soundEngine.playVictory();
+        triggerBurst('#facc15');
+      } else if (payload.capturedTokenIds.length > 0) {
+        soundEngine.playCapture();
+        setCaptureShake(true);
+        triggerBurst('#ef4444');
+        scheduleTimeout(() => setCaptureShake(false), 360);
+      } else if (payload.reachedHome) {
+        soundEngine.playHomeArrival();
+        triggerBurst('#4ade80');
+      } else if (payload.fromProgress === -1) {
+        soundEngine.playUnlock();
+      } else if (payload.landedOnSafe) {
+        soundEngine.playSafeStar();
+      }
+    },
+    [scheduleTimeout],
+  );
+
+  /**
+   * Shared step-by-step hop animation player used identically for:
+   * - Local player moves
+   * - AI bot moves
+   * - Remote opponent moves received via `token_move`
+   */
+  const playMoveAnimation = useCallback(
+    (payload: TokenMovePayload, broadcastFinalState: boolean) => {
+      if (lastAnimatedMoveIdRef.current === payload.moveId) return;
+
+      // Flush any previous in-flight move cleanly so no token ever freezes mid-air
+      if (activeMoveIdRef.current && pendingStateRef.current) {
+        clearMoveTimers();
+        const prevFinal = pendingStateRef.current;
+        pendingStateRef.current = null;
+        activeMoveIdRef.current = null;
+        setHoppingTokenId(null);
+        stateRef.current = prevFinal;
+        setGameState(prevFinal);
+      }
+
+      lastAnimatedMoveIdRef.current = payload.moveId;
+      activeMoveIdRef.current = payload.moveId;
+      pendingStateRef.current = payload.nextState;
+
+      // Synchronously enter moving phase and clear bounce hints so board stays crisp
+      const movingBase = stateRef.current;
+      const movingState: LudoGameState = {
+        ...movingBase,
+        turnPhase: 'moving',
+        movableTokenIds: [],
+      };
+      stateRef.current = movingState;
+      setGameState(movingState);
+
+      const steps = payload.pathSteps;
+      steps.forEach((stepProgress, idx) => {
+        const hopTimer = scheduleTimeout(() => {
+          soundEngine.playTokenHop(idx);
+          setHoppingTokenId(payload.tokenId);
+          setHopTick((tick) => tick + 1);
+          setGameState((prev) => ({
+            ...prev,
+            tokens: prev.tokens.map((t) =>
+              t.id === payload.tokenId ? { ...t, progress: stepProgress } : t,
+            ),
+          }));
+        }, idx * HOP_STEP_MS);
+        moveTimersRef.current.push(hopTimer);
+      });
+
+      const settleDelay = Math.max(steps.length * HOP_STEP_MS + 90, 260);
+      const settleTimer = scheduleTimeout(() => {
+        moveTimersRef.current = [];
+        activeMoveIdRef.current = null;
+        setHoppingTokenId(null);
+        settleMoveEffects(payload);
+
+        const finalState = pendingStateRef.current ?? payload.nextState;
+        pendingStateRef.current = null;
+        if (!broadcastFinalState) {
+          rolledLocallyRef.current = false;
+        }
+        stateRef.current = finalState;
+        setGameState(finalState);
+
+        if (broadcastFinalState) {
+          broadcastStateIfRoom(finalState);
+        }
+
+        if (payload.gameEnded || finalState.turnPhase === 'finished') {
+          scheduleTimeout(() => setScreen('gameover'), 480);
+        }
+      }, settleDelay);
+      moveTimersRef.current.push(settleTimer);
+    },
+    [broadcastStateIfRoom, clearMoveTimers, scheduleTimeout, settleMoveEffects],
+  );
+
+  // Keep remote WebSocket/BroadcastChannel handlers pointed at fresh callbacks
+  remoteHandlersRef.current = {
+    onDiceRoll: (payload: DiceRollPayload) => {
+      if (activeRollIdRef.current === payload.rollId) return;
+      // Flush any finished hop immediately so the new roll animates on the right die
+      if (activeMoveIdRef.current && pendingStateRef.current) {
+        clearMoveTimers();
+        const prevFinal = pendingStateRef.current;
+        pendingStateRef.current = null;
+        activeMoveIdRef.current = null;
+        setHoppingTokenId(null);
+        stateRef.current = prevFinal;
+      }
+      clearRollTimers();
+      activeRollIdRef.current = payload.rollId;
+      activeRollStartedAtRef.current = Date.now();
+      setRollTrigger((n) => n + 1);
+      setLastDiceByColor((prev) => ({ ...prev, [payload.color]: payload.value }));
+      soundEngine.playDiceRoll();
+
+      const rollingState: LudoGameState = {
+        ...stateRef.current,
+        turnPhase: 'rolling',
+        diceValue: payload.value,
+      };
+      stateRef.current = rollingState;
+      setGameState(rollingState);
+    },
+    onDiceLand: (payload: DiceLandPayload) => {
+      if (lastLandedRollIdRef.current === payload.rollId) return;
+      lastLandedRollIdRef.current = payload.rollId;
+
+      const finishLand = () => {
+        clearRollTimers();
+        if (activeRollIdRef.current === payload.rollId) {
+          activeRollIdRef.current = null;
+        }
+        setLastDiceByColor((prev) => ({ ...prev, [payload.color]: payload.value }));
+        soundEngine.playDiceLand(payload.value);
+        if (payload.forfeited) {
+          soundEngine.playForfeit();
+        }
+        rolledLocallyRef.current = false;
+        stateRef.current = payload.nextState;
+        setGameState(payload.nextState);
+      };
+
+      // If `dice_land` arrived slightly early, let the 3D cube finish its tumble cleanly
+      const elapsed =
+        activeRollIdRef.current === payload.rollId
+          ? Date.now() - activeRollStartedAtRef.current
+          : 0;
+      const remaining =
+        activeRollIdRef.current === payload.rollId
+          ? Math.max(0, DICE_ROLL_DURATION_MS - elapsed)
+          : 0;
+
+      if (remaining > 40) {
+        const timerId = scheduleTimeout(finishLand, remaining);
+        rollTimersRef.current.push(timerId);
+      } else {
+        finishLand();
+      }
+    },
+    onTokenMove: (payload: TokenMovePayload) => {
+      playMoveAnimation(payload, false);
+    },
+  };
+
   // Trigger a tactile 3D dice roll with realistic sound effects
   const triggerRoll = useCallback(() => {
     const current = stateRef.current;
@@ -762,12 +1005,18 @@ export default function App() {
     soundEngine.unlock();
     const rolledValue = rollDiceValue();
     const rollerColor = roller.color;
+    const rollId = makeId('roll');
+
+    clearRollTimers();
+    activeRollIdRef.current = rollId;
+    activeRollStartedAtRef.current = Date.now();
     setRollTrigger((n) => n + 1);
     setLastDiceByColor((prev) => ({ ...prev, [rollerColor]: rolledValue }));
     soundEngine.playDiceRoll();
 
     if (mode === 'room' && transportRef.current) {
-      transportRef.current.send('dice_roll', { color: rollerColor, value: rolledValue });
+      const rollPayload: DiceRollPayload = { rollId, color: rollerColor, value: rolledValue };
+      transportRef.current.send('dice_roll', rollPayload);
     }
 
     rolledLocallyRef.current = true;
@@ -779,7 +1028,10 @@ export default function App() {
     stateRef.current = rollingState;
     setGameState(rollingState);
 
-    scheduleTimeout(() => {
+    const landTimer = scheduleTimeout(() => {
+      rollTimersRef.current = [];
+      activeRollIdRef.current = null;
+      lastLandedRollIdRef.current = rollId;
       soundEngine.playDiceLand(rolledValue);
       const latest = stateRef.current;
       if (latest.turnPhase !== 'rolling') return;
@@ -790,11 +1042,24 @@ export default function App() {
       }
       stateRef.current = resolved;
       setGameState(resolved);
-      broadcastStateIfRoom(resolved);
-    }, DICE_ROLL_DURATION_MS);
-  }, [broadcastStateIfRoom, isRoomHost, mode, scheduleTimeout, screen]);
 
-  // Execute a token move with step-by-step hop animations and event audio
+      if (mode === 'room' && transportRef.current) {
+        const landPayload: DiceLandPayload = {
+          rollId,
+          color: rollerColor,
+          value: rolledValue,
+          forfeited: resolved.lastRollWasForfeited,
+          nextState: resolved,
+        };
+        transportRef.current.send('dice_land', landPayload);
+      } else {
+        broadcastStateIfRoom(resolved);
+      }
+    }, DICE_ROLL_DURATION_MS);
+    rollTimersRef.current.push(landTimer);
+  }, [broadcastStateIfRoom, clearRollTimers, isRoomHost, mode, scheduleTimeout, screen]);
+
+  // Execute a token move with synchronized step-by-step hop animations and event audio
   const executeMove = useCallback(
     (tokenId: string) => {
       const current = stateRef.current;
@@ -804,70 +1069,30 @@ export default function App() {
 
       soundEngine.unlock();
       const result = applyTokenMove(current, tokenId);
-      const tokenColor = result.nextState.tokens.find((t) => t.id === tokenId)?.color ?? 'blue';
-      const tokenIdx = result.nextState.tokens.find((t) => t.id === tokenId)?.index ?? 0;
-
-      // Mark phase as moving synchronously to prevent duplicate triggers
-      const movingState: LudoGameState = {
-        ...current,
-        turnPhase: 'moving',
-        movableTokenIds: [],
+      const movedToken = result.nextState.tokens.find((t) => t.id === tokenId);
+      const movePayload: TokenMovePayload = {
+        moveId: makeId('move'),
+        tokenId,
+        tokenColor: movedToken?.color ?? 'blue',
+        tokenIndex: movedToken?.index ?? 0,
+        fromProgress: result.fromProgress,
+        toProgress: result.toProgress,
+        pathSteps: result.pathSteps,
+        capturedTokenIds: result.capturedTokenIds,
+        reachedHome: result.reachedHome,
+        landedOnSafe: result.landedOnSafe,
+        gameEnded: result.gameEnded,
+        nextState: result.nextState,
       };
-      stateRef.current = movingState;
-      setGameState(movingState);
 
-      const steps = result.pathSteps;
-      steps.forEach((stepProgress, idx) => {
-        scheduleTimeout(() => {
-          soundEngine.playTokenHop(idx);
-          setHoppingTokenId(tokenId);
-          setHopTick((tick) => tick + 1);
-          setGameState((prev) => ({
-            ...prev,
-            tokens: prev.tokens.map((t) => (t.id === tokenId ? { ...t, progress: stepProgress } : t)),
-          }));
-        }, idx * HOP_STEP_MS);
-      });
+      // Broadcast move start immediately so every opponent replays the exact hop arc & sound in sync
+      if (mode === 'room' && transportRef.current) {
+        transportRef.current.send('token_move', movePayload);
+      }
 
-      const settleDelay = Math.max(steps.length * HOP_STEP_MS + 90, 260);
-      scheduleTimeout(() => {
-        setHoppingTokenId(null);
-        const landPos = getTokenBoardPosition(tokenColor, tokenIdx, result.toProgress);
-        const triggerBurst = (color: string) => {
-          const effectId = Date.now() + Math.random();
-          setBurstEffect({ x: landPos.x, y: landPos.y, color, id: effectId });
-          scheduleTimeout(() => {
-            setBurstEffect((prev) => (prev?.id === effectId ? null : prev));
-          }, 500);
-        };
-
-        if (result.gameEnded) {
-          soundEngine.playVictory();
-          triggerBurst('#facc15');
-        } else if (result.capturedTokenIds.length > 0) {
-          soundEngine.playCapture();
-          setCaptureShake(true);
-          triggerBurst('#ef4444');
-          scheduleTimeout(() => setCaptureShake(false), 360);
-        } else if (result.reachedHome) {
-          soundEngine.playHomeArrival();
-          triggerBurst('#4ade80');
-        } else if (result.fromProgress === -1) {
-          soundEngine.playUnlock();
-        } else if (result.landedOnSafe) {
-          soundEngine.playSafeStar();
-        }
-
-        stateRef.current = result.nextState;
-        setGameState(result.nextState);
-        broadcastStateIfRoom(result.nextState);
-
-        if (result.gameEnded) {
-          scheduleTimeout(() => setScreen('gameover'), 480);
-        }
-      }, settleDelay);
+      playMoveAnimation(movePayload, true);
     },
-    [broadcastStateIfRoom, isRoomHost, mode, scheduleTimeout, screen],
+    [isRoomHost, mode, playMoveAnimation, screen],
   );
 
   // Automatic AI Bot turn handling (only host runs bots in Room mode!)

@@ -117,6 +117,35 @@ export interface ChatMessage {
   isReaction?: boolean;
 }
 
+export interface DiceRollPayload {
+  rollId: string;
+  color: PlayerColor;
+  value: number;
+}
+
+export interface DiceLandPayload {
+  rollId: string;
+  color: PlayerColor;
+  value: number;
+  forfeited: boolean;
+  nextState: LudoGameState;
+}
+
+export interface TokenMovePayload {
+  moveId: string;
+  tokenId: string;
+  tokenColor: PlayerColor;
+  tokenIndex: number;
+  fromProgress: number;
+  toProgress: number;
+  pathSteps: number[];
+  capturedTokenIds: string[];
+  reachedHome: boolean;
+  landedOnSafe: boolean;
+  gameEnded: boolean;
+  nextState: LudoGameState;
+}
+
 export interface RoomSyncEnvelope {
   roomCode: string;
   senderId: string;
@@ -129,6 +158,8 @@ export interface RoomSyncEnvelope {
     | 'lobby_heartbeat'
     | 'start_game'
     | 'dice_roll'
+    | 'dice_land'
+    | 'token_move'
     | 'game_state'
     | 'chat'
     | 'request_sync'

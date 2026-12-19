@@ -46,7 +46,11 @@ export function PlayerCard({
         boxShadow: isActive ? '0 0 10px rgba(74,222,128,0.6)' : 'none',
       }}
     >
-      <PlayerAvatar avatarId={player.avatarId} name={player.name} />
+      <PlayerAvatar
+        avatarId={player.avatarId}
+        imageUrl={player.avatarUrl}
+        name={player.name}
+      />
       {rank !== undefined && (
         <span className="absolute inset-0 bg-slate-950/65 flex flex-col items-center justify-center text-yellow-300 font-display font-bold text-xs">
           <Crown className="w-4 h-4" />

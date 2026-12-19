@@ -17,6 +17,19 @@ export class GameRoom {
   private sessions = new Set<WebSocket>();
 
   async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname.endsWith('/status')) {
+      return Response.json(
+        { exists: this.sessions.size > 0, players: this.sessions.size },
+        {
+          headers: {
+            'Access-Control-Allow-Origin': '*',
+            'Cache-Control': 'no-store',
+          },
+        },
+      );
+    }
+
     if (request.headers.get('Upgrade') !== 'websocket') {
       return new Response('Expected WebSocket upgrade', { status: 426 });
     }
@@ -52,7 +65,7 @@ export class GameRoom {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    const match = url.pathname.match(/^\/rooms\/([A-Za-z0-9_-]{4,12})$/);
+    const match = url.pathname.match(/^\/rooms\/([A-Za-z0-9_-]{4,12})(?:\/status)?$/);
     if (match) {
       const roomCode = match[1].toUpperCase();
       const id = env.GAME_ROOMS.idFromName(roomCode);

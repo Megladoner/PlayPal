@@ -1,10 +1,14 @@
 import { Play } from 'lucide-react';
 import { createShowcaseTokens } from '../game/ludoEngine';
 import { ARCADE_GAMES, type ArcadeGameTile } from '../game/presets';
+import type { UserProfile } from '../profile/profileStore';
 import { LudoBoard } from './LudoBoard';
 import { PlayPalLogo } from './PlayPalLogo';
+import { ProfileButton } from './ProfileButton';
 
 interface LandingPageProps {
+  profile: UserProfile | null;
+  onOpenProfile: () => void;
   onOpenGame: (route: string) => void;
 }
 
@@ -27,12 +31,18 @@ function GameCardArt({ gameId }: { gameId: string }) {
   return null;
 }
 
-export function LandingPage({ onOpenGame }: LandingPageProps) {
+export function LandingPage({ profile, onOpenProfile, onOpenGame }: LandingPageProps) {
   const activeGames: ArcadeGameTile[] = ARCADE_GAMES.filter((g) => g.status === 'live');
   const isSingle = activeGames.length === 1;
 
   return (
-    <div className="min-h-screen w-full ludo-arena-bg flex flex-col items-center justify-center px-4 py-10 sm:px-6">
+    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center justify-center px-4 py-10 sm:px-6">
+      {profile && (
+        <div className="absolute top-4 right-4 sm:top-6 sm:right-6 z-20">
+          <ProfileButton profile={profile} onClick={onOpenProfile} />
+        </div>
+      )}
+
       <div className="w-full max-w-[960px] flex flex-col items-center gap-10 sm:gap-12">
         <header className="w-full flex items-center justify-center">
           <PlayPalLogo size="lg" />

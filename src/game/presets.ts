@@ -54,6 +54,8 @@ export function getRandomizedSeats(
 export interface BuildPlayersOptions {
   preferredColor?: PlayerColor;
   rng?: () => number;
+  hostAvatarId?: PlayerConfig['avatarId'];
+  hostAvatarUrl?: string;
 }
 
 export function buildPlayersForMatch(
@@ -80,7 +82,8 @@ export function buildPlayersForMatch(
         isBot: false,
         level: 3,
         coins: DEFAULT_COINS[0],
-        avatarId: HUMAN_AVATARS[0],
+        avatarId: options.hostAvatarId ?? HUMAN_AVATARS[0],
+        avatarUrl: options.hostAvatarUrl,
         regionLabel: mode === 'room' ? 'Host' : 'You',
         regionCode: 'GL',
         connected: true,

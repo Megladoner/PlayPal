@@ -3,10 +3,26 @@ import type { PlayerConfig } from '../game/types';
 interface PlayerAvatarProps {
   avatarId: PlayerConfig['avatarId'];
   name: string;
+  imageUrl?: string;
   className?: string;
 }
 
-export function PlayerAvatar({ avatarId, name, className = 'w-full h-full' }: PlayerAvatarProps) {
+export function PlayerAvatar({
+  avatarId,
+  name,
+  imageUrl,
+  className = 'w-full h-full',
+}: PlayerAvatarProps) {
+  if (imageUrl) {
+    return (
+      <img
+        src={imageUrl}
+        alt={`${name} avatar`}
+        className={`${className} object-cover`}
+      />
+    );
+  }
+
   switch (avatarId) {
     case 'rose':
       return (
@@ -143,6 +159,76 @@ export function PlayerAvatar({ avatarId, name, className = 'w-full h-full' }: Pl
           <circle cx="40" cy="51.5" r="2" fill="#e4e4e7" />
           <circle cx="46" cy="51.5" r="2" fill="#e4e4e7" />
           <path d="M22 76 C25 61, 55 61, 58 76 Z" fill="#27272a" />
+        </svg>
+      );
+
+    case 'cat':
+      return (
+        <svg viewBox="0 0 80 80" className={className} role="img" aria-label={`${name} avatar`}>
+          <rect width="80" height="80" fill="#fce7f3" />
+          <polygon points="18,36 22,12 38,26" fill="#fb923c" stroke="#9a3412" strokeWidth="2" strokeLinejoin="round" />
+          <polygon points="62,36 58,12 42,26" fill="#fb923c" stroke="#9a3412" strokeWidth="2" strokeLinejoin="round" />
+          <polygon points="22,33 25,18 35,27" fill="#fda4af" />
+          <polygon points="58,33 55,18 45,27" fill="#fda4af" />
+          <ellipse cx="40" cy="46" rx="23" ry="20" fill="#fb923c" stroke="#9a3412" strokeWidth="2" />
+          <circle cx="31" cy="43" r="3.2" fill="#1e293b" />
+          <circle cx="49" cy="43" r="3.2" fill="#1e293b" />
+          <circle cx="32" cy="42" r="1" fill="#ffffff" />
+          <circle cx="50" cy="42" r="1" fill="#ffffff" />
+          <polygon points="40,48 36,52 44,52" fill="#e11d48" />
+          <path d="M33 55 Q40 60 47 55" stroke="#7c2d12" strokeWidth="2" fill="none" strokeLinecap="round" />
+          <line x1="14" y1="48" x2="26" y2="50" stroke="#7c2d12" strokeWidth="1.6" strokeLinecap="round" />
+          <line x1="14" y1="54" x2="26" y2="53" stroke="#7c2d12" strokeWidth="1.6" strokeLinecap="round" />
+          <line x1="66" y1="48" x2="54" y2="50" stroke="#7c2d12" strokeWidth="1.6" strokeLinecap="round" />
+          <line x1="66" y1="54" x2="54" y2="53" stroke="#7c2d12" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'fox':
+      return (
+        <svg viewBox="0 0 80 80" className={className} role="img" aria-label={`${name} avatar`}>
+          <rect width="80" height="80" fill="#e0f2fe" />
+          <polygon points="16,38 20,10 38,28" fill="#ea580c" stroke="#7c2d12" strokeWidth="2" strokeLinejoin="round" />
+          <polygon points="64,38 60,10 42,28" fill="#ea580c" stroke="#7c2d12" strokeWidth="2" strokeLinejoin="round" />
+          <polygon points="16,38 40,66 64,38 40,22" fill="#f97316" stroke="#7c2d12" strokeWidth="2" strokeLinejoin="round" />
+          <polygon points="16,38 40,66 34,44" fill="#fff7ed" />
+          <polygon points="64,38 40,66 46,44" fill="#fff7ed" />
+          <circle cx="31" cy="41" r="3" fill="#0f172a" />
+          <circle cx="49" cy="41" r="3" fill="#0f172a" />
+          <circle cx="40" cy="61" r="4.5" fill="#0f172a" />
+        </svg>
+      );
+
+    case 'star':
+      return (
+        <svg viewBox="0 0 80 80" className={className} role="img" aria-label={`${name} avatar`}>
+          <rect width="80" height="80" fill="#1e3a8a" />
+          <circle cx="40" cy="40" r="30" fill="#1d4ed8" opacity="0.6" />
+          <polygon
+            points="40,12 48,30 68,32 53,45 57,64 40,54 23,64 27,45 12,32 32,30"
+            fill="#facc15"
+            stroke="#a16207"
+            strokeWidth="2.5"
+            strokeLinejoin="round"
+          />
+          <circle cx="34" cy="39" r="2.6" fill="#1e293b" />
+          <circle cx="46" cy="39" r="2.6" fill="#1e293b" />
+          <path d="M35 46 Q40 50 45 46" stroke="#713f12" strokeWidth="2.2" fill="none" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'bolt':
+      return (
+        <svg viewBox="0 0 80 80" className={className} role="img" aria-label={`${name} avatar`}>
+          <rect width="80" height="80" fill="#0f172a" />
+          <circle cx="40" cy="40" r="29" fill="#0284c7" stroke="#38bdf8" strokeWidth="3" />
+          <polygon
+            points="45,14 23,44 39,44 34,66 57,36 41,36"
+            fill="#fde047"
+            stroke="#ca8a04"
+            strokeWidth="2.2"
+            strokeLinejoin="round"
+          />
         </svg>
       );
 

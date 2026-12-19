@@ -12,6 +12,7 @@ import { LandingPage } from './components/LandingPage';
 import { LudoBoard } from './components/LudoBoard';
 import { PauseModal, RulesModal, VictoryModal } from './components/Modals';
 import { PlayerCard } from './components/PlayerCard';
+import { ProfileModal } from './components/ProfileModal';
 import { TitleHub } from './components/TitleHub';
 import { COLOR_THEME, getTokenBoardPosition } from './game/boardGeometry';
 import {
@@ -35,11 +36,21 @@ import type {
   RoomSyncEnvelope,
 } from './game/types';
 import {
+  checkRoomExists,
   generateRoomCode,
   RoomTransport,
   sanitizeRoomCode,
   type TransportMode,
 } from './multiplayer/roomTransport';
+import {
+  createUserProfile,
+  loadProfile,
+  recordLudoMatchStats,
+  saveProfile,
+  updateUserProfile,
+  type ProfileInput,
+  type UserProfile,
+} from './profile/profileStore';
 
 const DICE_ROLL_DURATION_MS = 680;
 const HOP_STEP_MS = 220;
@@ -73,19 +84,36 @@ export default function App() {
   const queryDefaults = useMemo(() => getQueryDefaults(), []);
   const peerIdRef = useRef<string>(makeId('peer'));
 
+  const [profile, setProfile] = useState<UserProfile | null>(() => loadProfile());
+  const [profileMenuOpen, setProfileMenuOpen] = useState<boolean>(false);
+  const [pendingInviteRoom, setPendingInviteRoom] = useState<string | null>(() =>
+    !loadProfile() && queryDefaults.roomFromUrl ? queryDefaults.roomFromUrl : null,
+  );
+  const [checkingRoom, setCheckingRoom] = useState<boolean>(false);
+  const [roomMissingNotice, setRoomMissingNotice] = useState<string | null>(null);
+  const matchIdRef = useRef<string>(makeId('match'));
+  const recordedMatchIdRef = useRef<string | null>(null);
+
   const [route, setRoute] = useState<string>(queryDefaults.route);
   const [screen, setScreen] = useState<AppScreen>(queryDefaults.autostart ? 'playing' : 'title');
   const [mode, setMode] = useState<GameMode>(queryDefaults.roomFromUrl ? 'room' : 'computer');
   const [playerCount, setPlayerCount] = useState<2 | 3 | 4>(4);
   const [difficulty, setDifficulty] = useState<AiDifficulty>('medium');
   const [preferredColor, setPreferredColor] = useState<PlayerColor>('blue');
-  const [playerName, setPlayerName] = useState<string>('You');
+  const [playerName, setPlayerName] = useState<string>(() => loadProfile()?.name ?? 'You');
   const [roomCode, setRoomCode] = useState<string>(queryDefaults.roomFromUrl || '');
   const [transportMode, setTransportMode] = useState<TransportMode>('offline');
 
-  const [gameState, setGameState] = useState<LudoGameState>(() =>
-    createInitialGameState(buildPlayersForMatch('computer', 4, 'You', { preferredColor: 'blue' })),
-  );
+  const [gameState, setGameState] = useState<LudoGameState>(() => {
+    const existing = loadProfile();
+    return createInitialGameState(
+      buildPlayersForMatch('computer', 4, existing?.name ?? 'You', {
+        preferredColor: 'blue',
+        hostAvatarId: existing?.avatarId,
+        hostAvatarUrl: existing?.avatarType === 'custom' ? existing.customImageDataUrl : undefined,
+      }),
+    );
+  });
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
   const [chatOpen, setChatOpen] = useState<boolean>(false);
   const [rulesOpen, setRulesOpen] = useState<boolean>(false);
@@ -292,10 +320,15 @@ export default function App() {
         setRoomCode(resolvedRoom);
       }
 
-      const players = buildPlayersForMatch(mode, playerCount, playerName, {
+      const effectiveName = playerName.trim() || profile?.name || 'You';
+      const players = buildPlayersForMatch(mode, playerCount, effectiveName, {
         preferredColor,
+        hostAvatarId: profile?.avatarId,
+        hostAvatarUrl: profile?.avatarType === 'custom' ? profile.customImageDataUrl : undefined,
       });
       const initial = createInitialGameState(players);
+      matchIdRef.current = makeId('match');
+      recordedMatchIdRef.current = null;
       rolledLocallyRef.current = false;
       stateRef.current = initial;
       setGameState(initial);
@@ -321,7 +354,7 @@ export default function App() {
       setScreen('playing');
       broadcastStateIfRoom(initial);
     },
-    [broadcastStateIfRoom, clearScheduledTimers, mode, playerCount, playerName, preferredColor, roomCode],
+    [broadcastStateIfRoom, clearScheduledTimers, mode, playerCount, playerName, preferredColor, profile, roomCode],
   );
 
   // Trigger a tactile 3D dice roll with realistic sound effects
@@ -473,9 +506,82 @@ export default function App() {
     return () => cancelTimeout(id);
   }, [autoMoveTokenId, cancelTimeout, executeMove, mode, rulesOpen, scheduleTimeout, screen]);
 
+  // Record Ludo match statistics once per completed match
+  useEffect(() => {
+    if (!profile || gameState.turnPhase !== 'finished') return;
+    if (recordedMatchIdRef.current === matchIdRef.current) return;
+    recordedMatchIdRef.current = matchIdRef.current;
+
+    const localPlayer =
+      mode === 'local'
+        ? gameState.players[0]
+        : gameState.players.find((p) => !p.isBot) ?? gameState.players[0];
+    const localStats = localPlayer ? gameState.stats[localPlayer.color] : undefined;
+    const won = Boolean(localPlayer && gameState.rankings[0] === localPlayer.color);
+
+    const updated = recordLudoMatchStats(profile, {
+      mode,
+      won,
+      captures: localStats?.captures ?? 0,
+      sixesRolled: localStats?.sixesRolled ?? 0,
+    });
+    setProfile(updated);
+    saveProfile(updated);
+  }, [gameState, mode, profile]);
+
+  const handleSaveOnboardingProfile = useCallback(
+    async (input: ProfileInput) => {
+      const created = createUserProfile(input);
+      saveProfile(created);
+      setProfile(created);
+      setPlayerName(created.name);
+
+      if (pendingInviteRoom) {
+        const invitedCode = pendingInviteRoom;
+        setPendingInviteRoom(null);
+        setCheckingRoom(true);
+        const exists = await checkRoomExists(invitedCode);
+        setCheckingRoom(false);
+
+        if (exists) {
+          setMode('room');
+          setRoomCode(invitedCode);
+          setScreen('title');
+          setRoute('/ludo');
+          if (typeof window !== 'undefined') {
+            window.history.replaceState(null, '', `/ludo?room=${encodeURIComponent(invitedCode)}`);
+          }
+        } else {
+          setRoomMissingNotice(`Room ${invitedCode} doesn't exist anymore. Taking you to the home page…`);
+          setRoomCode('');
+          setMode('computer');
+          window.setTimeout(() => {
+            setRoomMissingNotice(null);
+            setScreen('title');
+            setRoute('/');
+            if (typeof window !== 'undefined') {
+              window.history.replaceState(null, '', '/');
+            }
+          }, 2500);
+        }
+      }
+    },
+    [pendingInviteRoom],
+  );
+
+  const handleUpdateProfile = useCallback((input: ProfileInput) => {
+    setProfile((prev) => {
+      const next = prev ? updateUserProfile(prev, input) : createUserProfile(input);
+      saveProfile(next);
+      setPlayerName(next.name);
+      return next;
+    });
+  }, []);
+
   // Global keyboard shortcuts (Enter/Space on Title, Space to roll, P/Esc pause, M mute)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!profile || profileMenuOpen || checkingRoom || roomMissingNotice) return;
       if (!isLudoRoute) return;
       const target = e.target as HTMLElement | null;
       const isTyping =
@@ -523,7 +629,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [chatOpen, isLudoRoute, rulesOpen, screen, startNewMatch, triggerRoll]);
+  }, [chatOpen, checkingRoom, isLudoRoute, profile, profileMenuOpen, roomMissingNotice, rulesOpen, screen, startNewMatch, triggerRoll]);
 
   const handleToggleMute = () => {
     const nextMuted = soundEngine.toggleMute();
@@ -590,35 +696,106 @@ export default function App() {
     );
   };
 
+  // Hold site access behind mandatory profile setup for new users
+  if (!profile) {
+    return (
+      <div className="min-h-screen w-full ludo-arena-bg">
+        <ProfileModal
+          mode="onboarding"
+          profile={null}
+          pendingRoomCode={pendingInviteRoom}
+          onSave={handleSaveOnboardingProfile}
+        />
+      </div>
+    );
+  }
+
+  // Room invite existence verification state right after onboarding
+  if (checkingRoom) {
+    return (
+      <div className="min-h-screen w-full ludo-arena-bg flex items-center justify-center p-4">
+        <div className="player-card-frame rounded-3xl px-8 py-6 text-center max-w-[360px] w-full">
+          <div className="font-display text-xl font-bold text-white">Checking room…</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (roomMissingNotice) {
+    return (
+      <div className="min-h-screen w-full ludo-arena-bg flex items-center justify-center p-4">
+        <div
+          data-testid="room-missing-notice"
+          role="alert"
+          className="player-card-frame rounded-3xl px-6 py-6 text-center max-w-[390px] w-full flex flex-col gap-2"
+        >
+          <div className="font-display text-2xl font-bold text-amber-300">Room Unavailable</div>
+          <div className="text-sm font-medium text-blue-100 leading-relaxed">{roomMissingNotice}</div>
+        </div>
+      </div>
+    );
+  }
+
   if (!isLudoRoute) {
-    return <LandingPage onOpenGame={navigateTo} />;
+    return (
+      <>
+        <LandingPage
+          profile={profile}
+          onOpenProfile={() => setProfileMenuOpen(true)}
+          onOpenGame={navigateTo}
+        />
+        {profileMenuOpen && (
+          <ProfileModal
+            mode="manage"
+            profile={profile}
+            onSave={handleUpdateProfile}
+            onClose={() => setProfileMenuOpen(false)}
+          />
+        )}
+      </>
+    );
   }
 
   if (screen === 'title') {
     return (
-      <TitleHub
-        mode={mode}
-        onModeChange={setMode}
-        playerCount={playerCount}
-        onPlayerCountChange={setPlayerCount}
-        difficulty={difficulty}
-        onDifficultyChange={setDifficulty}
-        preferredColor={preferredColor}
-        onPreferredColorChange={setPreferredColor}
-        playerName={playerName}
-        onPlayerNameChange={setPlayerName}
-        roomCode={roomCode}
-        onRoomCodeChange={setRoomCode}
-        onStartGame={startNewMatch}
-        onBackHome={() => navigateTo('/')}
-      />
+      <>
+        <TitleHub
+          mode={mode}
+          onModeChange={setMode}
+          playerCount={playerCount}
+          onPlayerCountChange={setPlayerCount}
+          difficulty={difficulty}
+          onDifficultyChange={setDifficulty}
+          preferredColor={preferredColor}
+          onPreferredColorChange={setPreferredColor}
+          playerName={playerName}
+          onPlayerNameChange={setPlayerName}
+          roomCode={roomCode}
+          onRoomCodeChange={setRoomCode}
+          onStartGame={startNewMatch}
+          onBackHome={() => navigateTo('/')}
+          profile={profile}
+          onOpenProfile={() => setProfileMenuOpen(true)}
+        />
+        {profileMenuOpen && (
+          <ProfileModal
+            mode="manage"
+            profile={profile}
+            onSave={handleUpdateProfile}
+            onClose={() => setProfileMenuOpen(false)}
+          />
+        )}
+      </>
     );
   }
+
+  const isRoomMode = mode === 'room';
+  const isChatOpen = isRoomMode && chatOpen;
 
   return (
     <div
       className={`min-h-screen w-full ludo-arena-bg flex flex-col justify-between overflow-x-hidden transition-[padding] duration-200 ${
-        chatOpen ? 'lg:pr-[340px]' : ''
+        isChatOpen ? 'lg:pr-[340px]' : ''
       }`}
     >
       {/* Compact top utility strip */}
@@ -673,24 +850,26 @@ export default function App() {
           >
             {muted ? <VolumeX className="w-4 h-4 text-rose-300" /> : <Volume2 className="w-4 h-4 text-emerald-300" />}
           </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              handleOpenChat();
-            }}
-            aria-label="Open chat"
-            data-testid="chat-button"
-            className="relative h-9 sm:h-10 px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-amber-400/75 text-white flex items-center gap-1.5 text-xs font-semibold shadow-md transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <MessageSquare className="w-4 h-4 text-amber-300" />
-            <span className="hidden sm:inline">Chat</span>
-            {unreadChat > 0 && (
-              <span className="ml-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
-                {unreadChat}
-              </span>
-            )}
-          </button>
+          {isRoomMode && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                handleOpenChat();
+              }}
+              aria-label="Open chat"
+              data-testid="chat-button"
+              className="relative h-9 sm:h-10 px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-amber-400/75 text-white flex items-center gap-1.5 text-xs font-semibold shadow-md transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <MessageSquare className="w-4 h-4 text-amber-300" />
+              <span className="hidden sm:inline">Chat</span>
+              {unreadChat > 0 && (
+                <span className="ml-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
+                  {unreadChat}
+                </span>
+              )}
+            </button>
+          )}
         </div>
       </div>
 
@@ -705,13 +884,13 @@ export default function App() {
         {/* Desktop 3-Column Frame */}
         <div
           className={`w-full flex items-stretch justify-center ${
-            chatOpen ? 'gap-3 lg:gap-4' : 'gap-4 lg:gap-8'
+            isChatOpen ? 'gap-3 lg:gap-4' : 'gap-4 lg:gap-8'
           }`}
         >
           {/* Left Side Cards (Blue top-left, Yellow bottom-left) */}
           <div
             className={`hidden lg:flex flex-col justify-between items-start py-2 shrink-0 min-w-0 transition-all duration-200 ${
-              chatOpen ? 'w-[205px] xl:w-[235px]' : 'w-[235px] xl:w-[250px]'
+              isChatOpen ? 'w-[205px] xl:w-[235px]' : 'w-[235px] xl:w-[250px]'
             }`}
           >
             {renderCornerCard('blue', 'left', false)}
@@ -735,7 +914,7 @@ export default function App() {
           {/* Right Side Cards (Red top-right, Green bottom-right) */}
           <div
             className={`hidden lg:flex flex-col justify-between items-end py-2 shrink-0 min-w-0 transition-all duration-200 ${
-              chatOpen ? 'w-[205px] xl:w-[235px]' : 'w-[235px] xl:w-[250px]'
+              isChatOpen ? 'w-[205px] xl:w-[235px]' : 'w-[235px] xl:w-[250px]'
             }`}
           >
             {renderCornerCard('red', 'right', false)}
@@ -776,15 +955,17 @@ export default function App() {
         ) : null}
       </footer>
 
-      {/* Chat Drawer */}
-      <ChatDrawer
-        open={chatOpen}
-        onClose={() => setChatOpen(false)}
-        messages={messages}
-        onSendMessage={handleSendChat}
-        roomCode={mode === 'room' ? roomCode : null}
-        transportMode={transportMode}
-      />
+      {/* Chat Drawer (Room mode only) */}
+      {isRoomMode && (
+        <ChatDrawer
+          open={chatOpen}
+          onClose={() => setChatOpen(false)}
+          messages={messages}
+          onSendMessage={handleSendChat}
+          roomCode={roomCode}
+          transportMode={transportMode}
+        />
+      )}
 
       {/* Modals */}
       {rulesOpen && <RulesModal onClose={() => setRulesOpen(false)} />}

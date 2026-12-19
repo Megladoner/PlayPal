@@ -5,8 +5,10 @@ import { createShowcaseTokens } from '../game/ludoEngine';
 import { CLOCKWISE_COLORS } from '../game/presets';
 import type { AiDifficulty, GameMode, PlayerColor } from '../game/types';
 import { buildInviteUrl, generateRoomCode, sanitizeRoomCode } from '../multiplayer/roomTransport';
+import type { UserProfile } from '../profile/profileStore';
 import { LudoBoard } from './LudoBoard';
 import { PlayPalLogo } from './PlayPalLogo';
+import { ProfileButton } from './ProfileButton';
 
 interface TitleHubProps {
   mode: GameMode;
@@ -23,6 +25,8 @@ interface TitleHubProps {
   onRoomCodeChange: (code: string) => void;
   onStartGame: (overrideRoomCode?: string) => void;
   onBackHome: () => void;
+  profile: UserProfile | null;
+  onOpenProfile: () => void;
 }
 
 const SHOWCASE_TOKENS = createShowcaseTokens();
@@ -42,6 +46,8 @@ export function TitleHub({
   onRoomCodeChange,
   onStartGame,
   onBackHome,
+  profile,
+  onOpenProfile,
 }: TitleHubProps) {
   const [joinInput, setJoinInput] = useState(roomCode);
   const [copied, setCopied] = useState(false);
@@ -67,7 +73,12 @@ export function TitleHub({
   };
 
   return (
-    <div className="min-h-screen w-full ludo-arena-bg flex flex-col justify-between items-center px-4 py-5 sm:px-6 lg:px-10">
+    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col justify-between items-center px-4 py-5 sm:px-6 lg:px-10">
+      {profile && (
+        <div className="w-full max-w-[1160px] flex justify-end mb-2 sm:mb-0 sm:absolute sm:top-5 sm:right-6 sm:w-auto z-20">
+          <ProfileButton profile={profile} onClick={onOpenProfile} />
+        </div>
+      )}
       <div className="w-full max-w-[1160px] flex flex-col gap-6 sm:gap-7">
         {/* Centered Top Brand Header */}
         <header className="w-full flex items-center justify-center pt-1">

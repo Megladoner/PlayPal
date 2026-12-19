@@ -15,7 +15,20 @@ export interface PlayerConfig {
   isBot: boolean;
   level: number;
   coins: number;
-  avatarId: 'rose' | 'explorer' | 'portrait' | 'classic' | 'crown' | 'cat' | 'robot1' | 'robot2' | 'robot3';
+  avatarId:
+    | 'rose'
+    | 'explorer'
+    | 'portrait'
+    | 'classic'
+    | 'crown'
+    | 'cat'
+    | 'fox'
+    | 'star'
+    | 'bolt'
+    | 'robot1'
+    | 'robot2'
+    | 'robot3';
+  avatarUrl?: string;
   regionLabel: string;
   regionCode: string;
   connected?: boolean;
@@ -84,7 +97,16 @@ export interface ChatMessage {
 export interface RoomSyncEnvelope {
   roomCode: string;
   senderId: string;
-  type: 'join' | 'leave' | 'start_game' | 'game_state' | 'chat' | 'request_sync' | 'presence';
+  type:
+    | 'join'
+    | 'leave'
+    | 'start_game'
+    | 'game_state'
+    | 'chat'
+    | 'request_sync'
+    | 'presence'
+    | 'room_ping'
+    | 'room_pong';
   payload: unknown;
   sentAt: number;
 }

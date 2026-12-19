@@ -23,7 +23,9 @@ interface TitleHubProps {
   onPlayerNameChange: (name: string) => void;
   roomCode: string;
   onRoomCodeChange: (code: string) => void;
-  onStartGame: (overrideRoomCode?: string) => void;
+  onStartGame: () => void;
+  onCreateRoom: (code: string) => void;
+  onJoinRoom: (code: string) => void;
   onBackHome: () => void;
   profile: UserProfile | null;
   onOpenProfile: () => void;
@@ -45,24 +47,24 @@ export function TitleHub({
   roomCode,
   onRoomCodeChange,
   onStartGame,
+  onCreateRoom,
+  onJoinRoom,
   onBackHome,
   profile,
   onOpenProfile,
 }: TitleHubProps) {
-  const [joinInput, setJoinInput] = useState(roomCode);
+  const [joinInput, setJoinInput] = useState('');
   const [copied, setCopied] = useState(false);
 
   const handleCreateNewRoom = () => {
     const code = generateRoomCode(6);
     onRoomCodeChange(code);
-    setJoinInput(code);
-    onModeChange('room');
   };
 
   const handleCopyLink = async () => {
     const activeCode = roomCode || generateRoomCode(6);
     if (!roomCode) onRoomCodeChange(activeCode);
-    const url = buildInviteUrl(activeCode);
+    const url = buildInviteUrl(activeCode, playerCount);
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
@@ -135,9 +137,7 @@ export function TitleHub({
                   onClick={() => {
                     onModeChange('room');
                     if (!roomCode) {
-                      const code = generateRoomCode(6);
-                      onRoomCodeChange(code);
-                      setJoinInput(code);
+                      onRoomCodeChange(generateRoomCode(6));
                     }
                   }}
                   className={`flex items-center justify-center gap-1.5 h-10 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
@@ -257,10 +257,10 @@ export function TitleHub({
               )}
 
               {mode === 'room' && (
-                <div className="flex flex-col gap-2.5 rounded-xl bg-[#052654] p-3 border border-white/15">
+                <div className="flex flex-col gap-3 rounded-xl bg-[#052654] p-3 border border-white/15">
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-[11px] text-blue-200/80">Shareable room code</div>
+                      <div className="text-[11px] text-blue-200/80">Host a new {playerCount}P room</div>
                       <div className="font-mono text-lg font-bold text-amber-300 tracking-widest">
                         {roomCode || '------'}
                       </div>
@@ -283,7 +283,7 @@ export function TitleHub({
                       </button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="border-t border-white/10 pt-2.5 flex items-center gap-2">
                     <label htmlFor="join-room-input" className="sr-only">
                       Join existing room code
                     </label>
@@ -291,17 +291,20 @@ export function TitleHub({
                       id="join-room-input"
                       type="text"
                       value={joinInput}
-                      onChange={(e) => {
-                        const clean = sanitizeRoomCode(e.target.value);
-                        setJoinInput(clean);
-                        if (clean.length >= 4) {
-                          onRoomCodeChange(clean);
-                        }
-                      }}
-                      placeholder="Enter code to join"
+                      onChange={(e) => setJoinInput(sanitizeRoomCode(e.target.value))}
+                      placeholder="Have a code? Enter it"
                       maxLength={8}
                       className="flex-1 min-w-0 h-9 rounded-lg bg-[#083066] border border-white/20 px-3 text-xs font-mono text-white uppercase tracking-wider focus:outline-none focus:ring-2 focus:ring-amber-300"
                     />
+                    <button
+                      type="button"
+                      data-testid="join-room-code-btn"
+                      disabled={sanitizeRoomCode(joinInput).length < 4}
+                      onClick={() => onJoinRoom(sanitizeRoomCode(joinInput))}
+                      className="h-9 px-3.5 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:bg-white/10 disabled:text-blue-200/40 text-xs font-bold text-slate-950 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+                    >
+                      Join Room
+                    </button>
                   </div>
                 </div>
               )}
@@ -310,11 +313,17 @@ export function TitleHub({
               <button
                 type="button"
                 data-start="true"
-                onClick={() => onStartGame(mode === 'room' ? sanitizeRoomCode(joinInput || roomCode) || generateRoomCode(6) : undefined)}
+                onClick={() => {
+                  if (mode === 'room') {
+                    onCreateRoom(sanitizeRoomCode(roomCode) || generateRoomCode(6));
+                  } else {
+                    onStartGame();
+                  }
+                }}
                 className="w-full h-12 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 active:scale-[0.99] text-slate-950 font-display font-bold text-lg flex items-center justify-center gap-2 shadow-[0_6px_18px_rgba(16,185,129,0.4)] border-2 border-emerald-200/80 transition-all cursor-pointer"
               >
-                <Play className="w-5 h-5 fill-current" />
-                <span>{mode === 'room' ? 'Enter Room & Play' : 'Play Ludo'}</span>
+                {mode === 'room' ? <Users className="w-5 h-5" /> : <Play className="w-5 h-5 fill-current" />}
+                <span>{mode === 'room' ? `Open ${playerCount}P Room Lobby` : 'Play Ludo'}</span>
               </button>
             </div>
 

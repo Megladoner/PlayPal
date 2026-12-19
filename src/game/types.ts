@@ -4,9 +4,30 @@ export type GameMode = 'computer' | 'local' | 'room';
 
 export type AiDifficulty = 'easy' | 'medium' | 'hard';
 
-export type AppScreen = 'title' | 'playing' | 'paused' | 'gameover';
+export type AppScreen = 'title' | 'room_lobby' | 'playing' | 'paused' | 'gameover';
 
 export type TurnPhase = 'await_roll' | 'rolling' | 'await_move' | 'moving' | 'finished';
+
+export type RoomStatus = 'waiting' | 'playing' | 'finished';
+
+export interface RoomMember {
+  peerId: string;
+  name: string;
+  avatarId: PlayerConfig['avatarId'];
+  avatarUrl?: string;
+  isHost: boolean;
+  joinedAt: number;
+}
+
+export interface RoomLobbyState {
+  roomCode: string;
+  hostId: string;
+  maxPlayers: 2 | 3 | 4;
+  fillWithBots: boolean;
+  status: RoomStatus;
+  members: RoomMember[];
+  updatedAt: number;
+}
 
 export interface PlayerConfig {
   id: string;
@@ -32,6 +53,8 @@ export interface PlayerConfig {
   regionLabel: string;
   regionCode: string;
   connected?: boolean;
+  ownerPeerId?: string;
+  isHost?: boolean;
 }
 
 export interface TokenState {
@@ -100,7 +123,12 @@ export interface RoomSyncEnvelope {
   type:
     | 'join'
     | 'leave'
+    | 'lobby_state'
+    | 'lobby_settings'
+    | 'lobby_error'
+    | 'lobby_heartbeat'
     | 'start_game'
+    | 'dice_roll'
     | 'game_state'
     | 'chat'
     | 'request_sync'

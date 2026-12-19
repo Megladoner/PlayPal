@@ -17,6 +17,7 @@ interface PlayerCardProps {
   speechText?: string | null;
   onRoll: () => void;
   compact?: boolean;
+  isLocalOwner?: boolean;
 }
 
 export function PlayerCard({
@@ -32,6 +33,7 @@ export function PlayerCard({
   speechText,
   onRoll,
   compact = false,
+  isLocalOwner = true,
 }: PlayerCardProps) {
   const theme = COLOR_THEME[player.color];
   const isRight = side === 'right';
@@ -140,7 +142,13 @@ export function PlayerCard({
             </span>
           </div>
           <span className="flex items-center gap-1 text-[10px] font-medium text-blue-100/90 shrink-0">
-            {player.isBot ? <Bot className="w-3 h-3 text-amber-300" /> : <Globe2 className="w-3 h-3 text-sky-300" />}
+            {player.isBot ? (
+              <Bot className="w-3 h-3 text-amber-300" />
+            ) : player.isHost ? (
+              <Crown className="w-3 h-3 text-amber-300" />
+            ) : (
+              <Globe2 className="w-3 h-3 text-sky-300" />
+            )}
             {!compact && <span>{player.isBot ? 'AI' : player.regionLabel}</span>}
           </span>
         </div>
@@ -169,7 +177,13 @@ export function PlayerCard({
             })}
           </div>
           <span className="text-[11px] font-semibold text-amber-200 tabular-nums whitespace-nowrap">
-            {canRoll ? 'Roll!' : isActive ? 'Your move' : `Lvl ${player.level}`}
+            {canRoll
+              ? 'Roll!'
+              : isActive
+                ? player.isBot || !isLocalOwner
+                  ? 'Playing…'
+                  : 'Your move'
+                : `Lvl ${player.level}`}
           </span>
         </div>
       </div>

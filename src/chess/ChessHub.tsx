@@ -1,70 +1,93 @@
-import { ArrowLeft, Bot, Link2, Play, Shuffle, Users } from 'lucide-react';
+import { ArrowLeft, Bot, Link2, Play, RotateCw, Shuffle, Users } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { PlayPalLogo } from '../components/PlayPalLogo';
 import type { UserProfile } from '../profile/profileStore';
+import {
+  CHESS_AI_LEVELS,
+  getChessAiLevel,
+  type ChessAiLevelId,
+} from './stockfishEngine';
 
+export type ChessMode = 'local' | 'computer';
 export type SideChoice = 'white' | 'black' | 'random';
 
 export interface ChessMatchConfig {
+  mode: ChessMode;
   playerName: string;
   opponentName: string;
   playerSide: 'w' | 'b';
   sideChoice: SideChoice;
+  faceToFace: boolean;
+  aiLevelId: ChessAiLevelId;
 }
 
 interface ChessHubProps {
   profile: UserProfile;
+  initialMode: ChessMode;
   initialPlayerName: string;
   initialOpponentName: string;
   initialSideChoice: SideChoice;
+  initialFaceToFace: boolean;
+  initialAiLevelId: ChessAiLevelId;
   onStartGame: (config: ChessMatchConfig) => void;
   onBackHome: () => void;
 }
 
 export function ChessHub({
   profile,
+  initialMode,
   initialPlayerName,
   initialOpponentName,
   initialSideChoice,
+  initialFaceToFace,
+  initialAiLevelId,
   onStartGame,
   onBackHome,
 }: ChessHubProps) {
+  const [mode, setMode] = useState<ChessMode>(initialMode);
   const [playerName, setPlayerName] = useState<string>(initialPlayerName);
   const [opponentName, setOpponentName] = useState<string>(initialOpponentName);
   const [sideChoice, setSideChoice] = useState<SideChoice>(initialSideChoice);
+  const [faceToFace, setFaceToFace] = useState<boolean>(initialFaceToFace);
+  const [aiLevelId, setAiLevelId] = useState<ChessAiLevelId>(initialAiLevelId);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     const resolvedPlayerName =
       playerName.trim().slice(0, 18) || profile.name.trim().slice(0, 18) || 'Player 1';
-    const resolvedOpponentName = opponentName.trim().slice(0, 18) || 'Player 2';
+    const selectedLevel = getChessAiLevel(aiLevelId);
+    const resolvedOpponentName =
+      mode === 'computer'
+        ? `Stockfish (${selectedLevel.label})`
+        : opponentName.trim().slice(0, 18) || 'Player 2';
     const playerSide: 'w' | 'b' =
       sideChoice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : sideChoice === 'white' ? 'w' : 'b';
 
     onStartGame({
+      mode,
       playerName: resolvedPlayerName,
       opponentName: resolvedOpponentName,
       playerSide,
       sideChoice,
+      faceToFace: mode === 'local' ? faceToFace : false,
+      aiLevelId,
     });
   };
 
   return (
-    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col justify-center items-center px-4 py-6 sm:px-6 lg:px-10 overflow-x-hidden">
-      <div className="w-full max-w-[540px] flex flex-col items-center gap-5 sm:gap-6">
-        {/* Top bar with visible back button */}
-        <div className="w-full flex items-center justify-start">
-          <button
-            type="button"
-            data-testid="chess-hub-back-home"
-            onClick={onBackHome}
-            className="h-9 px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-          >
-            <ArrowLeft className="w-4 h-4 shrink-0" />
-            <span>Home</span>
-          </button>
-        </div>
+    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col justify-center items-center px-4 pt-14 pb-6 sm:py-6 sm:px-6 lg:px-10 overflow-x-hidden">
+      {/* Top-left corner back button */}
+      <button
+        type="button"
+        data-testid="chess-hub-back-home"
+        onClick={onBackHome}
+        className="absolute top-3 left-3 sm:top-5 sm:left-5 z-20 h-9 px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+      >
+        <ArrowLeft className="w-4 h-4 shrink-0" />
+        <span>Home</span>
+      </button>
 
+      <div className="w-full max-w-[540px] flex flex-col items-center gap-5 sm:gap-6">
         {/* Centered Top Brand Header */}
         <header className="w-full flex flex-col items-center gap-1">
           <button
@@ -93,8 +116,14 @@ export function ChessHub({
               <button
                 type="button"
                 role="tab"
-                aria-selected="true"
-                className="flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[44px] sm:h-10 px-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-amber-400 text-slate-950 shadow-sm cursor-default whitespace-nowrap"
+                data-testid="chess-tab-local"
+                aria-selected={mode === 'local'}
+                onClick={() => setMode('local')}
+                className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[44px] sm:h-10 px-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  mode === 'local'
+                    ? 'bg-amber-400 text-slate-950 shadow-sm'
+                    : 'text-blue-100 hover:bg-white/10'
+                }`}
               >
                 <Users className="w-4 h-4 shrink-0" />
                 <span>Local</span>
@@ -103,15 +132,17 @@ export function ChessHub({
               <button
                 type="button"
                 role="tab"
-                aria-selected="false"
-                disabled
-                className="flex flex-col items-center justify-center leading-tight min-h-[44px] sm:h-10 px-1.5 rounded-lg text-xs font-semibold text-blue-200/45 cursor-not-allowed whitespace-nowrap"
+                data-testid="chess-tab-computer"
+                aria-selected={mode === 'computer'}
+                onClick={() => setMode('computer')}
+                className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[44px] sm:h-10 px-1.5 rounded-lg text-[11px] sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  mode === 'computer'
+                    ? 'bg-amber-400 text-slate-950 shadow-sm'
+                    : 'text-blue-100 hover:bg-white/10'
+                }`}
               >
-                <span className="inline-flex items-center gap-1">
-                  <Bot className="w-3.5 h-3.5 shrink-0" />
-                  <span>Vs AI</span>
-                </span>
-                <span className="text-[10px] font-medium text-blue-200/40">Soon</span>
+                <Bot className="w-4 h-4 shrink-0" />
+                <span>Vs Computer</span>
               </button>
 
               <button
@@ -130,43 +161,108 @@ export function ChessHub({
             </div>
 
             {/* Player Names Row */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1">
-                <label
-                  htmlFor="chess-player-name-input"
-                  className="text-xs font-medium text-blue-100"
-                >
-                  Your name
-                </label>
-                <input
-                  id="chess-player-name-input"
-                  type="text"
-                  value={playerName}
-                  onChange={(e) => setPlayerName(e.target.value)}
-                  placeholder={profile.name || 'Enter your name'}
-                  maxLength={18}
-                  className="h-10 rounded-xl bg-[#052654] border border-white/25 px-3 text-sm font-medium text-white placeholder:text-blue-200/50 focus:outline-none focus:ring-2 focus:ring-amber-300"
-                />
-              </div>
+            {mode === 'local' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="chess-player-name-input"
+                    className="text-xs font-medium text-blue-100"
+                  >
+                    Your name
+                  </label>
+                  <input
+                    id="chess-player-name-input"
+                    type="text"
+                    value={playerName}
+                    onChange={(e) => setPlayerName(e.target.value)}
+                    placeholder={profile.name || 'Enter your name'}
+                    maxLength={18}
+                    className="h-10 rounded-xl bg-[#052654] border border-white/25 px-3 text-sm font-medium text-white placeholder:text-blue-200/50 focus:outline-none focus:ring-2 focus:ring-amber-300"
+                  />
+                </div>
 
-              <div className="flex flex-col gap-1">
-                <label
-                  htmlFor="chess-opponent-name-input"
-                  className="text-xs font-medium text-blue-100"
-                >
-                  Opponent name
-                </label>
-                <input
-                  id="chess-opponent-name-input"
-                  type="text"
-                  value={opponentName}
-                  onChange={(e) => setOpponentName(e.target.value)}
-                  placeholder="Player 2"
-                  maxLength={18}
-                  className="h-10 rounded-xl bg-[#052654] border border-white/25 px-3 text-sm font-medium text-white placeholder:text-blue-200/50 focus:outline-none focus:ring-2 focus:ring-amber-300"
-                />
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="chess-opponent-name-input"
+                    className="text-xs font-medium text-blue-100"
+                  >
+                    Opponent name
+                  </label>
+                  <input
+                    id="chess-opponent-name-input"
+                    type="text"
+                    value={opponentName}
+                    onChange={(e) => setOpponentName(e.target.value)}
+                    placeholder="Player 2"
+                    maxLength={18}
+                    className="h-10 rounded-xl bg-[#052654] border border-white/25 px-3 text-sm font-medium text-white placeholder:text-blue-200/50 focus:outline-none focus:ring-2 focus:ring-amber-300"
+                  />
+                </div>
               </div>
-            </div>
+            ) : (
+              <>
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="chess-player-name-input"
+                    className="text-xs font-medium text-blue-100"
+                  >
+                    Your name
+                  </label>
+                  <input
+                    id="chess-player-name-input"
+                    type="text"
+                    value={playerName}
+                    onChange={(e) => setPlayerName(e.target.value)}
+                    placeholder={profile.name || 'Enter your name'}
+                    maxLength={18}
+                    className="h-10 rounded-xl bg-[#052654] border border-white/25 px-3 text-sm font-medium text-white placeholder:text-blue-200/50 focus:outline-none focus:ring-2 focus:ring-amber-300"
+                  />
+                </div>
+
+                {/* Computer Level Selector */}
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs font-medium text-blue-100">Level</span>
+                  <div
+                    className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#052654]"
+                    role="radiogroup"
+                    aria-label="Choose computer level"
+                  >
+                    {CHESS_AI_LEVELS.map((level) => {
+                      const selected = aiLevelId === level.id;
+                      const isGm = level.id === 'grandmaster';
+                      return (
+                        <button
+                          key={level.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          data-testid={`chess-level-${level.id}`}
+                          onClick={() => setAiLevelId(level.id)}
+                          className={`min-h-[38px] px-2 py-1 rounded-lg text-xs font-semibold flex flex-col items-center justify-center leading-tight transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                            isGm ? 'col-span-2 sm:col-span-2' : ''
+                          } ${
+                            selected
+                              ? 'bg-emerald-400 text-slate-950 shadow-sm'
+                              : 'text-blue-100 hover:bg-white/10'
+                          }`}
+                        >
+                          <span>{level.label}</span>
+                          {level.eloLabel && (
+                            <span
+                              className={`text-[10px] tabular-nums ${
+                                selected ? 'text-slate-800' : 'text-blue-200/70'
+                              }`}
+                            >
+                              {level.eloLabel}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
 
             {/* Side Picker */}
             <div className="flex flex-col gap-1.5">
@@ -217,6 +313,35 @@ export function ChessHub({
               </div>
             </div>
 
+            {/* Face-to-face toggle (Local mode only) */}
+            {mode === 'local' && (
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-[#052654] px-3 py-2.5 border border-white/15">
+                <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-white">
+                  <RotateCw className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+                  <span>Face-to-face</span>
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={faceToFace}
+                  aria-label="Face-to-face"
+                  data-testid="chess-face-to-face-toggle"
+                  onClick={() => setFaceToFace((prev) => !prev)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                    faceToFace
+                      ? 'bg-emerald-400 border-emerald-200'
+                      : 'bg-slate-700 border-white/25'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                      faceToFace ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+            )}
+
             {/* Primary CTA */}
             <button
               type="submit"
@@ -226,12 +351,6 @@ export function ChessHub({
               <Play className="w-5 h-5 fill-current" />
               <span>Play Chess</span>
             </button>
-          </div>
-
-          <div className="text-xs text-blue-100/80 flex items-center justify-center gap-2 flex-wrap">
-            <span>Pass &amp; Play on one device</span>
-            <span aria-hidden="true">·</span>
-            <span>Tap or drag to move</span>
           </div>
         </form>
       </div>

@@ -33,3 +33,8 @@ Out of the box, the Room lobby syncs instantly across browser tabs on the same d
 
 1. Deploy `cloudflare/worker.ts` as a Cloudflare Worker with a Durable Object binding named `GAME_ROOMS` (class `GameRoom`).
 2. Add the environment variable `VITE_WS_URL=wss://<your-worker>.workers.dev` in your Cloudflare Pages project settings and redeploy.
+
+## Credits & Licenses
+
+Chess AI is powered by [Stockfish](https://stockfishchess.org/) via [stockfish.js](https://github.com/nmrugg/stockfish.js) (`stockfish` 19.0.2, lite single-threaded WebAssembly build), licensed under the **GPL-3.0** license. The `predev` and `prebuild` scripts copy the engine files and license (`Copying.txt`) from `node_modules/stockfish` into `public/stockfish/`.
+

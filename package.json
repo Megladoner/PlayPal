@@ -4,7 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/copy-stockfish.mjs",
     "dev": "vite --port=3000 --host=0.0.0.0",
+    "prebuild": "node scripts/copy-stockfish.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
@@ -21,6 +23,7 @@
     "react": "^19.0.1",
     "react-chessboard": "^5",
     "react-dom": "^19.0.1",
+    "stockfish": "19.0.2",
     "vite": "^8.3.0"
   },
   "devDependencies": {

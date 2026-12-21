@@ -7,4 +7,4 @@ coverage/
 .env*
 !.env.example
 public/stockfish/
-
+public/assets/aistudio/

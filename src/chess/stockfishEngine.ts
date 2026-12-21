@@ -36,11 +36,25 @@ const ENGINE_URL = '/stockfish/stockfish-19-lite-single.js';
 const LOAD_TIMEOUT_MS = 15_000;
 const READY_TIMEOUT_MS = 10_000;
 
+export interface RawUciScore {
+  type: 'cp' | 'mate';
+  value: number;
+}
+
+export interface EngineEvaluation {
+  bestMove: string | null;
+  score: RawUciScore | null;
+}
+
 interface ActiveSearch {
   id: number;
+  kind: 'move' | 'eval';
   resolve: (bestMove: string | null) => void;
+  resolveEval?: (result: EngineEvaluation | null) => void;
   reject: (err: Error) => void;
   stopped: boolean;
+  lastScore: RawUciScore | null;
+  lastExactScore: RawUciScore | null;
 }
 
 export class StockfishClient {
@@ -154,6 +168,24 @@ export class StockfishClient {
       return;
     }
 
+    if (line.startsWith('info ')) {
+      const search = this.activeSearch;
+      if (!search || search.stopped || search.kind !== 'eval') return;
+      const scoreMatch = line.match(/\bscore\s+(cp|mate)\s+(-?\d+)(?:\s+(upperbound|lowerbound))?/);
+      if (scoreMatch) {
+        const parsed: RawUciScore = {
+          type: scoreMatch[1] as 'cp' | 'mate',
+          value: Number.parseInt(scoreMatch[2], 10),
+        };
+        const bound = scoreMatch[3];
+        search.lastScore = parsed;
+        if (!bound) {
+          search.lastExactScore = parsed;
+        }
+      }
+      return;
+    }
+
     if (line.startsWith('bestmove')) {
       if (this.pendingStoppedBestMoves > 0) {
         this.pendingStoppedBestMoves -= 1;
@@ -163,11 +195,23 @@ export class StockfishClient {
       if (!search) return;
       this.activeSearch = null;
       if (search.stopped) {
-        search.resolve(null);
+        if (search.kind === 'eval') {
+          search.resolveEval?.(null);
+        } else {
+          search.resolve(null);
+        }
         return;
       }
       const match = line.match(/^bestmove\s+([a-h][1-8][a-h][1-8][qrbn]?)/i);
-      search.resolve(match ? match[1].toLowerCase() : null);
+      const bestMove = match ? match[1].toLowerCase() : null;
+      if (search.kind === 'eval') {
+        search.resolveEval?.({
+          bestMove,
+          score: search.lastExactScore ?? search.lastScore,
+        });
+      } else {
+        search.resolve(bestMove);
+      }
     }
   }
 
@@ -206,7 +250,11 @@ export class StockfishClient {
       const stoppedSearch = this.activeSearch;
       this.activeSearch = null;
       this.pendingStoppedBestMoves += 1;
-      stoppedSearch.resolve(null);
+      if (stoppedSearch.kind === 'eval') {
+        stoppedSearch.resolveEval?.(null);
+      } else {
+        stoppedSearch.resolve(null);
+      }
       try {
         this.worker?.postMessage('stop');
       } catch {
@@ -265,9 +313,12 @@ export class StockfishClient {
 
       const search: ActiveSearch = {
         id: mySearchId,
+        kind: 'move',
         resolve,
         reject,
         stopped: false,
+        lastScore: null,
+        lastExactScore: null,
       };
       this.activeSearch = search;
 
@@ -286,6 +337,58 @@ export class StockfishClient {
             : baseMovetime;
         this.worker.postMessage(`go movetime ${movetime}`);
       }
+    });
+  }
+
+  public async evaluatePosition(fen: string, depth = 14): Promise<EngineEvaluation | null> {
+    const mySearchId = ++this.searchCounter;
+
+    if (this.activeSearch) {
+      this.cancelSearch();
+    }
+
+    await this.init();
+    if (this.disposed || mySearchId !== this.searchCounter || !this.worker) {
+      return null;
+    }
+
+    await this.waitForReady();
+    if (this.disposed || mySearchId !== this.searchCounter || !this.worker) {
+      return null;
+    }
+
+    // Force full strength for review; lastAppliedOptionKey ensures later AI games restore their level
+    const reviewOptionKey = 'skill:20';
+    if (this.lastAppliedOptionKey !== reviewOptionKey) {
+      this.worker.postMessage('setoption name UCI_LimitStrength value false');
+      this.worker.postMessage('setoption name Skill Level value 20');
+      this.lastAppliedOptionKey = reviewOptionKey;
+      await this.waitForReady();
+      if (this.disposed || mySearchId !== this.searchCounter || !this.worker) {
+        return null;
+      }
+    }
+
+    return new Promise<EngineEvaluation | null>((resolve, reject) => {
+      if (this.disposed || mySearchId !== this.searchCounter || !this.worker) {
+        resolve(null);
+        return;
+      }
+
+      const search: ActiveSearch = {
+        id: mySearchId,
+        kind: 'eval',
+        resolve: () => resolve(null),
+        resolveEval: resolve,
+        reject,
+        stopped: false,
+        lastScore: null,
+        lastExactScore: null,
+      };
+      this.activeSearch = search;
+
+      this.worker.postMessage(`position fen ${fen}`);
+      this.worker.postMessage(`go depth ${depth}`);
     });
   }
 

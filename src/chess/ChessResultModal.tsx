@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Crown, Eye, Handshake, Home, RotateCcw, ShieldX, SlidersHorizontal, Trophy } from 'lucide-react';
+import { ArrowLeftRight, Crown, Eye, Handshake, Home, RotateCcw, ScanSearch, ShieldX, SlidersHorizontal, Trophy } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { formatDurationMs, type GameOverInfo } from './chessUtils';
 
@@ -11,6 +11,8 @@ interface ChessResultModalProps {
   fullMovesPlayed: number;
   durationMs: number;
   piecesCaptured: number;
+  canReviewGame: boolean;
+  onReviewGame: () => void;
   onRematch: () => void;
   onNewGame: () => void;
   onViewBoard: () => void;
@@ -39,6 +41,8 @@ export function ChessResultModal({
   fullMovesPlayed,
   durationMs,
   piecesCaptured,
+  canReviewGame,
+  onReviewGame,
   onRematch,
   onNewGame,
   onViewBoard,
@@ -138,6 +142,18 @@ export function ChessResultModal({
 
         {/* Action buttons */}
         <div className="flex flex-col gap-2">
+          {canReviewGame && (
+            <button
+              type="button"
+              data-testid="chess-result-review-game"
+              onClick={onReviewGame}
+              className="h-11 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-display font-bold text-sm sm:text-base flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <ScanSearch className="w-4 h-4 shrink-0" />
+              <span>Review game</span>
+            </button>
+          )}
+
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"

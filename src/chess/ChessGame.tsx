@@ -52,6 +52,13 @@ import {
   type PromotionPiece,
 } from './chessUtils';
 import { MoveList } from './MoveList';
+import { EvalBar } from './EvalBar';
+import {
+  analyzeGamePositions,
+  REVIEW_DEPTH,
+  type GameReviewResult,
+} from './reviewAnalysis';
+import { ReviewPanel } from './ReviewPanel';
 import {
   getChessAiLevel,
   StockfishClient,
@@ -150,6 +157,16 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   const [aiRetryTick, setAiRetryTick] = useState<number>(0);
   const [activeAnimations, setActiveAnimations] = useState<ChessPieceAnimation[]>([]);
 
+  const reviewTokenRef = useRef<number>(0);
+  const [reviewMode, setReviewMode] = useState<boolean>(false);
+  const [reviewRunning, setReviewRunning] = useState<boolean>(false);
+  const [reviewProgress, setReviewProgress] = useState<{ done: number; total: number }>({
+    done: 0,
+    total: 0,
+  });
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewResult, setReviewResult] = useState<GameReviewResult | null>(null);
+
   const clearMoveTimersAndAnimations = useCallback(() => {
     for (const id of animTimersRef.current) {
       window.clearTimeout(id);
@@ -192,8 +209,25 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     }
   }, [cancelPendingAi]);
 
+  const cancelReviewAnalysis = useCallback(() => {
+    reviewTokenRef.current += 1;
+    engineRef.current?.cancelSearch();
+    setReviewRunning(false);
+  }, []);
+
+  const stopAndResetReview = useCallback(() => {
+    reviewTokenRef.current += 1;
+    engineRef.current?.cancelSearch();
+    setReviewMode(false);
+    setReviewRunning(false);
+    setReviewProgress({ done: 0, total: 0 });
+    setReviewError(null);
+    setReviewResult(null);
+  }, []);
+
   useEffect(() => {
     return () => {
+      reviewTokenRef.current += 1;
       clearMoveTimersAndAnimations();
       clearEndingTimers();
       disposeEngine();
@@ -592,6 +626,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
 
   const startFreshBoard = useCallback(
     (config: ChessMatchConfig) => {
+      stopAndResetReview();
       clearMoveTimersAndAnimations();
       clearEndingTimers();
       cancelPendingAi();
@@ -622,6 +657,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
       clearMoveTimersAndAnimations,
       disposeEngine,
       resetClockState,
+      stopAndResetReview,
       syncFromGame,
     ],
   );
@@ -661,6 +697,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   }, [matchConfig, startFreshBoard]);
 
   const returnToSetup = useCallback(() => {
+    stopAndResetReview();
     clearMoveTimersAndAnimations();
     clearEndingTimers();
     disposeEngine();
@@ -677,7 +714,46 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     setEndingPhase('none');
     setResultDismissed(false);
     setMatchConfig(null);
-  }, [clearEndingTimers, clearMoveTimersAndAnimations, disposeEngine]);
+  }, [clearEndingTimers, clearMoveTimersAndAnimations, disposeEngine, stopAndResetReview]);
+
+  const runReviewAnalysis = useCallback(async () => {
+    const history = gameRef.current.history({ verbose: true });
+    if (history.length === 0) return;
+
+    const myToken = ++reviewTokenRef.current;
+    setResultDismissed(true);
+    setReviewMode(true);
+    setReviewRunning(true);
+    setReviewError(null);
+    setReviewResult(null);
+    setReviewProgress({ done: 0, total: history.length + 1 });
+
+    if (!engineRef.current) {
+      engineRef.current = new StockfishClient();
+    }
+    const engine = engineRef.current;
+
+    try {
+      const finalResult = await analyzeGamePositions(engine, history, {
+        depth: REVIEW_DEPTH,
+        isCancelled: () => myToken !== reviewTokenRef.current,
+        onProgress: (done, total, snapshot) => {
+          if (myToken !== reviewTokenRef.current) return;
+          setReviewProgress({ done, total });
+          setReviewResult(snapshot);
+        },
+      });
+      if (myToken !== reviewTokenRef.current) return;
+      if (finalResult) {
+        setReviewResult(finalResult);
+      }
+      setReviewRunning(false);
+    } catch (err) {
+      if (myToken !== reviewTokenRef.current) return;
+      setReviewRunning(false);
+      setReviewError(err instanceof Error ? err.message : 'Failed to analyze game.');
+    }
+  }, []);
 
   const handleBackToSetupClick = useCallback(() => {
     const hasMoves = gameRef.current.history().length > 0;
@@ -1257,6 +1333,24 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     legalMovesForSelected,
   ]);
 
+  const reviewEvalScore =
+    reviewMode && reviewResult ? (reviewResult.positionScores[activePly] ?? null) : null;
+  const reviewBestArrowUci =
+    reviewMode && reviewResult && activePly >= 1
+      ? (reviewResult.bestMoves[activePly - 1] ?? null)
+      : null;
+  const reviewArrows = useMemo(() => {
+    const parsed = reviewBestArrowUci ? parseUciMove(reviewBestArrowUci) : null;
+    if (!parsed) return [];
+    return [
+      {
+        startSquare: parsed.from,
+        endSquare: parsed.to,
+        color: 'rgba(16, 185, 129, 0.92)',
+      },
+    ];
+  }, [reviewBestArrowUci]);
+
   if (!matchConfig) {
     return (
       <ChessHub
@@ -1330,7 +1424,9 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     isFaceToFaceActive && drawOfferFrom && drawOfferRecipient === topColor,
   );
   const fullMovesPlayed = Math.ceil(historyLength / 2);
-  const showResultModal = Boolean(gameOver && endingPhase === 'done' && !resultDismissed);
+  const showResultModal = Boolean(
+    gameOver && endingPhase === 'done' && !resultDismissed && !reviewMode,
+  );
 
   return (
     <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center justify-start lg:justify-center overflow-x-hidden px-3 lg:pl-24 lg:pr-6 xl:px-6 pt-2 pb-4 lg:py-4">
@@ -1440,53 +1536,65 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
           {renderCard(topColor)}
         </div>
 
-        {/* Chessboard */}
+        {/* Chessboard (+ Evaluation Bar during review) */}
         <main className="w-full lg:col-start-1 lg:row-start-1 lg:row-end-8 flex items-center justify-center">
           <div
-            data-testid="chess-board-container"
-            className="relative w-full lg:w-[min(calc(100vh-56px),calc(100vw-480px),800px)] aspect-square rounded-xl shadow-[0_12px_34px_rgba(4,22,54,0.65)] ring-[3px] ring-amber-400/85 bg-[#052654]"
+            className={`w-full flex items-stretch justify-center ${
+              reviewMode ? 'gap-1.5 sm:gap-2 lg:w-auto' : 'lg:w-auto'
+            }`}
           >
-            <div className="w-full h-full rounded-xl overflow-hidden">
-              <Chessboard
-                options={{
-                  id: 'playpal-chess-board',
-                  position: displayedFen,
-                  boardOrientation: orientation,
-                  pieces: boardPieces,
-                  squareRenderer,
-                  allowDragging: isPlayerTurn && !isInteractionBlocked,
-                  dragActivationDistance: 4,
-                  showNotation: true,
-                  showAnimations: false,
-                  animationDurationInMs: 0,
-                  lightSquareStyle: { backgroundColor: LIGHT_SQUARE_COLOR },
-                  darkSquareStyle: { backgroundColor: DARK_SQUARE_COLOR },
-                  lightSquareNotationStyle: {
-                    color: DARK_SQUARE_COLOR,
-                    fontWeight: 700,
-                  },
-                  darkSquareNotationStyle: {
-                    color: LIGHT_SQUARE_COLOR,
-                    fontWeight: 700,
-                  },
-                  dropSquareStyle: {
-                    boxShadow: 'inset 0 0 0 3px rgba(253, 224, 71, 0.9)',
-                  },
-                  boardStyle: {
-                    width: '100%',
-                    height: '100%',
-                  },
-                  squareStyles,
-                  canDragPiece: handleCanDragPiece,
-                  onPieceDrag: handlePieceDrag,
-                  onPieceDragCancel: handlePieceDragCancel,
-                  onPieceDrop: handlePieceDrop,
-                  onSquareClick: handleSquareClick,
-                }}
-              />
-            </div>
+            {reviewMode && <EvalBar score={reviewEvalScore} orientation={orientation} />}
+            <div
+              data-testid="chess-board-container"
+              className={`relative aspect-square rounded-xl shadow-[0_12px_34px_rgba(4,22,54,0.65)] ring-[3px] ring-amber-400/85 bg-[#052654] ${
+                reviewMode
+                  ? 'flex-1 min-w-0 lg:flex-none lg:w-[min(calc(100vh-56px),calc(100vw-516px),800px)]'
+                  : 'w-full lg:w-[min(calc(100vh-56px),calc(100vw-480px),800px)]'
+              }`}
+            >
+              <div className="w-full h-full rounded-xl overflow-hidden">
+                <Chessboard
+                  options={{
+                    id: 'playpal-chess-board',
+                    position: displayedFen,
+                    boardOrientation: orientation,
+                    pieces: boardPieces,
+                    squareRenderer,
+                    arrows: reviewArrows,
+                    allowDragging: isPlayerTurn && !isInteractionBlocked,
+                    dragActivationDistance: 4,
+                    showNotation: true,
+                    showAnimations: false,
+                    animationDurationInMs: 0,
+                    lightSquareStyle: { backgroundColor: LIGHT_SQUARE_COLOR },
+                    darkSquareStyle: { backgroundColor: DARK_SQUARE_COLOR },
+                    lightSquareNotationStyle: {
+                      color: DARK_SQUARE_COLOR,
+                      fontWeight: 700,
+                    },
+                    darkSquareNotationStyle: {
+                      color: LIGHT_SQUARE_COLOR,
+                      fontWeight: 700,
+                    },
+                    dropSquareStyle: {
+                      boxShadow: 'inset 0 0 0 3px rgba(253, 224, 71, 0.9)',
+                    },
+                    boardStyle: {
+                      width: '100%',
+                      height: '100%',
+                    },
+                    squareStyles,
+                    canDragPiece: handleCanDragPiece,
+                    onPieceDrag: handlePieceDrag,
+                    onPieceDragCancel: handlePieceDragCancel,
+                    onPieceDrop: handlePieceDrop,
+                    onSquareClick: handleSquareClick,
+                  }}
+                />
+              </div>
 
-            <ChessJumpOverlay animations={activeAnimations} orientation={orientation} />
+              <ChessJumpOverlay animations={activeAnimations} orientation={orientation} />
+            </div>
           </div>
         </main>
 
@@ -1495,80 +1603,104 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
           {renderCard(bottomColor)}
         </div>
 
-        {/* Action Buttons */}
-        <div className="w-full flex flex-col gap-1.5 lg:col-start-2 lg:row-start-5">
-          <div className="grid grid-cols-3 gap-1.5">
-            <button
-              type="button"
-              data-testid="chess-undo-button"
-              onClick={handleUndo}
-              disabled={!canUndo}
-              className="h-9 sm:h-10 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] disabled:opacity-40 disabled:cursor-not-allowed border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Undo2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span>Undo</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="chess-flip-button"
-              onClick={() => {
-                clearMoveTimersAndAnimations();
-                setOrientation((prev) => (prev === 'white' ? 'black' : 'white'));
+        {reviewMode ? (
+          <div className="w-full lg:col-start-2 lg:row-start-5 lg:row-end-7">
+            <ReviewPanel
+              whiteName={whiteName}
+              blackName={blackName}
+              sanHistory={sanHistory}
+              activePly={activePly}
+              running={reviewRunning}
+              progressDone={reviewProgress.done}
+              progressTotal={reviewProgress.total}
+              error={reviewError}
+              result={reviewResult}
+              onSelectPly={handleSelectPly}
+              onCancelAnalysis={cancelReviewAnalysis}
+              onRetryAnalysis={() => {
+                void runReviewAnalysis();
               }}
-              className="h-9 sm:h-10 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <ArrowLeftRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span>Flip</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="chess-new-game-button"
-              onClick={handleNewGame}
-              className="h-9 sm:h-10 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span>New game</span>
-            </button>
+              onExitReview={stopAndResetReview}
+            />
           </div>
+        ) : (
+          <>
+            {/* Action Buttons */}
+            <div className="w-full flex flex-col gap-1.5 lg:col-start-2 lg:row-start-5">
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  data-testid="chess-undo-button"
+                  onClick={handleUndo}
+                  disabled={!canUndo}
+                  className="h-9 sm:h-10 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] disabled:opacity-40 disabled:cursor-not-allowed border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Undo2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  <span>Undo</span>
+                </button>
 
-          <div className={`grid gap-1.5 ${isComputerGame ? 'grid-cols-1' : 'grid-cols-2'}`}>
-            {!isComputerGame && (
-              <button
-                type="button"
-                data-testid="chess-offer-draw-button"
-                disabled={isGameEnded || isPausedByDialog || historyLength < 1}
-                onClick={() => setDrawOfferFrom(activeTurn)}
-                className="h-9 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] disabled:opacity-40 disabled:cursor-not-allowed border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Handshake className="w-3.5 h-3.5 shrink-0" />
-                <span>Offer draw</span>
-              </button>
-            )}
+                <button
+                  type="button"
+                  data-testid="chess-flip-button"
+                  onClick={() => {
+                    clearMoveTimersAndAnimations();
+                    setOrientation((prev) => (prev === 'white' ? 'black' : 'white'));
+                  }}
+                  className="h-9 sm:h-10 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  <span>Flip</span>
+                </button>
 
-            <button
-              type="button"
-              data-testid="chess-resign-button"
-              disabled={isGameEnded || isPausedByDialog}
-              onClick={() => setConfirmResignOpen(true)}
-              className="h-9 rounded-xl bg-rose-900/80 hover:bg-rose-800 disabled:opacity-40 disabled:cursor-not-allowed border border-rose-300/40 text-rose-100 font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Flag className="w-3.5 h-3.5 shrink-0" />
-              <span>Resign</span>
-            </button>
-          </div>
-        </div>
+                <button
+                  type="button"
+                  data-testid="chess-new-game-button"
+                  onClick={handleNewGame}
+                  className="h-9 sm:h-10 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  <span>New game</span>
+                </button>
+              </div>
 
-        {/* Move List */}
-        <div className="w-full lg:col-start-2 lg:row-start-6">
-          <MoveList
-            sanHistory={sanHistory}
-            activePly={activePly}
-            isReviewing={isReviewingHistory}
-            onSelectPly={handleSelectPly}
-          />
-        </div>
+              <div className={`grid gap-1.5 ${isComputerGame ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                {!isComputerGame && (
+                  <button
+                    type="button"
+                    data-testid="chess-offer-draw-button"
+                    disabled={isGameEnded || isPausedByDialog || historyLength < 1}
+                    onClick={() => setDrawOfferFrom(activeTurn)}
+                    className="h-9 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] disabled:opacity-40 disabled:cursor-not-allowed border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Handshake className="w-3.5 h-3.5 shrink-0" />
+                    <span>Offer draw</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  data-testid="chess-resign-button"
+                  disabled={isGameEnded || isPausedByDialog}
+                  onClick={() => setConfirmResignOpen(true)}
+                  className="h-9 rounded-xl bg-rose-900/80 hover:bg-rose-800 disabled:opacity-40 disabled:cursor-not-allowed border border-rose-300/40 text-rose-100 font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Flag className="w-3.5 h-3.5 shrink-0" />
+                  <span>Resign</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Move List */}
+            <div className="w-full lg:col-start-2 lg:row-start-6">
+              <MoveList
+                sanHistory={sanHistory}
+                activePly={activePly}
+                isReviewing={isReviewingHistory}
+                onSelectPly={handleSelectPly}
+              />
+            </div>
+          </>
+        )}
       </div>
 
       {/* Modals */}
@@ -1618,6 +1750,10 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
           fullMovesPlayed={fullMovesPlayed}
           durationMs={gameDurationMs}
           piecesCaptured={liveCaptured.totalCaptures}
+          canReviewGame={historyLength > 0}
+          onReviewGame={() => {
+            void runReviewAnalysis();
+          }}
           onRematch={handleRematch}
           onNewGame={handleNewGame}
           onViewBoard={() => setResultDismissed(true)}

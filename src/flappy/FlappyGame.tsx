@@ -4,12 +4,14 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Settings,
   Shuffle,
   Sun,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ProfileButton } from '../components/ProfileButton';
 import type { UserProfile } from '../profile/profileStore';
 import { createEmptyAssets, loadFlappyAssets, renderFlappyFrame, type FlappyAssets } from './flappyAssets';
@@ -51,6 +53,8 @@ const BIRD_CHOICES: Array<{ id: BirdColorChoice; label: string; dotClass: string
   { id: 'random', label: 'Random', dotClass: '' },
 ];
 
+const WORLD_ASPECT = WORLD_WIDTH / WORLD_HEIGHT;
+
 export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGameProps) {
   const initialStorage = useRef(loadFlappyStorage()).current;
 
@@ -60,7 +64,13 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
   const [phase, setPhase] = useState<FlappyPhase>('ready');
   const [bestScore, setBestScore] = useState<number>(initialStorage.bestScore);
   const [showPlayAgain, setShowPlayAgain] = useState<boolean>(false);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({
+    w: WORLD_WIDTH,
+    h: WORLD_HEIGHT,
+  });
 
+  const stageAreaRef = useRef<HTMLElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const assetsRef = useRef<FlappyAssets>(createEmptyAssets());
   const audioRef = useRef<FlappyAudio | null>(null);
@@ -78,10 +88,19 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
   skyThemeRef.current = skyTheme;
   const mutedRef = useRef<boolean>(muted);
   mutedRef.current = muted;
+  const settingsOpenRef = useRef<boolean>(settingsOpen);
+  settingsOpenRef.current = settingsOpen;
   const showPlayAgainRef = useRef<boolean>(false);
 
   const persistPrefs = useCallback(
-    (overrides?: Partial<{ bestScore: number; birdColor: BirdColorChoice; skyTheme: SkyTheme; muted: boolean }>) => {
+    (
+      overrides?: Partial<{
+        bestScore: number;
+        birdColor: BirdColorChoice;
+        skyTheme: SkyTheme;
+        muted: boolean;
+      }>,
+    ) => {
       saveFlappyStorage({
         bestScore: overrides?.bestScore ?? stateRef.current.bestScore,
         birdColor: overrides?.birdColor ?? birdChoiceRef.current,
@@ -133,6 +152,7 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
   }, [handleEvents]);
 
   const handlePrimaryAction = useCallback(() => {
+    if (settingsOpenRef.current) return;
     audioRef.current?.unlockAndPreload();
     const state = stateRef.current;
     if (state.phase === 'paused') return;
@@ -159,6 +179,14 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     if (togglePause(state)) {
       setPhase(state.phase);
     }
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    if (stateRef.current.phase === 'playing') {
+      stateRef.current.phase = 'paused';
+      setPhase('paused');
+    }
+    setSettingsOpen(true);
   }, []);
 
   const handleToggleMute = useCallback(() => {
@@ -190,6 +218,56 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     [persistPrefs],
   );
 
+  // Measure available stage container and fit the exact 288:512 pixel aspect ratio generously
+  useLayoutEffect(() => {
+    const el = stageAreaRef.current;
+    if (!el) return;
+
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      // Reserve 4px for the outer dark frame border (2px per side)
+      const availW = Math.max(200, Math.floor(rect.width - 4));
+      const availH = Math.max(320, Math.floor(rect.height - 4));
+
+      let w = availW;
+      let h = Math.floor(w / WORLD_ASPECT);
+      if (h > availH) {
+        h = availH;
+        w = Math.floor(h * WORLD_ASPECT);
+      }
+
+      // Snap dimensions to whole integers to avoid sub-pixel canvas seam bleed
+      w = Math.max(200, Math.floor(w));
+      h = Math.max(320, Math.floor(h));
+      setStageSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    window.addEventListener('orientationchange', update);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('orientationchange', update);
+    };
+  }, []);
+
+  // Size backing store to a crisp integer multiple of 288x512 based on display size + DPR
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const scale = Math.max(1, Math.min(3, Math.ceil((stageSize.w * dpr) / WORLD_WIDTH)));
+    canvas.width = WORLD_WIDTH * scale;
+    canvas.height = WORLD_HEIGHT * scale;
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    renderFlappyFrame(ctx, assetsRef.current, stateRef.current, getWingFrameIndex(stateRef.current));
+  }, [stageSize]);
+
   // Audio + Asset loading lifecycle
   useEffect(() => {
     const audio = new FlappyAudio(mutedRef.current);
@@ -205,18 +283,12 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     };
   }, []);
 
-  // Fixed-timestep 60 Hz RAF loop (identical speed on 60/90/120/144 Hz screens)
+  // Fixed-timestep 60 Hz RAF loop (identical speed regardless of canvas size or refresh rate)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(WORLD_WIDTH * dpr);
-    canvas.height = Math.round(WORLD_HEIGHT * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.imageSmoothingEnabled = false;
 
     let rafId = 0;
     let lastTime = performance.now();
@@ -250,7 +322,7 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     return () => window.cancelAnimationFrame(rafId);
   }, [handleEvents]);
 
-  // Keyboard controls: Space / ArrowUp flap, P / Esc pause, M mute
+  // Keyboard controls: Space / ArrowUp flap, P / Esc pause (or close settings), M mute
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -261,7 +333,14 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
         return;
       }
 
+      if (e.code === 'Escape' && settingsOpenRef.current) {
+        e.preventDefault();
+        setSettingsOpen(false);
+        return;
+      }
+
       if (e.code === 'Space' || e.code === 'ArrowUp') {
+        if (settingsOpenRef.current) return;
         e.preventDefault();
         if (!e.repeat) {
           handlePrimaryAction();
@@ -299,203 +378,299 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
 
+  const showPauseButton = phase === 'playing' || phase === 'paused';
+
   return (
-    <div className="min-h-dvh w-full ludo-arena-bg flex flex-col items-center px-3 pt-3 pb-4 sm:px-6 sm:py-5 overflow-x-hidden select-none">
-      {/* Top navigation matching ChessHub / TitleHub with zero overlap on 360px */}
-      <header className="w-full max-w-[440px] flex items-center justify-between gap-2 shrink-0">
+    <div className="h-dvh w-full ludo-arena-bg flex flex-col items-center px-1.5 pt-2 pb-1.5 sm:px-4 sm:py-3 overflow-hidden select-none">
+      {/* Single compact top header row — zero overlap on 360px */}
+      <header className="w-full max-w-[640px] flex items-center justify-between gap-2 shrink-0 mb-1.5 sm:mb-2 px-0.5">
         <button
           type="button"
           data-testid="flappy-home-btn"
           onClick={onBackHome}
-          className="h-10 sm:h-11 px-3 rounded-full bg-[#083875]/92 hover:bg-[#0b4ca0] border-2 border-amber-400/85 text-white font-display text-sm font-semibold flex items-center gap-1.5 shadow-[0_4px_14px_rgba(4,22,54,0.45)] transition-colors cursor-pointer shrink-0"
+          className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-full bg-[#083875]/92 hover:bg-[#0b4ca0] border-2 border-amber-400/85 text-white font-display text-xs sm:text-sm font-semibold flex items-center gap-1 shadow-[0_4px_14px_rgba(4,22,54,0.45)] transition-colors cursor-pointer shrink-0"
         >
-          <ArrowLeft className="w-4 h-4" />
+          <ArrowLeft className="w-4 h-4 shrink-0" />
           <span>Home</span>
         </button>
 
-        {profile ? (
-          <ProfileButton profile={profile} onClick={onOpenProfile} />
-        ) : (
-          <span className="font-display text-sm font-semibold text-amber-200 px-2">
-            Best: {bestScore}
-          </span>
-        )}
+        <div className="flex items-center gap-1.5 min-w-0 shrink">
+          {showPauseButton && (
+            <button
+              type="button"
+              data-testid="flappy-pause-btn"
+              title={phase === 'paused' ? 'Resume (P)' : 'Pause (P)'}
+              aria-label={phase === 'paused' ? 'Resume game' : 'Pause game'}
+              onClick={handleTogglePause}
+              className="h-9 w-9 sm:h-10 sm:w-10 rounded-full bg-[#083875]/92 hover:bg-[#0b4ca0] border-2 border-amber-400/85 text-white flex items-center justify-center shadow-[0_4px_14px_rgba(4,22,54,0.45)] transition-colors cursor-pointer shrink-0"
+            >
+              {phase === 'paused' ? (
+                <Play className="w-4 h-4 fill-current ml-0.5" />
+              ) : (
+                <Pause className="w-4 h-4" />
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            data-testid="flappy-settings-btn"
+            title="Settings"
+            aria-label="Flappy Bird settings"
+            aria-haspopup="dialog"
+            aria-expanded={settingsOpen}
+            onClick={handleOpenSettings}
+            className="h-9 w-9 sm:h-10 sm:w-10 rounded-full bg-[#083875]/92 hover:bg-[#0b4ca0] border-2 border-amber-400/85 text-white flex items-center justify-center shadow-[0_4px_14px_rgba(4,22,54,0.45)] transition-colors cursor-pointer shrink-0"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+
+          {profile ? (
+            <div className="min-w-0 max-w-[146px] sm:max-w-[190px] [&>button]:max-w-full [&>button]:h-9 sm:[&>button]:h-10 [&>button]:pl-1 [&>button]:pr-2.5 sm:[&>button]:pr-3.5">
+              <ProfileButton profile={profile} onClick={onOpenProfile} />
+            </div>
+          ) : (
+            <span className="font-display text-xs sm:text-sm font-semibold text-amber-200 px-1.5 whitespace-nowrap">
+              Best: {bestScore}
+            </span>
+          )}
+        </div>
       </header>
 
-      {/* Compact options bar: Bird color, Sky theme, Pause, Mute */}
-      <div
-        className="w-full max-w-[440px] mt-2.5 px-2 py-1.5 rounded-2xl bg-[#052654]/90 border border-amber-300/45 shadow-[0_4px_14px_rgba(4,22,54,0.35)] flex items-center justify-between gap-1.5 shrink-0"
-        role="toolbar"
-        aria-label="Flappy Bird options"
+      {/* Maximized responsive stage filling remaining mobile & desktop viewport */}
+      <main
+        ref={stageAreaRef}
+        className="w-full flex-1 min-h-0 flex items-center justify-center overflow-hidden"
       >
-        <div className="flex items-center gap-1" role="group" aria-label="Bird color">
-          {BIRD_CHOICES.map((opt) => {
-            const active = birdChoice === opt.id;
-            return (
+        {/* Solid dark outer frame separate from canvas clip box — eliminates any yellow border seam bleed */}
+        <div
+          className="p-[2px] rounded-2xl bg-[#052654] shadow-[0_14px_36px_rgba(4,22,54,0.62)] ring-1 ring-amber-300/35 shrink-0"
+          style={{ width: stageSize.w + 4, height: stageSize.h + 4 }}
+        >
+          <div
+            className="relative rounded-[14px] overflow-hidden"
+            style={{
+              width: stageSize.w,
+              height: stageSize.h,
+              backgroundColor: skyTheme === 'night' ? '#008793' : '#4ec0ca',
+            }}
+          >
+            <canvas
+              ref={canvasRef}
+              data-testid="flappy-canvas"
+              aria-label="Flappy Bird game canvas"
+              role="img"
+              onPointerDown={(e) => {
+                if (e.button !== 0 && e.pointerType === 'mouse') return;
+                e.preventDefault();
+                handlePrimaryAction();
+              }}
+              className="block w-full h-full touch-none cursor-pointer"
+              style={{ imageRendering: 'pixelated' }}
+            />
+
+            {/* Ready prompt badge in lower band */}
+            {phase === 'ready' && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-[8%] flex flex-col items-center gap-1 px-4 text-center">
+                <span
+                  className="font-display font-bold tracking-wide text-white drop-shadow-[0_2px_0_rgba(51,36,24,0.92)]"
+                  style={{ fontSize: `${Math.max(13, Math.round(stageSize.w * 0.044))}px` }}
+                >
+                  Tap or press Space to fly
+                </span>
+                {bestScore > 0 && (
+                  <span
+                    className="font-semibold text-amber-200 drop-shadow-[0_1.5px_0_rgba(51,36,24,0.92)]"
+                    style={{ fontSize: `${Math.max(11, Math.round(stageSize.w * 0.036))}px` }}
+                  >
+                    Best: {bestScore}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Paused overlay (only shown when Settings drawer isn't covering it) */}
+            {phase === 'paused' && !settingsOpen && (
+              <div className="absolute inset-0 bg-[#052654]/62 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3 p-4">
+                <div
+                  className="font-display font-bold text-amber-300 drop-shadow-[0_3px_0_rgba(5,38,84,0.9)]"
+                  style={{ fontSize: `${Math.max(26, Math.round(stageSize.w * 0.095))}px` }}
+                >
+                  Paused
+                </div>
+                <div className="flex flex-col gap-2 w-44">
+                  <button
+                    type="button"
+                    onClick={handleTogglePause}
+                    className="h-11 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 text-slate-950 font-display font-bold flex items-center justify-center gap-2 border border-emerald-200 shadow-md cursor-pointer active:scale-[0.98]"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    <span>Resume</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRestart}
+                    className="h-10 rounded-xl bg-[#0b4ca0] hover:bg-[#115fc2] text-white font-display font-semibold flex items-center justify-center gap-2 border border-amber-300/60 shadow cursor-pointer active:scale-[0.98]"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    <span>Restart</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Game Over Play Again button positioned directly beneath the canvas score panel */}
+            {phase === 'gameover' && showPlayAgain && (
+              <div className="absolute inset-x-0 top-[62.5%] flex justify-center px-4">
+                <button
+                  type="button"
+                  data-testid="flappy-play-again-btn"
+                  onClick={handleRestart}
+                  className="rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-slate-950 font-display font-bold flex items-center gap-2 border-2 border-white shadow-[0_5px_0_#065f46,0_10px_20px_rgba(0,0,0,0.4)] cursor-pointer transition-transform active:translate-y-0.5"
+                  style={{
+                    height: `${Math.max(44, Math.round(stageSize.h * 0.082))}px`,
+                    paddingInline: `${Math.max(22, Math.round(stageSize.w * 0.075))}px`,
+                    fontSize: `${Math.max(16, Math.round(stageSize.w * 0.052))}px`,
+                  }}
+                >
+                  <RotateCcw className="w-5 h-5 shrink-0" />
+                  <span>Play Again</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </main>
+
+      {/* PlayPal-styled Settings modal/tray */}
+      {settingsOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#031836]/70 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setSettingsOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="flappy-settings-title"
+            data-testid="flappy-settings-dialog"
+            className="w-full max-w-[332px] player-card-frame rounded-2xl p-5 flex flex-col gap-4 text-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 id="flappy-settings-title" className="font-display text-xl font-bold text-amber-300">
+                Settings
+              </h2>
               <button
-                key={opt.id}
                 type="button"
-                title={`Bird: ${opt.label}`}
-                aria-label={`${opt.label} bird`}
-                aria-pressed={active}
-                onClick={() => handleBirdChoiceChange(opt.id)}
-                className={`h-8 w-8 rounded-lg flex items-center justify-center transition-all cursor-pointer border ${
-                  active
-                    ? 'bg-amber-400 border-amber-200 text-slate-950 shadow-sm'
-                    : 'bg-white/5 border-white/15 text-blue-100 hover:bg-white/15'
+                aria-label="Close settings"
+                onClick={() => setSettingsOpen(false)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Bird Color */}
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-blue-100/85">
+                Bird Color
+              </span>
+              <div className="grid grid-cols-2 gap-2" role="group" aria-label="Bird color">
+                {BIRD_CHOICES.map((opt) => {
+                  const active = birdChoice === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleBirdChoiceChange(opt.id)}
+                      className={`h-10 px-3 rounded-xl flex items-center justify-center gap-2 font-display text-sm font-semibold transition-all cursor-pointer border-2 ${
+                        active
+                          ? 'bg-amber-400 border-amber-200 text-slate-950 shadow-sm'
+                          : 'bg-[#052654] border-white/15 text-blue-100 hover:bg-white/10'
+                      }`}
+                    >
+                      {opt.id === 'random' ? (
+                        <Shuffle className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <span className={`w-4 h-4 rounded-full border-2 shrink-0 ${opt.dotClass}`} />
+                      )}
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Sky Theme */}
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-blue-100/85">
+                Sky
+              </span>
+              <div className="grid grid-cols-2 gap-2" role="group" aria-label="Sky theme">
+                <button
+                  type="button"
+                  aria-pressed={skyTheme === 'day'}
+                  onClick={() => handleSkyThemeChange('day')}
+                  className={`h-10 rounded-xl flex items-center justify-center gap-2 font-display text-sm font-semibold transition-all cursor-pointer border-2 ${
+                    skyTheme === 'day'
+                      ? 'bg-amber-400 border-amber-200 text-slate-950 shadow-sm'
+                      : 'bg-[#052654] border-white/15 text-blue-100 hover:bg-white/10'
+                  }`}
+                >
+                  <Sun className="w-4 h-4" />
+                  <span>Day</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={skyTheme === 'night'}
+                  onClick={() => handleSkyThemeChange('night')}
+                  className={`h-10 rounded-xl flex items-center justify-center gap-2 font-display text-sm font-semibold transition-all cursor-pointer border-2 ${
+                    skyTheme === 'night'
+                      ? 'bg-amber-400 border-amber-200 text-slate-950 shadow-sm'
+                      : 'bg-[#052654] border-white/15 text-blue-100 hover:bg-white/10'
+                  }`}
+                >
+                  <Moon className="w-4 h-4" />
+                  <span>Night</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Sound Toggle */}
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <span className="text-xs font-semibold uppercase tracking-wider text-blue-100/85">
+                Sound
+              </span>
+              <button
+                type="button"
+                data-testid="flappy-mute-btn"
+                aria-pressed={muted}
+                onClick={handleToggleMute}
+                className={`h-10 px-4 rounded-xl flex items-center gap-2 font-display text-sm font-semibold transition-all cursor-pointer border-2 ${
+                  muted
+                    ? 'bg-[#052654] border-amber-300/60 text-amber-200 hover:bg-white/10'
+                    : 'bg-emerald-500 border-emerald-200 text-slate-950 shadow-sm'
                 }`}
               >
-                {opt.id === 'random' ? (
-                  <Shuffle className="w-3.5 h-3.5" />
-                ) : (
-                  <span className={`w-4 h-4 rounded-full border-2 ${opt.dotClass}`} />
-                )}
+                {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                <span>{muted ? 'Muted' : 'Sound On'}</span>
               </button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-1">
-          <div className="flex items-center rounded-lg bg-white/5 border border-white/15 p-0.5">
-            <button
-              type="button"
-              title="Day sky"
-              aria-label="Day sky"
-              aria-pressed={skyTheme === 'day'}
-              onClick={() => handleSkyThemeChange('day')}
-              className={`h-7 w-7 rounded-md flex items-center justify-center cursor-pointer transition-colors ${
-                skyTheme === 'day'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-blue-100 hover:bg-white/10'
-              }`}
-            >
-              <Sun className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              title="Night sky"
-              aria-label="Night sky"
-              aria-pressed={skyTheme === 'night'}
-              onClick={() => handleSkyThemeChange('night')}
-              className={`h-7 w-7 rounded-md flex items-center justify-center cursor-pointer transition-colors ${
-                skyTheme === 'night'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-blue-100 hover:bg-white/10'
-              }`}
-            >
-              <Moon className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            title={phase === 'paused' ? 'Resume (P)' : 'Pause (P)'}
-            aria-label={phase === 'paused' ? 'Resume game' : 'Pause game'}
-            disabled={phase !== 'playing' && phase !== 'paused'}
-            onClick={handleTogglePause}
-            className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 disabled:cursor-default border border-white/20 text-white flex items-center justify-center cursor-pointer transition-colors"
-          >
-            {phase === 'paused' ? (
-              <Play className="w-3.5 h-3.5 fill-current" />
-            ) : (
-              <Pause className="w-3.5 h-3.5" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            title={muted ? 'Unmute (M)' : 'Mute (M)'}
-            aria-label={muted ? 'Unmute sound' : 'Mute sound'}
-            aria-pressed={muted}
-            onClick={handleToggleMute}
-            className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white flex items-center justify-center cursor-pointer transition-colors"
-          >
-            {muted ? <VolumeX className="w-4 h-4 text-amber-300" /> : <Volume2 className="w-4 h-4" />}
-          </button>
-        </div>
-      </div>
-
-      {/* Main game stage sized cleanly for 360x740 mobile and desktop */}
-      <main className="w-full flex-1 flex flex-col items-center justify-center min-h-0 mt-2.5">
-        <div
-          className="relative w-full max-w-[332px] sm:max-w-[360px] max-h-[calc(100dvh-158px)] rounded-2xl overflow-hidden border-[3px] border-amber-400/90 shadow-[0_14px_36px_rgba(4,22,54,0.6)] bg-[#4ec0ca]"
-          style={{ aspectRatio: `${WORLD_WIDTH} / ${WORLD_HEIGHT}` }}
-        >
-          <canvas
-            ref={canvasRef}
-            data-testid="flappy-canvas"
-            aria-label="Flappy Bird game canvas"
-            role="img"
-            onPointerDown={(e) => {
-              if (e.button !== 0 && e.pointerType === 'mouse') return;
-              e.preventDefault();
-              handlePrimaryAction();
-            }}
-            className="block w-full h-full touch-none cursor-pointer"
-            style={{ imageRendering: 'pixelated' }}
-          />
-
-          {/* Ready prompt badge in lower sky/ground band */}
-          {phase === 'ready' && (
-            <div className="pointer-events-none absolute inset-x-0 bottom-[10%] flex flex-col items-center gap-1 px-4 text-center">
-              <span className="font-display text-sm font-bold tracking-wide text-white drop-shadow-[0_2px_0_rgba(51,36,24,0.9)]">
-                Tap or press Space to fly
-              </span>
-              {bestScore > 0 && (
-                <span className="text-xs font-semibold text-amber-200 drop-shadow-[0_1.5px_0_rgba(51,36,24,0.9)]">
-                  Best: {bestScore}
-                </span>
-              )}
             </div>
-          )}
 
-          {/* Paused overlay */}
-          {phase === 'paused' && (
-            <div className="absolute inset-0 bg-[#052654]/65 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3 p-4">
-              <div className="font-display text-3xl font-bold text-amber-300 drop-shadow-[0_3px_0_rgba(5,38,84,0.9)]">
-                Paused
-              </div>
-              <div className="flex flex-col gap-2 w-44">
-                <button
-                  type="button"
-                  onClick={handleTogglePause}
-                  className="h-11 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 text-slate-950 font-display font-bold flex items-center justify-center gap-2 border border-emerald-200 shadow-md cursor-pointer active:scale-[0.98]"
-                >
-                  <Play className="w-4 h-4 fill-current" />
-                  <span>Resume</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRestart}
-                  className="h-10 rounded-xl bg-[#0b4ca0] hover:bg-[#115fc2] text-white font-display font-semibold flex items-center justify-center gap-2 border border-amber-300/60 shadow cursor-pointer active:scale-[0.98]"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  <span>Restart</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Game Over Play Again button positioned directly beneath the canvas score panel */}
-          {phase === 'gameover' && showPlayAgain && (
-            <div className="absolute inset-x-0 bottom-[18%] flex justify-center px-4">
+            <div className="pt-2 border-t border-white/15 flex items-center justify-between gap-2 text-[11px] font-medium text-blue-100/75">
+              <span>Space / ↑ Flap • P Pause • M Mute</span>
               <button
                 type="button"
-                data-testid="flappy-play-again-btn"
-                onClick={handleRestart}
-                className="h-12 px-7 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-slate-950 font-display text-lg font-bold flex items-center gap-2 border-2 border-white shadow-[0_6px_0_#065f46,0_10px_20px_rgba(0,0,0,0.4)] cursor-pointer transition-transform active:translate-y-0.5"
+                onClick={() => setSettingsOpen(false)}
+                className="h-8 px-3.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-display text-xs font-bold cursor-pointer"
               >
-                <RotateCcw className="w-5 h-5" />
-                <span>Play Again</span>
+                Done
               </button>
             </div>
-          )}
+          </div>
         </div>
-
-        <p className="hidden sm:block mt-2.5 text-xs font-medium text-blue-100/80 tracking-wide">
-          Space / ↑ Flap &nbsp;•&nbsp; P Pause &nbsp;•&nbsp; M Mute
-        </p>
-      </main>
+      )}
     </div>
   );
 }

@@ -180,7 +180,17 @@ export function drawAtlasRegion(
   const img = assets.atlasImage;
   const r = assets.atlasRegions.get(name);
   if (!img || !r) return false;
-  ctx.drawImage(img, r.x, r.y, r.w, r.h, dx, dy, dw ?? r.w, dh ?? r.h);
+  ctx.drawImage(
+    img,
+    r.x,
+    r.y,
+    r.w,
+    r.h,
+    Math.round(dx),
+    Math.round(dy),
+    Math.round(dw ?? r.w),
+    Math.round(dh ?? r.h),
+  );
   return true;
 }
 
@@ -260,9 +270,9 @@ export function drawGround(
   assets: FlappyAssets,
   groundX: number,
 ): void {
-  const offset = -Math.floor(groundX);
+  const offset = -((Math.floor(groundX) % 24) + 24);
   if (drawAtlasRegion(ctx, assets, 'land', offset, GROUND_Y, 336, LAND_HEIGHT)) {
-    if (offset + 336 < WORLD_WIDTH) {
+    if (offset + 336 < WORLD_WIDTH + 8) {
       drawAtlasRegion(ctx, assets, 'land', offset + 336, GROUND_Y, 336, LAND_HEIGHT);
     }
     return;
@@ -679,14 +689,33 @@ export function renderFlappyFrame(
   ctx.imageSmoothingEnabled = false;
   ctx.save();
 
-  if (state.shakeTime > 0) {
-    const mag = 4 * (state.shakeTime / 0.22);
-    const ox = Math.round((Math.random() * 2 - 1) * mag);
-    const oy = Math.round((Math.random() * 2 - 1) * mag);
-    ctx.translate(ox, oy);
-  }
+  // Strictly clip rendering to the logical frame so nothing ever bleeds past the edges
+  ctx.beginPath();
+  ctx.rect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  ctx.clip();
 
+  // Pre-fill solid sky and sand base so even screen shake never exposes container background
+  ctx.fillStyle = state.skyTheme === 'night' ? '#008793' : '#4ec0ca';
+  ctx.fillRect(0, 0, WORLD_WIDTH, GROUND_Y);
+  ctx.fillStyle = '#ded895';
+  ctx.fillRect(0, GROUND_Y, WORLD_WIDTH, LAND_HEIGHT);
+
+  // Keep sky backdrop unshifted so outer edges never tear during Game Over shake
   drawBackground(ctx, assets, state.skyTheme);
+
+  const shakeX =
+    state.shakeTime > 0
+      ? Math.round((Math.random() * 2 - 1) * 4 * (state.shakeTime / 0.22))
+      : 0;
+  const shakeY =
+    state.shakeTime > 0
+      ? Math.round((Math.random() * 2 - 1) * 4 * (state.shakeTime / 0.22))
+      : 0;
+
+  ctx.save();
+  if (shakeX !== 0 || shakeY !== 0) {
+    ctx.translate(shakeX, shakeY);
+  }
 
   for (const pipe of state.pipes) {
     drawPipePair(ctx, assets, pipe.x, pipe.gapTop, PIPE_GAP);
@@ -703,6 +732,8 @@ export function renderFlappyFrame(
     state.birdRotation,
     wingFrame,
   );
+
+  ctx.restore();
 
   if (state.phase === 'ready') {
     drawReadyOverlay(ctx, assets);

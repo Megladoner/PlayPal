@@ -20,6 +20,7 @@ interface ChessPlayerCardProps {
   isTimed: boolean;
   remainingMs: number;
   clockActive: boolean;
+  isDisconnected?: boolean;
 }
 
 export function ChessPlayerCard({
@@ -37,6 +38,7 @@ export function ChessPlayerCard({
   isTimed,
   remainingMs,
   clockActive,
+  isDisconnected = false,
 }: ChessPlayerCardProps) {
   const isWhite = color === 'w';
   const kingIcon = defaultPieces[isWhite ? 'wK' : 'bK'];
@@ -118,6 +120,13 @@ export function ChessPlayerCard({
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-400 text-slate-950 font-display font-bold text-[11px]">
             <Crown className="w-3 h-3" />
             Win
+          </span>
+        ) : isDisconnected ? (
+          <span
+            data-testid={`chess-disconnected-${isWhite ? 'white' : 'black'}`}
+            className="inline-flex items-center px-2 py-0.5 rounded-lg bg-amber-500/25 border border-amber-300/70 text-amber-100 font-display font-bold text-[10px]"
+          >
+            Offline
           </span>
         ) : isThinking ? (
           <span

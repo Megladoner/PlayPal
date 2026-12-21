@@ -10,6 +10,7 @@ import {
   Undo2,
   Volume2,
   VolumeX,
+  WifiOff,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -68,6 +69,22 @@ import {
   saveBoardTheme,
   type BoardThemeId,
 } from './boardThemes';
+import { ChessChatPanel, ChessChatToggleButton } from './ChessChat';
+import { ChessRoomClient } from './chessRoomClient';
+import {
+  clearLastOnlineRoom,
+  generateChessRoomCode,
+  getGameCodeFromUrl,
+  getOrCreateSeatToken,
+  ONLINE_CHAT_MAX_HISTORY,
+  ONLINE_DISCONNECT_GRACE_MS,
+  sanitizeChessRoomCode,
+  saveLastOnlineRoom,
+  type OnlineChatMessage,
+  type OnlineGameOver,
+  type OnlineRoomSnapshot,
+} from './onlineProtocol';
+import { OnlineRoomLobby } from './OnlineRoomLobby';
 import { ReviewMoveBadgeOverlay } from './ReviewMoveBadge';
 import { ReviewPanel } from './ReviewPanel';
 import {
@@ -84,6 +101,7 @@ import {
 interface ChessGameProps {
   profile: UserProfile;
   onBackHome: () => void;
+  onRoomUnavailable?: (message: string) => void;
 }
 
 interface PendingPromotion {
@@ -114,7 +132,30 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-export function ChessGame({ profile, onBackHome }: ChessGameProps) {
+function mapOnlineGameOver(
+  over: OnlineGameOver,
+  whiteName: string,
+  blackName: string,
+): GameOverInfo {
+  const winnerName = over.winner === 'w' ? whiteName : over.winner === 'b' ? blackName : null;
+  if (!over.winner) {
+    return {
+      reason: over.reason === 'timeout' ? 'timeout-draw' : over.reason === 'insufficient' ? 'insufficient' : over.reason === 'repetition' ? 'threefold' : over.reason === 'fifty_move' ? 'fifty-move' : over.reason === 'agreement' ? 'agreement' : 'stalemate',
+      title: 'Draw',
+      subtitle: over.subtitle,
+      winner: null,
+    };
+  }
+  return {
+    reason: over.reason === 'checkmate' ? 'checkmate' : over.reason === 'timeout' ? 'timeout' : 'resign',
+    title: `${winnerName} Wins!`,
+    subtitle: over.subtitle,
+    winner: over.winner,
+    ...(over.reason === 'checkmate' ? { checkmatedColor: over.winner === 'w' ? 'b' : 'w' } : {}),
+  };
+}
+
+export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameProps) {
   const gameRef = useRef<Chess>(new Chess());
   const engineRef = useRef<StockfishClient | null>(null);
   const aiTokenRef = useRef<number>(0);
@@ -177,9 +218,61 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewResult, setReviewResult] = useState<GameReviewResult | null>(null);
 
+  // Online multiplayer refs & state
+  const onlineClientRef = useRef<ChessRoomClient | null>(null);
+  const onlineClockOffsetMsRef = useRef<number>(0);
+  const onlineGameNumberRef = useRef<number>(0);
+  const onlineLastMoveCountRef = useRef<number>(0);
+  const onlineEndingTriggeredGameRef = useRef<number | null>(null);
+  const onlineLastDropKeyRef = useRef<string | null>(null);
+  const onlineAutoJoinedRef = useRef<boolean>(false);
+  const chatOpenRef = useRef<boolean>(false);
+
+  const [initialOnlineJoinCode, setInitialOnlineJoinCode] = useState<string>(() =>
+    getGameCodeFromUrl(),
+  );
+  const [onlineConnStatus, setOnlineConnStatus] = useState<
+    'connecting' | 'connected' | 'reconnecting' | 'closed'
+  >('closed');
+  const [onlineSnapshot, setOnlineSnapshot] = useState<OnlineRoomSnapshot | null>(null);
+  const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [onlinePendingRoom, setOnlinePendingRoom] = useState<{
+    roomCode: string;
+    timeControlId: TimeControlId;
+  } | null>(null);
+  const [chatOpen, setChatOpen] = useState<boolean>(false);
+  const [chatMessages, setChatMessages] = useState<OnlineChatMessage[]>([]);
+  const [unreadChat, setUnreadChat] = useState<number>(0);
+  const [disconnectCountdownSec, setDisconnectCountdownSec] = useState<number | null>(null);
+  chatOpenRef.current = chatOpen;
+
   const handleBoardThemeChange = useCallback((nextThemeId: BoardThemeId) => {
     setBoardThemeId(nextThemeId);
     saveBoardTheme(nextThemeId);
+  }, []);
+
+  const closeOnlineSession = useCallback((clearUrlAndStorage = false) => {
+    if (onlineClientRef.current) {
+      onlineClientRef.current.close();
+      onlineClientRef.current = null;
+    }
+    setOnlineConnStatus('closed');
+    setOnlineSnapshot(null);
+    setOnlinePendingRoom(null);
+    setDisconnectCountdownSec(null);
+    setChatOpen(false);
+    setChatMessages([]);
+    setUnreadChat(0);
+    onlineGameNumberRef.current = 0;
+    onlineLastMoveCountRef.current = 0;
+    onlineEndingTriggeredGameRef.current = null;
+    onlineLastDropKeyRef.current = null;
+    if (clearUrlAndStorage) {
+      clearLastOnlineRoom();
+      if (typeof window !== 'undefined' && window.location.search.includes('game=')) {
+        window.history.replaceState(null, '', '/chess');
+      }
+    }
   }, []);
 
   const clearMoveTimersAndAnimations = useCallback(() => {
@@ -246,10 +339,15 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
       clearMoveTimersAndAnimations();
       clearEndingTimers();
       disposeEngine();
+      if (onlineClientRef.current) {
+        onlineClientRef.current.close();
+        onlineClientRef.current = null;
+      }
     };
   }, [clearEndingTimers, clearMoveTimersAndAnimations, disposeEngine]);
 
   const isComputerGame = matchConfig?.mode === 'computer';
+  const isOnlineGame = matchConfig?.mode === 'online';
   const timeControl = getTimeControl(matchConfig?.timeControlId ?? 'none');
   const isTimedGame = Boolean(matchConfig && timeControl.initialMs > 0);
   const playerSide: Color = matchConfig?.playerSide ?? 'w';
@@ -294,28 +392,29 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
 
   const gameOver = manualGameOver ?? boardGameOver;
   const isGameEnded = Boolean(gameOver);
-  const isPausedByDialog = confirmBackOpen || confirmResignOpen || drawOfferFrom !== null;
+  const isPausedByDialog =
+    !isOnlineGame && (confirmBackOpen || confirmResignOpen || drawOfferFrom !== null);
 
   const getResultVariant = useCallback(
     (info: GameOverInfo): ResultVariant => {
       if (!info.winner) return 'draw';
-      if (isComputerGame) {
+      if (isComputerGame || isOnlineGame) {
         return info.winner === playerSide ? 'win' : 'loss';
       }
       return 'win';
     },
-    [isComputerGame, playerSide],
+    [isComputerGame, isOnlineGame, playerSide],
   );
 
   const getResultHeadline = useCallback(
     (info: GameOverInfo): string => {
       if (!info.winner) return 'Draw';
-      if (isComputerGame) {
+      if (isComputerGame || isOnlineGame) {
         return info.winner === playerSide ? 'You Won!' : 'You Lost';
       }
       return info.title;
     },
-    [isComputerGame, playerSide],
+    [isComputerGame, isOnlineGame, playerSide],
   );
 
   const triggerEndingSequence = useCallback(
@@ -593,7 +692,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
       );
 
       const flaggedColor: Color | null = live.w <= 0 ? 'w' : live.b <= 0 ? 'b' : null;
-      if (flaggedColor) {
+      if (flaggedColor && !isOnlineGame) {
         const winner: Color = flaggedColor === 'w' ? 'b' : 'w';
         const isInsufficient = hasOnlyKing(gameRef.current, winner);
         const info: GameOverInfo = isInsufficient
@@ -631,6 +730,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     commitActiveClockElapsed,
     getLiveClocks,
     isGameEnded,
+    isOnlineGame,
     isPausedByDialog,
     isTimedGame,
     matchConfig,
@@ -677,9 +777,360 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     ],
   );
 
+  const applyOnlineSnapshot = useCallback(
+    (snapshot: OnlineRoomSnapshot) => {
+      onlineClockOffsetMsRef.current = snapshot.serverNow - Date.now();
+      setOnlineSnapshot(snapshot);
+      setOnlineError(null);
+      setChatMessages(snapshot.chat.slice(-ONLINE_CHAT_MAX_HISTORY));
+
+      if (snapshot.status === 'waiting') {
+        setOnlinePendingRoom({
+          roomCode: snapshot.roomCode,
+          timeControlId: snapshot.timeControlId,
+        });
+        setMatchConfig(null);
+        return;
+      }
+
+      setOnlinePendingRoom(null);
+      if (snapshot.status === 'closed') {
+        return;
+      }
+
+      const selfSeat = snapshot.seats[snapshot.yourColor];
+      const oppColor: Color = snapshot.yourColor === 'w' ? 'b' : 'w';
+      const oppSeat = snapshot.seats[oppColor];
+      const resolvedWhite =
+        snapshot.seats.w?.name ?? (snapshot.yourColor === 'w' ? draftPlayerName || 'You' : 'Opponent');
+      const resolvedBlack =
+        snapshot.seats.b?.name ?? (snapshot.yourColor === 'b' ? draftPlayerName || 'You' : 'Opponent');
+
+      const nextConfig: ChessMatchConfig = {
+        mode: 'online',
+        playerName: selfSeat?.name ?? (draftPlayerName || 'You'),
+        opponentName: oppSeat?.name ?? 'Opponent',
+        playerSide: snapshot.yourColor,
+        sideChoice: snapshot.yourColor === 'w' ? 'white' : 'black',
+        faceToFace: false,
+        aiLevelId: draftAiLevelId,
+        timeControlId: snapshot.timeControlId,
+      };
+      setMatchConfig(nextConfig);
+
+      const isNewOnlineGame = snapshot.gameNumber !== onlineGameNumberRef.current;
+      if (isNewOnlineGame) {
+        stopAndResetReview();
+        clearMoveTimersAndAnimations();
+        clearEndingTimers();
+        disposeEngine();
+        onlineGameNumberRef.current = snapshot.gameNumber;
+        onlineLastMoveCountRef.current = 0;
+        onlineEndingTriggeredGameRef.current = null;
+        onlineLastDropKeyRef.current = null;
+        setOrientation(snapshot.yourColor === 'w' ? 'white' : 'black');
+        setSelectedSquare(null);
+        setDragSquare(null);
+        setPendingPromotion(null);
+        setViewPly(null);
+        setManualGameOver(null);
+        setEndingPhase('none');
+        setResultDismissed(false);
+        setConfirmBackOpen(false);
+        setConfirmResignOpen(false);
+        setDrawOfferFrom(null);
+        clockFinishedRef.current = false;
+      }
+
+      // Rebuild authoritative board history from server
+      const prevMoveCount = onlineLastMoveCountRef.current;
+      const chess = new Chess();
+      let lastAppliedMove: Move | null = null;
+      for (const m of snapshot.moves) {
+        try {
+          lastAppliedMove = chess.move({
+            from: m.from,
+            to: m.to,
+            promotion: m.promotion,
+          });
+        } catch {
+          break;
+        }
+      }
+      gameRef.current = chess;
+      gameStartMsRef.current = snapshot.startedAt;
+
+      // Sync clocks from authoritative server snapshot
+      const tc = getTimeControl(snapshot.timeControlId);
+      clockBaseRef.current = { ...snapshot.clocksMs };
+      if (tc.initialMs > 0 && snapshot.status === 'playing' && snapshot.turnStartedAt !== null) {
+        const localTurnStartMs = snapshot.turnStartedAt - onlineClockOffsetMsRef.current;
+        clockTurnStartRef.current = { color: snapshot.turn, atMs: localTurnStartMs };
+        clockFinishedRef.current = false;
+      } else {
+        clockTurnStartRef.current = null;
+        if (snapshot.status === 'finished') {
+          clockFinishedRef.current = true;
+        }
+      }
+      setClockDisplay(getLiveClocks(Date.now()));
+
+      // Sync draw offers from server
+      setDrawOfferFrom(snapshot.drawOfferFrom);
+
+      const newCount = snapshot.moves.length;
+      if (newCount !== prevMoveCount || isNewOnlineGame) {
+        setViewPly(null);
+        syncFromGame(
+          lastAppliedMove ? { from: lastAppliedMove.from, to: lastAppliedMove.to } : null,
+        );
+      }
+
+      if (newCount === prevMoveCount + 1 && lastAppliedMove && !isNewOnlineGame) {
+        const dropKey = `${lastAppliedMove.from}-${lastAppliedMove.to}-${lastAppliedMove.promotion ?? ''}`;
+        const skipOverlay = onlineLastDropKeyRef.current === dropKey;
+        onlineLastDropKeyRef.current = null;
+
+        const soundDelayMs = enqueueMoveJump(lastAppliedMove, { skipOverlay });
+        const isCapture = Boolean(lastAppliedMove.captured);
+        const isCastle =
+          lastAppliedMove.isKingsideCastle() || lastAppliedMove.isQueensideCastle();
+        const isPromotion = lastAppliedMove.isPromotion();
+        const scheduleSound = (fn: () => void) => {
+          if (soundDelayMs <= 0) {
+            fn();
+            return;
+          }
+          const tid = window.setTimeout(fn, soundDelayMs);
+          soundTimersRef.current.push(tid);
+        };
+        if (snapshot.gameOver) {
+          scheduleSound(() =>
+            isCapture
+              ? soundEngine.playChessCapture()
+              : soundEngine.playChessMove(lastAppliedMove.piece),
+          );
+        } else if (chess.isCheck()) {
+          scheduleSound(() => soundEngine.playChessCheck(isCapture));
+        } else if (isPromotion) {
+          scheduleSound(() => soundEngine.playChessPromote());
+        } else if (isCastle) {
+          scheduleSound(() => soundEngine.playChessCastle());
+        } else if (isCapture) {
+          scheduleSound(() => soundEngine.playChessCapture());
+        } else {
+          scheduleSound(() => soundEngine.playChessMove(lastAppliedMove.piece));
+        }
+      }
+
+      onlineLastMoveCountRef.current = newCount;
+
+      if (snapshot.gameOver && onlineEndingTriggeredGameRef.current !== snapshot.gameNumber) {
+        onlineEndingTriggeredGameRef.current = snapshot.gameNumber;
+        const mapped = mapOnlineGameOver(snapshot.gameOver, resolvedWhite, resolvedBlack);
+        setManualGameOver(mapped);
+        setGameDurationMs(
+          snapshot.startedAt && snapshot.finishedAt
+            ? Math.max(0, snapshot.finishedAt - snapshot.startedAt)
+            : snapshot.startedAt
+              ? Math.max(0, snapshot.serverNow - snapshot.startedAt)
+              : 0,
+        );
+        triggerEndingSequence(mapped, newCount === prevMoveCount + 1 ? 260 : 0);
+      }
+    },
+    [
+      clearEndingTimers,
+      clearMoveTimersAndAnimations,
+      disposeEngine,
+      draftAiLevelId,
+      draftPlayerName,
+      enqueueMoveJump,
+      getLiveClocks,
+      stopAndResetReview,
+      syncFromGame,
+      triggerEndingSequence,
+    ],
+  );
+
+  const connectToOnlineRoom = useCallback(
+    (opts: {
+      mode: 'create' | 'join';
+      roomCode: string;
+      playerName: string;
+      timeControlId?: TimeControlId;
+    }) => {
+      const cleanCode = sanitizeChessRoomCode(opts.roomCode);
+      if (!cleanCode) return;
+      soundEngine.unlock();
+      stopAndResetReview();
+      clearMoveTimersAndAnimations();
+      clearEndingTimers();
+      disposeEngine();
+      closeOnlineSession(false);
+
+      const resolvedName = opts.playerName.trim().slice(0, 18) || profile.name.trim().slice(0, 18) || 'Player';
+      setDraftMode('online');
+      setDraftPlayerName(resolvedName);
+      setOnlineError(null);
+      setInitialOnlineJoinCode(cleanCode);
+      saveLastOnlineRoom(cleanCode);
+
+      if (opts.mode === 'create') {
+        const tcId = opts.timeControlId ?? 'none';
+        setOnlinePendingRoom({ roomCode: cleanCode, timeControlId: tcId });
+      }
+
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', `/chess?game=${encodeURIComponent(cleanCode)}`);
+      }
+
+      const token = getOrCreateSeatToken(cleanCode);
+      const client = new ChessRoomClient(
+        {
+          mode: opts.mode,
+          roomCode: cleanCode,
+          name: resolvedName,
+          avatarId: profile.avatarId,
+          token,
+          timeControlId: opts.timeControlId,
+        },
+        {
+          onStatusChange: (status) => {
+            setOnlineConnStatus(status);
+          },
+          onState: (snapshot) => {
+            applyOnlineSnapshot(snapshot);
+          },
+          onChat: (message) => {
+            setChatMessages((prev) => {
+              if (prev.some((m) => m.id === message.id)) return prev;
+              return [...prev, message].slice(-ONLINE_CHAT_MAX_HISTORY);
+            });
+            soundEngine.playChatPop();
+            if (!chatOpenRef.current) {
+              setUnreadChat((c) => c + 1);
+            }
+          },
+          onError: (code, message, fatal) => {
+            if (fatal) {
+              closeOnlineSession(true);
+              setMatchConfig(null);
+              if (code === 'room_not_found' && onRoomUnavailable) {
+                onRoomUnavailable(
+                  `Room ${cleanCode} doesn't exist anymore. Taking you to the home page…`,
+                );
+                return;
+              }
+              setOnlineError(message);
+              setDraftMode('online');
+              setInitialOnlineJoinCode(code === 'room_not_found' || code === 'room_full' ? cleanCode : '');
+            } else {
+              setOnlineError(message);
+              window.setTimeout(() => {
+                setOnlineError((prev) => (prev === message ? null : prev));
+              }, 3500);
+            }
+          },
+          onRoomClosed: (message) => {
+            closeOnlineSession(true);
+            setMatchConfig(null);
+            if (onRoomUnavailable) {
+              onRoomUnavailable(
+                `Room ${cleanCode} doesn't exist anymore. Taking you to the home page…`,
+              );
+              return;
+            }
+            setOnlineError(message);
+            setDraftMode('online');
+          },
+        },
+      );
+
+      onlineClientRef.current = client;
+      client.connect();
+    },
+    [
+      applyOnlineSnapshot,
+      clearEndingTimers,
+      clearMoveTimersAndAnimations,
+      closeOnlineSession,
+      disposeEngine,
+      onRoomUnavailable,
+      profile.avatarId,
+      profile.name,
+      stopAndResetReview,
+    ],
+  );
+
+  // Auto-join invite link (/chess?game=CODE) on mount (never uses Ludo's ?room=)
+  useEffect(() => {
+    if (onlineAutoJoinedRef.current) return;
+    const code = getGameCodeFromUrl();
+    if (!code) return;
+    onlineAutoJoinedRef.current = true;
+    connectToOnlineRoom({
+      mode: 'join',
+      roomCode: code,
+      playerName: profile.name.trim().slice(0, 18) || 'Player',
+    });
+  }, [connectToOnlineRoom, profile.name]);
+
+  // Live countdown badge when the online opponent disconnects
+  useEffect(() => {
+    if (!onlineSnapshot || onlineSnapshot.status !== 'playing') {
+      setDisconnectCountdownSec(null);
+      return;
+    }
+    const oppColor: Color = onlineSnapshot.yourColor === 'w' ? 'b' : 'w';
+    const oppSeat = onlineSnapshot.seats[oppColor];
+    if (!oppSeat || oppSeat.connected || oppSeat.disconnectedAt === null) {
+      setDisconnectCountdownSec(null);
+      return;
+    }
+    const updateCountdown = () => {
+      const serverNowEst = Date.now() + onlineClockOffsetMsRef.current;
+      const remainingMs = Math.max(
+        0,
+        ONLINE_DISCONNECT_GRACE_MS - (serverNowEst - oppSeat.disconnectedAt!),
+      );
+      setDisconnectCountdownSec(Math.ceil(remainingMs / 1000));
+    };
+    updateCountdown();
+    const id = window.setInterval(updateCountdown, 500);
+    return () => window.clearInterval(id);
+  }, [onlineSnapshot]);
+
+  const handleCreateOnlineRoom = useCallback(
+    (opts: { playerName: string; timeControlId: TimeControlId }) => {
+      const roomCode = generateChessRoomCode(6);
+      setDraftTimeControlId(opts.timeControlId);
+      connectToOnlineRoom({
+        mode: 'create',
+        roomCode,
+        playerName: opts.playerName,
+        timeControlId: opts.timeControlId,
+      });
+    },
+    [connectToOnlineRoom],
+  );
+
+  const handleJoinOnlineRoom = useCallback(
+    (opts: { playerName: string; roomCode: string }) => {
+      connectToOnlineRoom({
+        mode: 'join',
+        roomCode: opts.roomCode,
+        playerName: opts.playerName,
+      });
+    },
+    [connectToOnlineRoom],
+  );
+
   const handleStartGame = useCallback(
     (config: ChessMatchConfig) => {
       soundEngine.unlock();
+      closeOnlineSession(true);
+      setOnlineError(null);
       setDraftMode(config.mode);
       setDraftPlayerName(config.playerName);
       if (config.mode === 'local') {
@@ -691,12 +1142,16 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
       setDraftTimeControlId(config.timeControlId);
       startFreshBoard(config);
     },
-    [startFreshBoard],
+    [closeOnlineSession, startFreshBoard],
   );
 
   const handleRematch = useCallback(() => {
     if (!matchConfig) return;
     soundEngine.unlock();
+    if (matchConfig.mode === 'online') {
+      onlineClientRef.current?.sendRematch();
+      return;
+    }
     const swappedSide: Color = matchConfig.playerSide === 'w' ? 'b' : 'w';
     startFreshBoard({
       ...matchConfig,
@@ -708,14 +1163,23 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   const handleNewGame = useCallback(() => {
     if (!matchConfig) return;
     soundEngine.unlock();
+    if (matchConfig.mode === 'online') {
+      returnToSetupRef.current();
+      return;
+    }
     startFreshBoard(matchConfig);
   }, [matchConfig, startFreshBoard]);
 
+  const returnToSetupRef = useRef<() => void>(() => {});
   const returnToSetup = useCallback(() => {
     stopAndResetReview();
     clearMoveTimersAndAnimations();
     clearEndingTimers();
     disposeEngine();
+    // Explicit Leave Room in lobby frees the player's seat immediately
+    onlineClientRef.current?.sendLeaveRoom();
+    closeOnlineSession(true);
+    setOnlineError(null);
     clockTurnStartRef.current = null;
     clockFinishedRef.current = false;
     setConfirmBackOpen(false);
@@ -729,7 +1193,19 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     setEndingPhase('none');
     setResultDismissed(false);
     setMatchConfig(null);
-  }, [clearEndingTimers, clearMoveTimersAndAnimations, disposeEngine, stopAndResetReview]);
+  }, [
+    clearEndingTimers,
+    clearMoveTimersAndAnimations,
+    closeOnlineSession,
+    disposeEngine,
+    stopAndResetReview,
+  ]);
+  returnToSetupRef.current = returnToSetup;
+
+  const handleStartOnlineMatch = useCallback(() => {
+    soundEngine.unlock();
+    onlineClientRef.current?.sendStartGame();
+  }, []);
 
   const runReviewAnalysis = useCallback(async () => {
     const history = gameRef.current.history({ verbose: true });
@@ -795,11 +1271,12 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
 
   const game = gameRef.current;
   const activeTurn = game.turn();
-  const isPlayerTurn = !isComputerGame || activeTurn === playerSide;
+  const isPlayerTurn = (!isComputerGame && !isOnlineGame) || activeTurn === playerSide;
   const isInteractionBlocked =
     isGameEnded || isReviewingHistory || isPausedByDialog || Boolean(pendingPromotion);
 
   const canUndo =
+    !isOnlineGame &&
     !isTimedGame &&
     !isGameEnded &&
     !isPausedByDialog &&
@@ -999,6 +1476,22 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
       source: 'jump' | 'drop' = 'jump',
     ): boolean => {
       soundEngine.unlock();
+      if (isOnlineGame) {
+        if (!onlineClientRef.current) return false;
+        try {
+          const probe = new Chess(gameRef.current.fen());
+          probe.move(promotion ? { from, to, promotion } : { from, to });
+        } catch {
+          return false;
+        }
+        setSelectedSquare(null);
+        setDragSquare(null);
+        setPendingPromotion(null);
+        if (source === 'drop') {
+          onlineLastDropKeyRef.current = `${from}-${to}-${promotion ?? ''}`;
+        }
+        return onlineClientRef.current.sendMove(from, to, promotion);
+      }
       try {
         const moved = gameRef.current.move(
           promotion ? { from, to, promotion } : { from, to },
@@ -1013,14 +1506,14 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         return false;
       }
     },
-    [handleAfterMoveApplied, syncFromGame],
+    [handleAfterMoveApplied, isOnlineGame, syncFromGame],
   );
 
   const attemptMoveOrPromptPromotion = useCallback(
     (from: Square, to: Square, source: 'jump' | 'drop' = 'jump'): boolean => {
       const current = gameRef.current;
       if (isGameEnded || isReviewingHistory || current.isGameOver()) return false;
-      if (isComputerGame && current.turn() !== playerSide) return false;
+      if ((isComputerGame || isOnlineGame) && current.turn() !== playerSide) return false;
 
       const legal = current.moves({ square: from, verbose: true });
       const matching = legal.filter((m) => m.to === to);
@@ -1034,7 +1527,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
 
       return tryCommitMove(from, to, undefined, source);
     },
-    [isComputerGame, isGameEnded, isReviewingHistory, playerSide, tryCommitMove],
+    [isComputerGame, isGameEnded, isOnlineGame, isReviewingHistory, playerSide, tryCommitMove],
   );
 
   const handleSquareClick = useCallback(
@@ -1042,7 +1535,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
       const sq = square as Square;
       const current = gameRef.current;
       if (isInteractionBlocked || current.isGameOver()) return;
-      if (isComputerGame && current.turn() !== playerSide) return;
+      if ((isComputerGame || isOnlineGame) && current.turn() !== playerSide) return;
 
       if (selectedSquare === sq) {
         setSelectedSquare(null);
@@ -1066,7 +1559,14 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         setSelectedSquare(null);
       }
     },
-    [attemptMoveOrPromptPromotion, isComputerGame, isInteractionBlocked, playerSide, selectedSquare],
+    [
+      attemptMoveOrPromptPromotion,
+      isComputerGame,
+      isInteractionBlocked,
+      isOnlineGame,
+      playerSide,
+      selectedSquare,
+    ],
   );
 
   const handlePieceDrop = useCallback(
@@ -1079,35 +1579,35 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     }): boolean => {
       setDragSquare(null);
       if (!targetSquare || isInteractionBlocked) return false;
-      if (isComputerGame && gameRef.current.turn() !== playerSide) return false;
+      if ((isComputerGame || isOnlineGame) && gameRef.current.turn() !== playerSide) return false;
       const from = sourceSquare as Square;
       const to = targetSquare as Square;
       if (from === to) return false;
       return attemptMoveOrPromptPromotion(from, to, 'drop');
     },
-    [attemptMoveOrPromptPromotion, isComputerGame, isInteractionBlocked, playerSide],
+    [attemptMoveOrPromptPromotion, isComputerGame, isInteractionBlocked, isOnlineGame, playerSide],
   );
 
   const handleCanDragPiece = useCallback(
     ({ piece }: { piece: { pieceType: string } }): boolean => {
       if (isInteractionBlocked || gameRef.current.isGameOver()) return false;
-      if (isComputerGame && gameRef.current.turn() !== playerSide) return false;
+      if ((isComputerGame || isOnlineGame) && gameRef.current.turn() !== playerSide) return false;
       return piece.pieceType[0] === gameRef.current.turn();
     },
-    [isComputerGame, isInteractionBlocked, playerSide],
+    [isComputerGame, isInteractionBlocked, isOnlineGame, playerSide],
   );
 
   const handlePieceDrag = useCallback(
     ({ square }: { square: string | null }) => {
       if (!square || isInteractionBlocked || gameRef.current.isGameOver()) return;
-      if (isComputerGame && gameRef.current.turn() !== playerSide) return;
+      if ((isComputerGame || isOnlineGame) && gameRef.current.turn() !== playerSide) return;
       const sq = square as Square;
       const pieceOnSquare = gameRef.current.get(sq);
       if (pieceOnSquare && pieceOnSquare.color === gameRef.current.turn()) {
         setDragSquare(sq);
       }
     },
-    [isComputerGame, isInteractionBlocked, playerSide],
+    [isComputerGame, isInteractionBlocked, isOnlineGame, playerSide],
   );
 
   const handlePieceDragCancel = useCallback(() => {
@@ -1144,6 +1644,10 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
 
   const handleConfirmResign = useCallback(() => {
     setConfirmResignOpen(false);
+    if (isOnlineGame) {
+      onlineClientRef.current?.sendResign();
+      return;
+    }
     const resigningColor: Color = isComputerGame ? playerSide : gameRef.current.turn();
     const winner: Color = resigningColor === 'w' ? 'b' : 'w';
     const info: GameOverInfo = {
@@ -1154,10 +1658,14 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     };
     setManualGameOver(info);
     triggerEndingSequence(info);
-  }, [blackName, isComputerGame, playerSide, triggerEndingSequence, whiteName]);
+  }, [blackName, isComputerGame, isOnlineGame, playerSide, triggerEndingSequence, whiteName]);
 
   const handleAcceptDraw = useCallback(() => {
     setDrawOfferFrom(null);
+    if (isOnlineGame) {
+      onlineClientRef.current?.sendAcceptDraw();
+      return;
+    }
     const info: GameOverInfo = {
       reason: 'agreement',
       title: 'Draw',
@@ -1166,7 +1674,27 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     };
     setManualGameOver(info);
     triggerEndingSequence(info);
-  }, [triggerEndingSequence]);
+  }, [isOnlineGame, triggerEndingSequence]);
+
+  const handleDeclineDraw = useCallback(() => {
+    setDrawOfferFrom(null);
+    if (isOnlineGame) {
+      onlineClientRef.current?.sendDeclineDraw();
+    }
+  }, [isOnlineGame]);
+
+  const handleToggleChat = useCallback(() => {
+    setChatOpen((prev) => {
+      const next = !prev;
+      if (next) setUnreadChat(0);
+      return next;
+    });
+  }, []);
+
+  const handleSendChat = useCallback((text: string): boolean => {
+    if (!onlineClientRef.current) return false;
+    return onlineClientRef.current.sendChat(text);
+  }, []);
 
   const handleSelectPly = useCallback(
     (ply: number) => {
@@ -1413,6 +1941,26 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     ];
   }, [boardTheme.bestMoveArrowColor, reviewBestArrowUci]);
 
+  if (onlinePendingRoom) {
+    return (
+      <OnlineRoomLobby
+        roomCode={onlinePendingRoom.roomCode}
+        timeControlId={onlinePendingRoom.timeControlId}
+        snapshot={onlineSnapshot}
+        profile={profile}
+        connectionStatus={onlineConnStatus}
+        errorMessage={onlineError}
+        chatOpen={chatOpen}
+        messages={chatMessages}
+        unreadChat={unreadChat}
+        onToggleChat={handleToggleChat}
+        onSendChat={handleSendChat}
+        onStartMatch={handleStartOnlineMatch}
+        onLeaveRoom={returnToSetup}
+      />
+    );
+  }
+
   if (!matchConfig) {
     return (
       <ChessHub
@@ -1426,6 +1974,10 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         initialTimeControlId={draftTimeControlId}
         boardTheme={boardThemeId}
         onBoardThemeChange={handleBoardThemeChange}
+        onlineError={onlineError}
+        initialOnlineJoinCode={initialOnlineJoinCode}
+        onCreateOnlineRoom={handleCreateOnlineRoom}
+        onJoinOnlineRoom={handleJoinOnlineRoom}
         onStartGame={handleStartGame}
         onBackHome={onBackHome}
       />
@@ -1458,6 +2010,14 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     const clockActive =
       isTimedGame && !isGameEnded && !isPausedByDialog && historyLength >= 1 && isActive;
 
+    const isDisconnectedSeat = Boolean(
+      isOnlineGame &&
+        onlineSnapshot &&
+        !isLocalOwner &&
+        onlineSnapshot.seats[color] &&
+        !onlineSnapshot.seats[color]?.connected,
+    );
+
     return (
       <ChessPlayerCard
         color={color}
@@ -1474,6 +2034,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         isTimed={isTimedGame}
         remainingMs={isWhite ? clockDisplay.w : clockDisplay.b}
         clockActive={clockActive}
+        isDisconnected={isDisconnectedSeat}
       />
     );
   };
@@ -1481,9 +2042,20 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   const rotatePromotion = Boolean(
     isFaceToFaceActive && pendingPromotion && pendingPromotion.color === topColor,
   );
-  const resigningColor: Color = isComputerGame ? playerSide : activeTurn;
+  const resigningColor: Color = isComputerGame || isOnlineGame ? playerSide : activeTurn;
   const resigningName = resigningColor === 'w' ? whiteName : blackName;
   const drawOfferRecipient: Color = drawOfferFrom === 'w' ? 'b' : 'w';
+  const shouldShowDrawOfferModal = Boolean(
+    drawOfferFrom && (!isOnlineGame || drawOfferFrom !== playerSide),
+  );
+  const onlineSentDrawOffer = Boolean(isOnlineGame && drawOfferFrom === playerSide);
+  const onlineSelfRematchAccepted = Boolean(
+    isOnlineGame && onlineSnapshot?.rematchAccepted.includes(playerSide),
+  );
+  const onlineOpponentRematchAccepted = Boolean(
+    isOnlineGame &&
+      onlineSnapshot?.rematchAccepted.includes(playerSide === 'w' ? 'b' : 'w'),
+  );
   const rotateDrawOffer = Boolean(
     isFaceToFaceActive && drawOfferFrom && drawOfferRecipient === topColor,
   );
@@ -1595,6 +2167,37 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
               >
                 Retry
               </button>
+            </div>
+          )}
+
+          {isOnlineGame && onlineConnStatus === 'reconnecting' && (
+            <div
+              data-testid="chess-online-reconnecting"
+              role="status"
+              className="w-full rounded-xl bg-amber-500/25 border border-amber-300/70 px-3 py-1 flex items-center justify-center gap-1.5 text-xs font-semibold text-amber-100"
+            >
+              <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>Reconnecting…</span>
+            </div>
+          )}
+
+          {isOnlineGame && disconnectCountdownSec !== null && !isGameEnded && (
+            <div
+              data-testid="chess-opponent-disconnected"
+              role="status"
+              className="w-full rounded-xl bg-amber-500/20 border border-amber-300/65 px-3 py-1 flex items-center justify-center gap-1.5 text-xs font-semibold text-amber-100 tabular-nums"
+            >
+              <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>Opponent disconnected · {disconnectCountdownSec}s</span>
+            </div>
+          )}
+
+          {isOnlineGame && onlineError && (
+            <div
+              role="alert"
+              className="w-full rounded-xl bg-rose-950/90 border border-rose-300/70 px-3 py-1 text-center text-xs text-rose-100"
+            >
+              {onlineError}
             </div>
           )}
         </header>
@@ -1714,71 +2317,132 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
           <>
             {/* Action Buttons */}
             <div className="w-full flex flex-col gap-1.5 lg:col-start-2 lg:row-start-5">
-              <div className="grid grid-cols-3 gap-1.5">
-                <button
-                  type="button"
-                  data-testid="chess-undo-button"
-                  onClick={handleUndo}
-                  disabled={!canUndo}
-                  className="h-9 sm:h-10 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] disabled:opacity-40 disabled:cursor-not-allowed border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Undo2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                  <span>Undo</span>
-                </button>
+              {isOnlineGame ? (
+                <>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="chess-flip-button"
+                      onClick={() => {
+                        clearMoveTimersAndAnimations();
+                        setOrientation((prev) => (prev === 'white' ? 'black' : 'white'));
+                      }}
+                      className="h-9 sm:h-10 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                      <span>Flip</span>
+                    </button>
 
-                <button
-                  type="button"
-                  data-testid="chess-flip-button"
-                  onClick={() => {
-                    clearMoveTimersAndAnimations();
-                    setOrientation((prev) => (prev === 'white' ? 'black' : 'white'));
-                  }}
-                  className="h-9 sm:h-10 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <ArrowLeftRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                  <span>Flip</span>
-                </button>
+                    <ChessChatToggleButton
+                      open={chatOpen}
+                      unreadCount={unreadChat}
+                      onClick={handleToggleChat}
+                    />
+                  </div>
 
-                <button
-                  type="button"
-                  data-testid="chess-new-game-button"
-                  onClick={handleNewGame}
-                  className="h-9 sm:h-10 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                  <span>New game</span>
-                </button>
-              </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="chess-offer-draw-button"
+                      disabled={
+                        isGameEnded || historyLength < 1 || Boolean(drawOfferFrom)
+                      }
+                      onClick={() => onlineClientRef.current?.sendOfferDraw()}
+                      className="h-9 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] disabled:opacity-40 disabled:cursor-not-allowed border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Handshake className="w-3.5 h-3.5 shrink-0" />
+                      <span>{onlineSentDrawOffer ? 'Draw offered' : 'Offer draw'}</span>
+                    </button>
 
-              <div className={`grid gap-1.5 ${isComputerGame ? 'grid-cols-1' : 'grid-cols-2'}`}>
-                {!isComputerGame && (
-                  <button
-                    type="button"
-                    data-testid="chess-offer-draw-button"
-                    disabled={isGameEnded || isPausedByDialog || historyLength < 1}
-                    onClick={() => setDrawOfferFrom(activeTurn)}
-                    className="h-9 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] disabled:opacity-40 disabled:cursor-not-allowed border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <Handshake className="w-3.5 h-3.5 shrink-0" />
-                    <span>Offer draw</span>
-                  </button>
-                )}
+                    <button
+                      type="button"
+                      data-testid="chess-resign-button"
+                      disabled={isGameEnded}
+                      onClick={() => setConfirmResignOpen(true)}
+                      className="h-9 rounded-xl bg-rose-900/80 hover:bg-rose-800 disabled:opacity-40 disabled:cursor-not-allowed border border-rose-300/40 text-rose-100 font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Flag className="w-3.5 h-3.5 shrink-0" />
+                      <span>Resign</span>
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="chess-undo-button"
+                      onClick={handleUndo}
+                      disabled={!canUndo}
+                      className="h-9 sm:h-10 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] disabled:opacity-40 disabled:cursor-not-allowed border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Undo2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                      <span>Undo</span>
+                    </button>
 
-                <button
-                  type="button"
-                  data-testid="chess-resign-button"
-                  disabled={isGameEnded || isPausedByDialog}
-                  onClick={() => setConfirmResignOpen(true)}
-                  className="h-9 rounded-xl bg-rose-900/80 hover:bg-rose-800 disabled:opacity-40 disabled:cursor-not-allowed border border-rose-300/40 text-rose-100 font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Flag className="w-3.5 h-3.5 shrink-0" />
-                  <span>Resign</span>
-                </button>
-              </div>
+                    <button
+                      type="button"
+                      data-testid="chess-flip-button"
+                      onClick={() => {
+                        clearMoveTimersAndAnimations();
+                        setOrientation((prev) => (prev === 'white' ? 'black' : 'white'));
+                      }}
+                      className="h-9 sm:h-10 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                      <span>Flip</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="chess-new-game-button"
+                      onClick={handleNewGame}
+                      className="h-9 sm:h-10 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                      <span>New game</span>
+                    </button>
+                  </div>
+
+                  <div className={`grid gap-1.5 ${isComputerGame ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                    {!isComputerGame && (
+                      <button
+                        type="button"
+                        data-testid="chess-offer-draw-button"
+                        disabled={isGameEnded || isPausedByDialog || historyLength < 1}
+                        onClick={() => setDrawOfferFrom(activeTurn)}
+                        className="h-9 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] disabled:opacity-40 disabled:cursor-not-allowed border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Handshake className="w-3.5 h-3.5 shrink-0" />
+                        <span>Offer draw</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      data-testid="chess-resign-button"
+                      disabled={isGameEnded || isPausedByDialog}
+                      onClick={() => setConfirmResignOpen(true)}
+                      className="h-9 rounded-xl bg-rose-900/80 hover:bg-rose-800 disabled:opacity-40 disabled:cursor-not-allowed border border-rose-300/40 text-rose-100 font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Flag className="w-3.5 h-3.5 shrink-0" />
+                      <span>Resign</span>
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
 
-            {/* Move List */}
-            <div className="w-full lg:col-start-2 lg:row-start-6">
+            {/* Inline Chat (below board & clocks on 360px mobile) + Move List */}
+            <div className="w-full flex flex-col gap-2 lg:col-start-2 lg:row-start-6">
+              {isOnlineGame && (
+                <ChessChatPanel
+                  open={chatOpen}
+                  onClose={() => setChatOpen(false)}
+                  messages={chatMessages}
+                  onSend={handleSendChat}
+                />
+              )}
               <MoveList
                 sanHistory={sanHistory}
                 activePly={activePly}
@@ -1806,13 +2470,13 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         />
       )}
 
-      {drawOfferFrom && (
+      {shouldShowDrawOfferModal && drawOfferFrom && (
         <DrawOfferModal
           offererName={drawOfferFrom === 'w' ? whiteName : blackName}
           recipientName={drawOfferRecipient === 'w' ? whiteName : blackName}
           rotated={rotateDrawOffer}
           onAccept={handleAcceptDraw}
-          onDecline={() => setDrawOfferFrom(null)}
+          onDecline={handleDeclineDraw}
         />
       )}
 
@@ -1837,7 +2501,15 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
           fullMovesPlayed={fullMovesPlayed}
           durationMs={gameDurationMs}
           piecesCaptured={liveCaptured.totalCaptures}
-          canReviewGame={historyLength > 0}
+          canReviewGame={isGameEnded && historyLength > 0}
+          rematchLabel={
+            onlineSelfRematchAccepted
+              ? 'Waiting…'
+              : onlineOpponentRematchAccepted
+                ? 'Accept rematch'
+                : 'Rematch'
+          }
+          rematchDisabled={onlineSelfRematchAccepted}
           onReviewGame={() => {
             void runReviewAnalysis();
           }}

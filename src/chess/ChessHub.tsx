@@ -1,7 +1,8 @@
-import { ArrowLeft, Bot, Clock, Link2, Play, RotateCw, Shuffle, Users } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Bot, Clock, Link2, Play, RotateCw, Shuffle, Users } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { PlayPalLogo } from '../components/PlayPalLogo';
 import type { UserProfile } from '../profile/profileStore';
+import { sanitizeChessRoomCode } from './onlineProtocol';
 import {
   CHESS_AI_LEVELS,
   getChessAiLevel,
@@ -11,7 +12,7 @@ import { BoardThemePicker } from './BoardThemePicker';
 import type { BoardThemeId } from './boardThemes';
 import { TIME_CONTROLS, type TimeControlId } from './timeControl';
 
-export type ChessMode = 'local' | 'computer';
+export type ChessMode = 'local' | 'computer' | 'online';
 export type SideChoice = 'white' | 'black' | 'random';
 
 export interface ChessMatchConfig {
@@ -36,6 +37,13 @@ interface ChessHubProps {
   initialTimeControlId: TimeControlId;
   boardTheme: BoardThemeId;
   onBoardThemeChange: (themeId: BoardThemeId) => void;
+  onlineError?: string | null;
+  initialOnlineJoinCode?: string;
+  onCreateOnlineRoom: (opts: {
+    playerName: string;
+    timeControlId: TimeControlId;
+  }) => void;
+  onJoinOnlineRoom: (opts: { playerName: string; roomCode: string }) => void;
   onStartGame: (config: ChessMatchConfig) => void;
   onBackHome: () => void;
 }
@@ -51,6 +59,10 @@ export function ChessHub({
   initialTimeControlId,
   boardTheme,
   onBoardThemeChange,
+  onlineError,
+  initialOnlineJoinCode = '',
+  onCreateOnlineRoom,
+  onJoinOnlineRoom,
   onStartGame,
   onBackHome,
 }: ChessHubProps) {
@@ -61,11 +73,38 @@ export function ChessHub({
   const [faceToFace, setFaceToFace] = useState<boolean>(initialFaceToFace);
   const [aiLevelId, setAiLevelId] = useState<ChessAiLevelId>(initialAiLevelId);
   const [timeControlId, setTimeControlId] = useState<TimeControlId>(initialTimeControlId);
+  const [onlineAction, setOnlineAction] = useState<'create' | 'join'>(
+    initialOnlineJoinCode ? 'join' : 'create',
+  );
+  const [joinCode, setJoinCode] = useState<string>(initialOnlineJoinCode);
+  const [localJoinError, setLocalJoinError] = useState<string | null>(null);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     const resolvedPlayerName =
       playerName.trim().slice(0, 18) || profile.name.trim().slice(0, 18) || 'Player 1';
+
+    if (mode === 'online') {
+      if (onlineAction === 'create') {
+        setLocalJoinError(null);
+        onCreateOnlineRoom({
+          playerName: resolvedPlayerName,
+          timeControlId,
+        });
+      } else {
+        const clean = sanitizeChessRoomCode(joinCode);
+        if (!clean) {
+          setLocalJoinError('Enter a valid room code (4–12 letters/numbers).');
+          return;
+        }
+        setLocalJoinError(null);
+        onJoinOnlineRoom({
+          playerName: resolvedPlayerName,
+          roomCode: clean,
+        });
+      }
+      return;
+    }
     const selectedLevel = getChessAiLevel(aiLevelId);
     const resolvedOpponentName =
       mode === 'computer'
@@ -160,15 +199,20 @@ export function ChessHub({
               <button
                 type="button"
                 role="tab"
-                aria-selected="false"
-                disabled
-                className="flex flex-col items-center justify-center leading-tight min-h-[44px] sm:h-10 px-1.5 rounded-lg text-xs font-semibold text-blue-200/45 cursor-not-allowed whitespace-nowrap"
+                data-testid="chess-tab-online"
+                aria-selected={mode === 'online'}
+                onClick={() => {
+                  setMode('online');
+                  setLocalJoinError(null);
+                }}
+                className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[44px] sm:h-10 px-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  mode === 'online'
+                    ? 'bg-amber-400 text-slate-950 shadow-sm'
+                    : 'text-blue-100 hover:bg-white/10'
+                }`}
               >
-                <span className="inline-flex items-center gap-1">
-                  <Link2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>Online</span>
-                </span>
-                <span className="text-[10px] font-medium text-blue-200/40">Soon</span>
+                <Link2 className="w-4 h-4 shrink-0" />
+                <span>Online</span>
               </button>
             </div>
 
@@ -231,45 +275,131 @@ export function ChessHub({
                   />
                 </div>
 
-                {/* Computer Level Selector (no rating numbers) */}
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-xs font-medium text-blue-100">Level</span>
-                  <div
-                    className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#052654]"
-                    role="radiogroup"
-                    aria-label="Choose computer level"
-                  >
-                    {CHESS_AI_LEVELS.map((level) => {
-                      const selected = aiLevelId === level.id;
-                      const isGm = level.id === 'grandmaster';
-                      return (
-                        <button
-                          key={level.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={selected}
-                          data-testid={`chess-level-${level.id}`}
-                          onClick={() => setAiLevelId(level.id)}
-                          className={`h-9 px-2 rounded-lg text-xs font-semibold flex items-center justify-center leading-tight transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
-                            isGm ? 'col-span-2 sm:col-span-2' : ''
-                          } ${
-                            selected
-                              ? 'bg-emerald-400 text-slate-950 shadow-sm'
-                              : 'text-blue-100 hover:bg-white/10'
-                          }`}
-                        >
-                          {level.label}
-                        </button>
-                      );
-                    })}
+                {/* Computer Level Selector (Vs Computer mode only) */}
+                {mode === 'computer' && (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-xs font-medium text-blue-100">Level</span>
+                    <div
+                      className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#052654]"
+                      role="radiogroup"
+                      aria-label="Choose computer level"
+                    >
+                      {CHESS_AI_LEVELS.map((level) => {
+                        const selected = aiLevelId === level.id;
+                        const isGm = level.id === 'grandmaster';
+                        return (
+                          <button
+                            key={level.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            data-testid={`chess-level-${level.id}`}
+                            onClick={() => setAiLevelId(level.id)}
+                            className={`h-9 px-2 rounded-lg text-xs font-semibold flex items-center justify-center leading-tight transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                              isGm ? 'col-span-2 sm:col-span-2' : ''
+                            } ${
+                              selected
+                                ? 'bg-emerald-400 text-slate-950 shadow-sm'
+                                : 'text-blue-100 hover:bg-white/10'
+                            }`}
+                          >
+                            {level.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                )}
               </>
             )}
 
-            {/* Time Control Selector (both modes) */}
-            <div className="flex flex-col gap-1.5">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-100">
+            {mode === 'online' && (
+              <div className="flex flex-col gap-3">
+                <div
+                  className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#052654]"
+                  role="radiogroup"
+                  aria-label="Online action"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={onlineAction === 'create'}
+                    data-testid="chess-online-mode-create"
+                    onClick={() => {
+                      setOnlineAction('create');
+                      setLocalJoinError(null);
+                    }}
+                    className={`h-9 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                      onlineAction === 'create'
+                        ? 'bg-sky-400 text-slate-950 shadow-sm'
+                        : 'text-blue-100 hover:bg-white/10'
+                    }`}
+                  >
+                    Create room
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={onlineAction === 'join'}
+                    data-testid="chess-online-mode-join"
+                    onClick={() => {
+                      setOnlineAction('join');
+                      setLocalJoinError(null);
+                    }}
+                    className={`h-9 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                      onlineAction === 'join'
+                        ? 'bg-sky-400 text-slate-950 shadow-sm'
+                        : 'text-blue-100 hover:bg-white/10'
+                    }`}
+                  >
+                    Join by code
+                  </button>
+                </div>
+
+                {onlineAction === 'join' && (
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="chess-join-code-input"
+                      className="text-xs font-medium text-blue-100"
+                    >
+                      Room code
+                    </label>
+                    <input
+                      id="chess-join-code-input"
+                      data-testid="chess-join-code-input"
+                      type="text"
+                      value={joinCode}
+                      onChange={(e) => {
+                        setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+                        setLocalJoinError(null);
+                      }}
+                      placeholder="e.g. K7M4PX"
+                      maxLength={12}
+                      autoCapitalize="characters"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      className="h-10 rounded-xl bg-[#052654] border border-white/25 px-3 font-mono tracking-widest text-sm font-bold text-white placeholder:font-sans placeholder:tracking-normal placeholder:font-normal placeholder:text-blue-200/50 focus:outline-none focus:ring-2 focus:ring-amber-300"
+                    />
+                  </div>
+                )}
+
+                {(localJoinError || onlineError) && (
+                  <div
+                    role="alert"
+                    data-testid="chess-online-error"
+                    className="rounded-xl bg-rose-950/90 border border-rose-300/70 px-3 py-2 flex items-center gap-2 text-xs text-rose-100"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+                    <span>{localJoinError || onlineError}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Time Control Selector (local, computer, and online create) */}
+            {(mode !== 'online' || onlineAction === 'create') && (
+              <div className="flex flex-col gap-1.5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-100">
                 <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
                 <span>Time control</span>
               </span>
@@ -301,12 +431,14 @@ export function ChessHub({
                     </button>
                   );
                 })}
+                </div>
               </div>
-            </div>
+            )}
 
-            {/* Side Picker */}
-            <div className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-blue-100">Your side</span>
+            {/* Side Picker (local and computer modes only; online rooms are always randomized) */}
+            {mode !== 'online' && (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium text-blue-100">Your side</span>
               <div
                 className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#052654]"
                 role="radiogroup"
@@ -350,8 +482,9 @@ export function ChessHub({
                     </button>
                   );
                 })}
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Board Theme Picker */}
             <BoardThemePicker value={boardTheme} onChange={onBoardThemeChange} />
@@ -388,11 +521,26 @@ export function ChessHub({
             {/* Primary CTA */}
             <button
               type="submit"
-              data-testid="chess-play-button"
+              data-testid={
+                mode === 'online'
+                  ? onlineAction === 'create'
+                    ? 'chess-online-create-submit'
+                    : 'chess-online-join-submit'
+                  : 'chess-play-button'
+              }
               className="w-full h-12 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 active:scale-[0.99] text-slate-950 font-display font-bold text-lg flex items-center justify-center gap-2 shadow-[0_6px_18px_rgba(16,185,129,0.4)] border-2 border-emerald-200/80 transition-all cursor-pointer"
             >
-              <Play className="w-5 h-5 fill-current" />
-              <span>Play Chess</span>
+              {mode === 'online' ? (
+                <>
+                  <Link2 className="w-5 h-5" />
+                  <span>{onlineAction === 'create' ? 'Create room' : 'Join room'}</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-5 h-5 fill-current" />
+                  <span>Play Chess</span>
+                </>
+              )}
             </button>
           </div>
         </form>

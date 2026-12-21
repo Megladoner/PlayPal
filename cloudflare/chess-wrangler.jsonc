@@ -1,0 +1,19 @@
+{
+  "name": "playpal-chess-rooms",
+  "main": "chess-worker.ts",
+  "compatibility_date": "2025-05-01",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "CHESS_ROOMS",
+        "class_name": "ChessRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["ChessRoom"]
+    }
+  ]
+}

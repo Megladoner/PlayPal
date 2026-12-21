@@ -9,6 +9,11 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
 import { ChessGame } from './chess/ChessGame';
+import {
+  hasSavedSeatToken,
+  probeChessRoom,
+  sanitizeChessRoomCode,
+} from './chess/onlineProtocol';
 import { ChatDrawer } from './components/ChatDrawer';
 import { LandingPage } from './components/LandingPage';
 import { LocalSetup } from './components/LocalSetup';
@@ -97,14 +102,22 @@ function getQueryDefaults(): {
   route: string;
   autostart: boolean;
   roomFromUrl: string;
+  chessGameFromUrl: string;
   playersFromUrl: 2 | 3 | 4 | null;
 } {
   if (typeof window === 'undefined') {
-    return { route: '/', autostart: false, roomFromUrl: '', playersFromUrl: null };
+    return {
+      route: '/',
+      autostart: false,
+      roomFromUrl: '',
+      chessGameFromUrl: '',
+      playersFromUrl: null,
+    };
   }
   const params = new URLSearchParams(window.location.search);
   const autostart = params.get('autostart') === '1';
   const roomFromUrl = sanitizeRoomCode(params.get('room') ?? '');
+  const chessGameFromUrl = sanitizeChessRoomCode(params.get('game') ?? '');
   const rawPlayers = params.get('players');
   const playersFromUrl = rawPlayers ? clampPlayerCount(rawPlayers) : null;
   let route = normalizeRoute(window.location.pathname);
@@ -112,7 +125,7 @@ function getQueryDefaults(): {
   if (route === '/' && (roomFromUrl || autostart)) {
     route = '/ludo';
   }
-  return { route, autostart, roomFromUrl, playersFromUrl };
+  return { route, autostart, roomFromUrl, chessGameFromUrl, playersFromUrl };
 }
 
 function makeRoomMember(peerId: string, profile: UserProfile, displayName?: string): Omit<RoomMember, 'isHost' | 'joinedAt'> {
@@ -156,16 +169,24 @@ export default function App() {
   const queryDefaults = useMemo(() => getQueryDefaults(), []);
   const savedSession = useMemo(() => loadRoomSession(), []);
   const autoRejoinRoomCode = useMemo(() => {
+    if (queryDefaults.route === '/chess') return '';
     if (queryDefaults.roomFromUrl) return queryDefaults.roomFromUrl;
     return isSessionFresh(savedSession) ? savedSession!.roomCode : '';
-  }, [queryDefaults.roomFromUrl, savedSession]);
+  }, [queryDefaults.roomFromUrl, queryDefaults.route, savedSession]);
   const [localPeerId] = useState<string>(() => getOrCreatePeerId());
   const peerIdRef = useRef<string>(localPeerId);
 
   const [profile, setProfile] = useState<UserProfile | null>(() => loadProfile());
   const [profileMenuOpen, setProfileMenuOpen] = useState<boolean>(false);
   const [pendingInviteRoom, setPendingInviteRoom] = useState<string | null>(() =>
-    !loadProfile() && queryDefaults.roomFromUrl ? queryDefaults.roomFromUrl : null,
+    !loadProfile() && queryDefaults.roomFromUrl && queryDefaults.route !== '/chess'
+      ? queryDefaults.roomFromUrl
+      : null,
+  );
+  const [pendingChessInvite, setPendingChessInvite] = useState<string | null>(() =>
+    !loadProfile() && queryDefaults.route === '/chess' && queryDefaults.chessGameFromUrl
+      ? queryDefaults.chessGameFromUrl
+      : null,
   );
   const [checkingRoom, setCheckingRoom] = useState<boolean>(false);
   const [roomMissingNotice, setRoomMissingNotice] = useState<string | null>(null);
@@ -1356,6 +1377,39 @@ export default function App() {
       setPlayerName(created.name);
       playerNameRef.current = created.name;
 
+      if (pendingChessInvite) {
+        const invitedCode = pendingChessInvite;
+        setPendingChessInvite(null);
+        setCheckingRoom(true);
+        const result = await probeChessRoom(invitedCode, 2500);
+        setCheckingRoom(false);
+
+        if (!result.exists) {
+          redirectToHomeWithNotice(
+            result.unreachable
+              ? 'Could not reach the chess server. Taking you to the home page…'
+              : `Room ${invitedCode} doesn't exist anymore. Taking you to the home page…`,
+            false,
+          );
+          return;
+        }
+        if (!result.canJoin && !hasSavedSeatToken(invitedCode)) {
+          redirectToHomeWithNotice(
+            result.status === 'playing'
+              ? `Room ${invitedCode} has already started playing.`
+              : `Room ${invitedCode} is already full (2/2).`,
+            false,
+          );
+          return;
+        }
+
+        setRoute('/chess');
+        if (typeof window !== 'undefined') {
+          window.history.replaceState(null, '', `/chess?game=${encodeURIComponent(invitedCode)}`);
+        }
+        return;
+      }
+
       if (pendingInviteRoom) {
         const invitedCode = pendingInviteRoom;
         setPendingInviteRoom(null);
@@ -1363,7 +1417,13 @@ export default function App() {
         await joinExistingRoom(invitedCode, queryDefaults.playersFromUrl);
       }
     },
-    [joinExistingRoom, pendingInviteRoom, queryDefaults.playersFromUrl],
+    [
+      joinExistingRoom,
+      pendingChessInvite,
+      pendingInviteRoom,
+      queryDefaults.playersFromUrl,
+      redirectToHomeWithNotice,
+    ],
   );
 
   const handleUpdateProfile = useCallback((input: ProfileInput) => {
@@ -1522,7 +1582,7 @@ export default function App() {
         <ProfileModal
           mode="onboarding"
           profile={null}
-          pendingRoomCode={pendingInviteRoom}
+          pendingRoomCode={pendingInviteRoom ?? pendingChessInvite}
           onSave={handleSaveOnboardingProfile}
         />
       </div>
@@ -1556,7 +1616,13 @@ export default function App() {
   }
 
   if (route === '/chess') {
-    return <ChessGame profile={profile} onBackHome={() => navigateTo('/')} />;
+    return (
+      <ChessGame
+        profile={profile}
+        onBackHome={() => navigateTo('/')}
+        onRoomUnavailable={(message) => redirectToHomeWithNotice(message, false)}
+      />
+    );
   }
 
   if (!isLudoRoute) {

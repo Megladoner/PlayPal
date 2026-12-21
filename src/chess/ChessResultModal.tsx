@@ -12,6 +12,8 @@ interface ChessResultModalProps {
   durationMs: number;
   piecesCaptured: number;
   canReviewGame: boolean;
+  rematchLabel?: string;
+  rematchDisabled?: boolean;
   onReviewGame: () => void;
   onRematch: () => void;
   onNewGame: () => void;
@@ -42,6 +44,8 @@ export function ChessResultModal({
   durationMs,
   piecesCaptured,
   canReviewGame,
+  rematchLabel = 'Rematch',
+  rematchDisabled = false,
   onReviewGame,
   onRematch,
   onNewGame,
@@ -158,11 +162,12 @@ export function ChessResultModal({
             <button
               type="button"
               data-testid="chess-result-rematch"
+              disabled={rematchDisabled}
               onClick={onRematch}
-              className="h-11 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-display font-bold text-sm sm:text-base flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="h-11 rounded-xl bg-emerald-400 hover:bg-emerald-300 disabled:opacity-65 disabled:cursor-not-allowed text-slate-950 font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer px-2"
             >
               <ArrowLeftRight className="w-4 h-4 shrink-0" />
-              <span>Rematch</span>
+              <span className="truncate">{rematchLabel}</span>
             </button>
             <button
               type="button"

@@ -1,0 +1,426 @@
+import {
+  ArrowLeft,
+  Check,
+  Clock,
+  Copy,
+  Crown,
+  Lock,
+  MessageSquare,
+  Play,
+  Shuffle,
+  UserCheck,
+  Users,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
+import { useState } from 'react';
+import { PlayerAvatar } from '../components/PlayerAvatar';
+import { PlayPalLogo } from '../components/PlayPalLogo';
+import type { UserProfile } from '../profile/profileStore';
+import { ChessChatPanel } from './ChessChat';
+import {
+  getChessInviteUrl,
+  type OnlineChatMessage,
+  type OnlineRoomSnapshot,
+  type OnlineSeatInfo,
+} from './onlineProtocol';
+import { getTimeControl, type TimeControlId } from './timeControl';
+
+interface OnlineRoomLobbyProps {
+  roomCode: string;
+  timeControlId: TimeControlId;
+  snapshot: OnlineRoomSnapshot | null;
+  profile: UserProfile;
+  connectionStatus: 'connecting' | 'connected' | 'reconnecting' | 'closed';
+  errorMessage: string | null;
+  chatOpen: boolean;
+  messages: OnlineChatMessage[];
+  unreadChat: number;
+  onToggleChat: () => void;
+  onSendChat: (text: string) => boolean;
+  onStartMatch: () => void;
+  onLeaveRoom: () => void;
+}
+
+export function OnlineRoomLobby({
+  roomCode,
+  timeControlId,
+  snapshot,
+  profile,
+  connectionStatus,
+  errorMessage,
+  chatOpen,
+  messages,
+  unreadChat,
+  onToggleChat,
+  onSendChat,
+  onStartMatch,
+  onLeaveRoom,
+}: OnlineRoomLobbyProps) {
+  const [copied, setCopied] = useState(false);
+
+  const inviteUrl = getChessInviteUrl(roomCode);
+  const tc = getTimeControl(snapshot?.timeControlId ?? timeControlId);
+
+  const seated: OnlineSeatInfo[] = [];
+  if (snapshot?.seats.w) seated.push(snapshot.seats.w);
+  if (snapshot?.seats.b) seated.push(snapshot.seats.b);
+
+  // Sort host first so slot 1 is always Host and slot 2 is Guest
+  seated.sort((a, b) => {
+    const aHost = a.isHost ?? snapshot?.hostColor === a.color;
+    const bHost = b.isHost ?? snapshot?.hostColor === b.color;
+    if (aHost === bHost) return 0;
+    return aHost ? -1 : 1;
+  });
+
+  // Before the very first snapshot arrives, show local player as provisional host seat
+  const displaySeats: Array<(OnlineSeatInfo & { isYou: boolean; isHostSeat: boolean }) | null> =
+    snapshot
+      ? [0, 1].map((idx) => {
+          const seat = seated[idx];
+          if (!seat) return null;
+          const isHostSeat = Boolean(seat.isHost ?? snapshot.hostColor === seat.color);
+          const isYou = snapshot.yourColor === seat.color;
+          return { ...seat, isYou, isHostSeat };
+        })
+      : [
+          {
+            color: 'w',
+            name: profile.name.trim().slice(0, 18) || 'Player 1',
+            avatarId: profile.avatarId,
+            connected: connectionStatus === 'connected',
+            disconnectedAt: null,
+            isYou: true,
+            isHostSeat: true,
+          },
+          null,
+        ];
+
+  const playerCount = snapshot ? seated.length : 1;
+  const isHost = snapshot
+    ? snapshot.yourColor === snapshot.hostColor ||
+      Boolean(snapshot.seats[snapshot.yourColor]?.isHost)
+    : true;
+  const hostSeat = displaySeats.find((s) => s?.isHostSeat) ?? displaySeats[0];
+  const canStart = Boolean(snapshot && isHost && seated.length === 2 && connectionStatus === 'connected');
+  const isConnected = connectionStatus === 'connected';
+
+  const handleCopyInvite = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(inviteUrl);
+      } else {
+        const input = document.createElement('textarea');
+        input.value = inviteUrl;
+        input.setAttribute('readonly', 'true');
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand('copy');
+        document.body.removeChild(input);
+      }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center px-3 sm:px-6 lg:px-10 py-4 sm:py-5 overflow-x-hidden">
+      {/* Top Bar */}
+      <div className="w-full max-w-[760px] flex items-center justify-between gap-2 mb-4 sm:mb-5">
+        <button
+          type="button"
+          data-testid="chess-online-leave"
+          onClick={onLeaveRoom}
+          className="h-10 px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+        >
+          <ArrowLeft className="w-4 h-4 shrink-0" />
+          <span>Leave Room</span>
+        </button>
+
+        <div className="hidden sm:block">
+          <PlayPalLogo size="md" />
+        </div>
+
+        <button
+          type="button"
+          data-testid="chess-lobby-chat-button"
+          onClick={onToggleChat}
+          aria-expanded={chatOpen}
+          aria-label="Open room chat"
+          className={`relative h-10 px-3 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+            chatOpen
+              ? 'bg-amber-400 border-amber-200 text-slate-950'
+              : 'bg-[#083875]/90 hover:bg-[#0b4ca0] border-amber-400/75 text-white'
+          }`}
+        >
+          <MessageSquare className={`w-4 h-4 shrink-0 ${chatOpen ? 'text-slate-950' : 'text-amber-300'}`} />
+          <span>Chat</span>
+          {!chatOpen && unreadChat > 0 && (
+            <span
+              data-testid="chess-lobby-chat-unread"
+              className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-[10px] font-bold text-white flex items-center justify-center tabular-nums"
+            >
+              {unreadChat > 99 ? '99+' : unreadChat}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* Reconnecting banner */}
+      {connectionStatus === 'reconnecting' && (
+        <div
+          data-testid="chess-lobby-reconnecting"
+          role="status"
+          aria-live="polite"
+          className="w-full max-w-[760px] mb-3 rounded-xl bg-amber-500/20 border border-amber-300/60 px-4 py-2 text-center text-xs font-semibold text-amber-100 flex items-center justify-center gap-2"
+        >
+          <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+          <span>Reconnecting…</span>
+        </div>
+      )}
+
+      {/* Main Lobby Card */}
+      <div className="w-full max-w-[760px] player-card-frame rounded-3xl p-4 sm:p-7 flex flex-col gap-4 sm:gap-5">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-white/15 pb-4">
+          <div className="flex flex-col gap-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
+                Room Lobby
+              </span>
+              <span
+                data-testid="chess-lobby-player-count"
+                className="px-2.5 py-1 rounded-lg bg-[#052654] border border-white/20 text-xs font-bold text-sky-300 flex items-center gap-1 tabular-nums"
+              >
+                <Users className="w-3.5 h-3.5" />
+                {playerCount}/2 Players
+              </span>
+              {!isHost && snapshot && (
+                <span className="px-2 py-1 rounded-lg bg-amber-400/15 border border-amber-300/40 text-[11px] font-semibold text-amber-200 flex items-center gap-1">
+                  <Lock className="w-3 h-3" />
+                  Locked by Host
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 text-xs text-blue-100/85">
+              {isConnected ? (
+                <Wifi className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              ) : (
+                <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              )}
+              <span>
+                {isConnected
+                  ? 'Connected to live chess room server'
+                  : connectionStatus === 'connecting'
+                    ? 'Connecting to room…'
+                    : 'Reconnecting…'}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 bg-[#052654] border border-white/20 rounded-2xl px-3.5 py-2 self-start sm:self-auto max-w-full">
+            <div className="min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-blue-200/75 font-semibold">
+                Room Code
+              </div>
+              <div
+                data-testid="chess-online-room-code"
+                className="font-mono text-lg font-bold text-amber-300 tracking-widest leading-tight select-all"
+              >
+                {roomCode}
+              </div>
+            </div>
+            <button
+              type="button"
+              data-testid="chess-copy-invite-link"
+              onClick={() => void handleCopyInvite()}
+              className={`h-9 px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ml-2 ${
+                copied
+                  ? 'bg-emerald-400 text-slate-950'
+                  : 'bg-sky-400 hover:bg-sky-300 text-slate-950'
+              }`}
+            >
+              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copied ? 'Copied!' : 'Copy Link'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Two Seat Cards */}
+        <div
+          data-testid="chess-lobby-slots"
+          className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+        >
+          {displaySeats.map((seat, idx) => {
+            if (seat) {
+              const avatarUrl =
+                seat.isYou && profile.avatarType === 'custom'
+                  ? profile.customImageDataUrl
+                  : undefined;
+              return (
+                <div
+                  key={`${idx}-${seat.name}-${seat.isHostSeat ? 'host' : 'guest'}`}
+                  data-testid={`chess-lobby-slot-${idx}`}
+                  data-occupied="true"
+                  className={`rounded-2xl p-3.5 flex items-center gap-3 border-2 ${
+                    seat.isHostSeat
+                      ? 'bg-[#07346d] border-amber-400/80'
+                      : 'bg-[#07346d] border-emerald-400/70'
+                  }`}
+                >
+                  <div className="relative w-12 h-12 rounded-xl overflow-hidden bg-slate-100 border-2 border-white/80 shrink-0">
+                    <PlayerAvatar
+                      avatarId={(seat.avatarId ?? (seat.isYou ? profile.avatarId : 'explorer')) as UserProfile['avatarId']}
+                      imageUrl={avatarUrl}
+                      name={seat.name}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-display font-bold text-base text-white truncate">
+                        {seat.name}
+                      </span>
+                      {seat.isYou && (
+                        <span className="px-1.5 py-0.5 rounded bg-sky-400/20 border border-sky-300/40 text-[10px] font-bold text-sky-200 uppercase">
+                          You
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                      {seat.isHostSeat ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[10px] font-extrabold uppercase tracking-wide">
+                          <Crown className="w-3 h-3" />
+                          Host
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-400 text-slate-950 text-[10px] font-extrabold uppercase tracking-wide">
+                          <UserCheck className="w-3 h-3" />
+                          Joined
+                        </span>
+                      )}
+                      {seat.connected ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-200">
+                          <span className="w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
+                          Online
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-300/50 text-[11px] font-semibold text-amber-200">
+                          <span className="w-2 h-2 rounded-full bg-amber-400" aria-hidden="true" />
+                          Offline
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={`empty-${idx}`}
+                data-testid={`chess-lobby-slot-${idx}`}
+                data-occupied="false"
+                className="rounded-2xl p-3.5 flex items-center gap-3 border-2 border-dashed border-white/25 bg-[#052654]/50"
+              >
+                <div className="w-12 h-12 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shrink-0 text-blue-200/50">
+                  <Users className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="font-display font-semibold text-sm text-blue-100/75">
+                    Open Seat
+                  </div>
+                  <div className="text-[11px] text-blue-200/60 mt-0.5">
+                    Waiting for opponent to open the link…
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Settings Bar */}
+        <div className="rounded-2xl bg-[#052654] border border-white/15 p-3.5 flex flex-wrap items-center justify-between gap-2.5 text-xs text-blue-100/90">
+          <div className="inline-flex items-center gap-2 font-semibold tabular-nums">
+            <Clock className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+            <span>Time control: {tc.label}</span>
+          </div>
+          <div className="inline-flex items-center gap-1.5 text-blue-200/85 font-medium">
+            <Shuffle className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />
+            <span>White &amp; Black randomized at start</span>
+          </div>
+        </div>
+
+        {/* Latest Chat Peek */}
+        {!chatOpen && messages.length > 0 && (
+          <button
+            type="button"
+            onClick={onToggleChat}
+            className="self-start text-xs text-sky-300 hover:text-sky-200 font-semibold cursor-pointer truncate max-w-full"
+          >
+            Latest: {messages[messages.length - 1].senderName}: {messages[messages.length - 1].text}
+          </button>
+        )}
+
+        {/* Inline Lobby Chat Panel */}
+        <ChessChatPanel
+          open={chatOpen}
+          onClose={onToggleChat}
+          messages={messages}
+          onSend={onSendChat}
+          showSideDot={false}
+        />
+
+        {errorMessage && (
+          <div
+            role="alert"
+            className="w-full rounded-xl bg-rose-950/90 border border-rose-300/70 px-3 py-2 text-xs text-rose-100"
+          >
+            {errorMessage}
+          </div>
+        )}
+
+        {/* Action Footer */}
+        {isHost ? (
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              data-testid="chess-lobby-start-button"
+              disabled={!canStart}
+              onClick={onStartMatch}
+              className={`w-full h-12 rounded-xl font-display font-bold text-lg flex items-center justify-center gap-2 border-2 transition-all ${
+                canStart
+                  ? 'bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 active:scale-[0.99] text-slate-950 border-emerald-200/80 shadow-[0_6px_18px_rgba(16,185,129,0.4)] cursor-pointer'
+                  : 'bg-slate-600/50 text-blue-100/60 border-white/15 cursor-not-allowed'
+              }`}
+            >
+              <Play className="w-5 h-5 fill-current" />
+              <span>Start Match</span>
+            </button>
+            {!canStart && (
+              <div
+                data-testid="chess-lobby-start-hint"
+                className="text-center text-xs font-medium text-amber-200"
+              >
+                {playerCount < 2
+                  ? 'Share the invite link and wait for your opponent to join.'
+                  : 'Connecting to room server…'}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div
+            data-testid="chess-lobby-waiting-banner"
+            className="w-full rounded-xl bg-[#052654] border border-amber-300/35 px-4 py-3.5 text-center text-sm font-semibold text-amber-200"
+          >
+            Waiting for {hostSeat?.name ?? 'the host'} to start the match…
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

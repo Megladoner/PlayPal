@@ -2575,17 +2575,6 @@ export function ChessGame({
             </div>
           )}
 
-          {isOnlineGame && onlineNotice && (
-            <div
-              data-testid="chess-online-notice"
-              role="status"
-              aria-live="polite"
-              className="w-full rounded-xl bg-sky-500/20 border border-sky-300/60 px-3 py-1 text-center text-xs font-semibold text-sky-100"
-            >
-              {onlineNotice.text}
-            </div>
-          )}
-
           {isOnlineGame && onlineConnStatus === 'reconnecting' && (
             <div
               data-testid="chess-online-reconnecting"
@@ -2949,6 +2938,18 @@ export function ChessGame({
           onSetup={returnToSetup}
           onHome={onBackHome}
         />
+      )}
+
+      {/* Non-blocking fixed bottom toast so notices never shift board, clocks, or buttons */}
+      {isOnlineGame && onlineNotice && (
+        <div
+          data-testid="chess-online-notice"
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-max max-w-[calc(100vw-24px)] rounded-xl bg-[#052654]/95 border border-sky-300/70 px-3.5 py-2 text-center text-xs font-semibold text-sky-100 shadow-lg backdrop-blur-sm"
+        >
+          {onlineNotice.text}
+        </div>
       )}
     </div>
   );

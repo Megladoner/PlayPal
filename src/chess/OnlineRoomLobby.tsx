@@ -202,18 +202,6 @@ export function OnlineRoomLobby({
         </div>
       )}
 
-      {/* Short join/leave/swap notice */}
-      {activeNotice && (
-        <div
-          data-testid="chess-lobby-notice"
-          role="status"
-          aria-live="polite"
-          className="w-full max-w-[760px] mb-3 rounded-xl bg-sky-500/20 border border-sky-300/60 px-4 py-1.5 text-center text-xs font-semibold text-sky-100"
-        >
-          {activeNotice.text}
-        </div>
-      )}
-
       {/* Main Lobby Card */}
       <div className="w-full max-w-[760px] player-card-frame rounded-3xl p-4 sm:p-7 flex flex-col gap-4 sm:gap-5">
         {/* Header */}
@@ -559,6 +547,18 @@ export function OnlineRoomLobby({
           </div>
         )}
       </div>
+
+      {/* Non-blocking fixed bottom toast so notices never shift layout or block taps */}
+      {activeNotice && (
+        <div
+          data-testid="chess-lobby-notice"
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-max max-w-[calc(100vw-24px)] rounded-xl bg-[#052654]/95 border border-sky-300/70 px-3.5 py-2 text-center text-xs font-semibold text-sky-100 shadow-lg backdrop-blur-sm"
+        >
+          {activeNotice.text}
+        </div>
+      )}
     </div>
   );
 }

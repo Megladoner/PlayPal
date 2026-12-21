@@ -1643,13 +1643,25 @@ export default function App() {
 
   if (route === '/chess') {
     return (
-      <ChessGame
-        profile={profile}
-        savedGame={savedChessReview}
-        onExitSavedReview={() => navigateTo('/')}
-        onBackHome={() => navigateTo('/')}
-        onRoomUnavailable={(message) => redirectToHomeWithNotice(message, false)}
-      />
+      <>
+        <ChessGame
+          profile={profile}
+          savedGame={savedChessReview}
+          onExitSavedReview={() => navigateTo('/')}
+          onBackHome={() => navigateTo('/')}
+          onOpenProfile={() => setProfileMenuOpen(true)}
+          onRoomUnavailable={(message) => redirectToHomeWithNotice(message, false)}
+        />
+        {profileMenuOpen && (
+          <ProfileModal
+            mode="manage"
+            profile={profile}
+            onSave={handleUpdateProfile}
+            onClose={() => setProfileMenuOpen(false)}
+            onOpenSavedChessGame={handleOpenSavedChessGame}
+          />
+        )}
+      </>
     );
   }
 

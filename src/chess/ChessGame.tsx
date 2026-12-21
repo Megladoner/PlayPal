@@ -111,6 +111,7 @@ interface ChessGameProps {
   onRoomUnavailable?: (message: string) => void;
   savedGame?: SavedChessGame | null;
   onExitSavedReview?: () => void;
+  onOpenProfile?: () => void;
 }
 
 interface PendingPromotion {
@@ -170,6 +171,7 @@ export function ChessGame({
   onRoomUnavailable,
   savedGame = null,
   onExitSavedReview,
+  onOpenProfile,
 }: ChessGameProps) {
   const gameRef = useRef<Chess>(new Chess());
   const engineRef = useRef<StockfishClient | null>(null);
@@ -2311,6 +2313,7 @@ export function ChessGame({
         onJoinOnlineRoom={handleJoinOnlineRoom}
         onStartGame={handleStartGame}
         onBackHome={onBackHome}
+        onOpenProfile={onOpenProfile}
       />
     );
   }

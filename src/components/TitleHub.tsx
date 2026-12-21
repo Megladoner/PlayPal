@@ -1,4 +1,4 @@
-import { Bot, Check, Copy, Link2, Play, Shuffle, Users } from 'lucide-react';
+import { ArrowLeft, Bot, Check, Copy, Link2, Play, Shuffle, Users } from 'lucide-react';
 import { useState } from 'react';
 import { COLOR_THEME } from '../game/boardGeometry';
 import { CLOCKWISE_COLORS } from '../game/presets';
@@ -72,9 +72,21 @@ export function TitleHub({
   };
 
   return (
-    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col justify-center items-center px-4 py-6 sm:px-6 lg:px-10">
+    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col justify-center items-center px-4 pt-14 pb-6 sm:py-6 sm:px-6 lg:px-10">
+      {/* Top-left corner back button */}
+      <button
+        type="button"
+        data-testid="ludo-hub-back-home"
+        onClick={onBackHome}
+        className="absolute top-3 left-3 sm:top-5 sm:left-5 z-20 h-10 sm:h-11 px-3.5 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+      >
+        <ArrowLeft className="w-4 h-4 shrink-0" />
+        <span>Home</span>
+      </button>
+
+      {/* Top-right corner profile button */}
       {profile && (
-        <div className="w-full max-w-[960px] flex justify-end mb-2 sm:mb-0 sm:absolute sm:top-5 sm:right-6 sm:w-auto z-20">
+        <div className="absolute top-3 right-3 sm:top-5 sm:right-5 z-20">
           <ProfileButton profile={profile} onClick={onOpenProfile} />
         </div>
       )}

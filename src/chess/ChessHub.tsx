@@ -1,6 +1,7 @@
 import { AlertTriangle, ArrowLeft, Bot, Clock, Link2, Play, RotateCw, Shuffle, Users } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { PlayPalLogo } from '../components/PlayPalLogo';
+import { ProfileButton } from '../components/ProfileButton';
 import { SlidingPillGroup } from '../components/SlidingPill';
 import type { UserProfile } from '../profile/profileStore';
 import { sanitizeChessRoomCode } from './onlineProtocol';
@@ -47,6 +48,7 @@ interface ChessHubProps {
   onJoinOnlineRoom: (opts: { playerName: string; roomCode: string }) => void;
   onStartGame: (config: ChessMatchConfig) => void;
   onBackHome: () => void;
+  onOpenProfile?: () => void;
 }
 
 export function ChessHub({
@@ -66,6 +68,7 @@ export function ChessHub({
   onJoinOnlineRoom,
   onStartGame,
   onBackHome,
+  onOpenProfile,
 }: ChessHubProps) {
   const [mode, setMode] = useState<ChessMode>(initialMode);
   const [playerName, setPlayerName] = useState<string>(initialPlayerName);
@@ -133,11 +136,18 @@ export function ChessHub({
         type="button"
         data-testid="chess-hub-back-home"
         onClick={onBackHome}
-        className="absolute top-3 left-3 sm:top-5 sm:left-5 z-20 h-9 px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+        className="absolute top-3 left-3 sm:top-5 sm:left-5 z-20 h-10 sm:h-11 px-3.5 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
       >
         <ArrowLeft className="w-4 h-4 shrink-0" />
         <span>Home</span>
       </button>
+
+      {/* Top-right corner profile button */}
+      {onOpenProfile && (
+        <div className="absolute top-3 right-3 sm:top-5 sm:right-5 z-20">
+          <ProfileButton profile={profile} onClick={onOpenProfile} />
+        </div>
+      )}
 
       <div className="w-full max-w-[540px] flex flex-col items-center gap-5 sm:gap-6 ui-screen-enter">
         {/* Centered Top Brand Header */}
@@ -150,9 +160,6 @@ export function ChessHub({
           >
             <PlayPalLogo size="md" />
           </button>
-          <span className="font-display text-sm font-semibold tracking-wide text-amber-300">
-            Chess
-          </span>
         </header>
 
         {/* Centered Match Setup */}

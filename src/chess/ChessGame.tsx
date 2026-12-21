@@ -36,6 +36,11 @@ import {
 import { ChessPlayerCard } from './ChessPlayerCard';
 import { ChessResultModal, type ResultVariant } from './ChessResultModal';
 import {
+  ChessJumpOverlay,
+  computeJumpTiming,
+  type ChessPieceAnimation,
+} from './ChessJumpOverlay';
+import {
   buildHistorySnapshot,
   computeCapturedAndMaterial,
   getGameOverInfo,
@@ -74,8 +79,8 @@ type EndingPhase = 'none' | 'pulse' | 'tip' | 'done';
 const LIGHT_SQUARE_COLOR = '#f0e7d5';
 const DARK_SQUARE_COLOR = '#3a6ea5';
 const AI_MIN_DELAY_MS = 400;
-const ENDING_TIP_DELAY_MS = 520;
-const ENDING_MODAL_DELAY_MS = 1500;
+const ENDING_TIP_DELAY_MS = 640;
+const ENDING_MODAL_DELAY_MS = 1600;
 
 function detectTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -99,6 +104,9 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   const aiTokenRef = useRef<number>(0);
   const aiDelayTimerRef = useRef<number | null>(null);
   const endingTimersRef = useRef<number[]>([]);
+  const animIdRef = useRef<number>(0);
+  const animTimersRef = useRef<number[]>([]);
+  const soundTimersRef = useRef<number[]>([]);
   const gameStartMsRef = useRef<number | null>(null);
 
   // Clock timing refs (timestamp-based so tab backgrounding stays exact)
@@ -140,6 +148,19 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   const [aiThinking, setAiThinking] = useState<boolean>(false);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [aiRetryTick, setAiRetryTick] = useState<number>(0);
+  const [activeAnimations, setActiveAnimations] = useState<ChessPieceAnimation[]>([]);
+
+  const clearMoveTimersAndAnimations = useCallback(() => {
+    for (const id of animTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    animTimersRef.current = [];
+    for (const id of soundTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    soundTimersRef.current = [];
+    setActiveAnimations([]);
+  }, []);
 
   const clearEndingTimers = useCallback(() => {
     for (const id of endingTimersRef.current) {
@@ -173,10 +194,11 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
 
   useEffect(() => {
     return () => {
+      clearMoveTimersAndAnimations();
       clearEndingTimers();
       disposeEngine();
     };
-  }, [clearEndingTimers, disposeEngine]);
+  }, [clearEndingTimers, clearMoveTimersAndAnimations, disposeEngine]);
 
   const isComputerGame = matchConfig?.mode === 'computer';
   const timeControl = getTimeControl(matchConfig?.timeControlId ?? 'none');
@@ -248,7 +270,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   );
 
   const triggerEndingSequence = useCallback(
-    (info: GameOverInfo) => {
+    (info: GameOverInfo, delayResultAudioMs = 0) => {
       clearEndingTimers();
       cancelPendingAi();
       clockFinishedRef.current = true;
@@ -263,10 +285,18 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
       setResultDismissed(false);
 
       const variant = getResultVariant(info);
-      if (variant === 'win') {
-        soundEngine.playVictory();
-      } else if (variant === 'loss') {
-        soundEngine.playChessLoss();
+      const playEndSound = () => {
+        if (variant === 'win') {
+          soundEngine.playVictory();
+        } else if (variant === 'loss') {
+          soundEngine.playChessLoss();
+        }
+      };
+      if (delayResultAudioMs > 0) {
+        const audioTimer = window.setTimeout(playEndSound, delayResultAudioMs);
+        soundTimersRef.current.push(audioTimer);
+      } else {
+        playEndSound();
       }
 
       if (info.reason === 'checkmate') {
@@ -306,8 +336,106 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     setVersion((v) => v + 1);
   }, []);
 
+  const enqueueMoveJump = useCallback(
+    (
+      moved: Move,
+      options?: { reverse?: boolean; skipOverlay?: boolean },
+    ): number => {
+      const reduced = prefersReducedMotion();
+      const reverse = Boolean(options?.reverse);
+      const fromSq: Square = reverse ? moved.to : moved.from;
+      const toSq: Square = reverse ? moved.from : moved.to;
+      const isCapture = !reverse && Boolean(moved.captured);
+      const isKingsideCastle = moved.isKingsideCastle();
+      const isQueensideCastle = moved.isQueensideCastle();
+      const isCastle = isKingsideCastle || isQueensideCastle;
+      const timing = computeJumpTiming(fromSq, toSq, moved.piece === 'n');
+
+      for (const id of animTimersRef.current) {
+        window.clearTimeout(id);
+      }
+      animTimersRef.current = [];
+      for (const id of soundTimersRef.current) {
+        window.clearTimeout(id);
+      }
+      soundTimersRef.current = [];
+
+      if (!reduced && !options?.skipOverlay) {
+        const nextAnims: ChessPieceAnimation[] = [];
+        const isTopMove = isFaceToFaceActive && moved.color === topColor;
+        const isReverseCapture = reverse && Boolean(moved.captured);
+        // Handle en passant restored pawn square vs normal captured piece square
+        const restoreSquare: Square | undefined = isReverseCapture
+          ? moved.isEnPassant()
+            ? (`${moved.to[0]}${moved.from[1]}` as Square)
+            : moved.to
+          : undefined;
+        nextAnims.push({
+          id: ++animIdRef.current,
+          pieceKey: `${moved.color}${moved.piece.toUpperCase()}`,
+          from: fromSq,
+          to: toSq,
+          isCapture,
+          restoreSquare,
+          isKnight: moved.piece === 'n',
+          rotated: isTopMove,
+          durationMs: timing.durationMs,
+          arcPct: timing.arcPct,
+        });
+
+        let maxEndMs = timing.durationMs;
+        if (isCastle) {
+          const rookStart: Square =
+            moved.color === 'w'
+              ? isKingsideCastle
+                ? 'h1'
+                : 'a1'
+              : isKingsideCastle
+                ? 'h8'
+                : 'a8';
+          const rookEnd: Square =
+            moved.color === 'w'
+              ? isKingsideCastle
+                ? 'f1'
+                : 'd1'
+              : isKingsideCastle
+                ? 'f8'
+                : 'd8';
+          const rookFrom = reverse ? rookEnd : rookStart;
+          const rookTo = reverse ? rookStart : rookEnd;
+          const rookTiming = computeJumpTiming(rookFrom, rookTo, false);
+          const rookDelayMs = 110;
+          nextAnims.push({
+            id: ++animIdRef.current,
+            pieceKey: `${moved.color}R`,
+            from: rookFrom,
+            to: rookTo,
+            isCapture: false,
+            rotated: isTopMove,
+            delayMs: rookDelayMs,
+            durationMs: rookTiming.durationMs,
+            arcPct: rookTiming.arcPct,
+          });
+          maxEndMs = Math.max(maxEndMs, rookDelayMs + rookTiming.durationMs);
+        }
+
+        setActiveAnimations(nextAnims);
+        const clearTimer = window.setTimeout(() => {
+          setActiveAnimations([]);
+          animTimersRef.current = [];
+        }, maxEndMs + 30);
+        animTimersRef.current = [clearTimer];
+      } else {
+        setActiveAnimations([]);
+      }
+
+      return reduced || options?.skipOverlay ? 0 : Math.round(timing.durationMs * 0.9);
+    },
+    [isFaceToFaceActive, topColor],
+  );
+
   const handleAfterMoveApplied = useCallback(
-    (moved: Move) => {
+    (moved: Move, source: 'jump' | 'drop' = 'jump') => {
       const nowMs = Date.now();
       const current = gameRef.current;
       const plyCount = current.history().length;
@@ -318,6 +446,12 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
 
       // Jump back to latest position whenever a new move arrives
       setViewPly(null);
+
+      // Enqueue jumping piece animation (plus castling rook) and landing-synced wood audio
+      const isCapture = Boolean(moved.captured);
+      const isCastle = moved.isKingsideCastle() || moved.isQueensideCastle();
+      const isPromotion = moved.isPromotion();
+      const soundDelayMs = enqueueMoveJump(moved, { skipOverlay: source === 'drop' });
 
       // Update clocks: start after White's first move, apply increment after move completes
       if (isTimedGame && !clockFinishedRef.current) {
@@ -338,20 +472,41 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         }
       }
 
+      const scheduleMoveSound = (fn: () => void) => {
+        if (soundDelayMs <= 0) {
+          fn();
+          return;
+        }
+        const tid = window.setTimeout(() => {
+          fn();
+        }, soundDelayMs);
+        soundTimersRef.current.push(tid);
+      };
+
       const overInfo = getGameOverInfo(current, whiteName, blackName);
       if (overInfo) {
-        triggerEndingSequence(overInfo);
+        if (isCapture) {
+          scheduleMoveSound(() => soundEngine.playChessCapture());
+        } else {
+          scheduleMoveSound(() => soundEngine.playChessMove(moved.piece));
+        }
+        triggerEndingSequence(overInfo, soundDelayMs + 220);
       } else if (current.isCheck()) {
-        soundEngine.playChessCheck();
-      } else if (moved.captured) {
-        soundEngine.playChessCapture();
+        scheduleMoveSound(() => soundEngine.playChessCheck(isCapture));
+      } else if (isPromotion) {
+        scheduleMoveSound(() => soundEngine.playChessPromote());
+      } else if (isCastle) {
+        scheduleMoveSound(() => soundEngine.playChessCastle());
+      } else if (isCapture) {
+        scheduleMoveSound(() => soundEngine.playChessCapture());
       } else {
-        soundEngine.playChessMove();
+        scheduleMoveSound(() => soundEngine.playChessMove(moved.piece));
       }
     },
     [
       blackName,
       commitActiveClockElapsed,
+      enqueueMoveJump,
       isTimedGame,
       timeControl.incrementMs,
       triggerEndingSequence,
@@ -375,10 +530,18 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
       clockTurnStartRef.current = { color: gameRef.current.turn(), atMs: Date.now() };
     }
 
+    const quantizeClock = (ms: number) =>
+      ms < 10_000 ? Math.ceil(ms / 100) : Math.ceil(ms / 1000);
+
     const tick = () => {
       if (clockFinishedRef.current || isPausedByDialog) return;
       const live = getLiveClocks(Date.now());
-      setClockDisplay(live);
+      setClockDisplay((prev) =>
+        quantizeClock(prev.w) === quantizeClock(live.w) &&
+        quantizeClock(prev.b) === quantizeClock(live.b)
+          ? prev
+          : live,
+      );
 
       const flaggedColor: Color | null = live.w <= 0 ? 'w' : live.b <= 0 ? 'b' : null;
       if (flaggedColor) {
@@ -429,6 +592,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
 
   const startFreshBoard = useCallback(
     (config: ChessMatchConfig) => {
+      clearMoveTimersAndAnimations();
       clearEndingTimers();
       cancelPendingAi();
       if (config.mode !== 'computer') {
@@ -452,7 +616,14 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
       setEngineError(null);
       syncFromGame(null);
     },
-    [cancelPendingAi, clearEndingTimers, disposeEngine, resetClockState, syncFromGame],
+    [
+      cancelPendingAi,
+      clearEndingTimers,
+      clearMoveTimersAndAnimations,
+      disposeEngine,
+      resetClockState,
+      syncFromGame,
+    ],
   );
 
   const handleStartGame = useCallback(
@@ -490,6 +661,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   }, [matchConfig, startFreshBoard]);
 
   const returnToSetup = useCallback(() => {
+    clearMoveTimersAndAnimations();
     clearEndingTimers();
     disposeEngine();
     clockTurnStartRef.current = null;
@@ -505,7 +677,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     setEndingPhase('none');
     setResultDismissed(false);
     setMatchConfig(null);
-  }, [clearEndingTimers, disposeEngine]);
+  }, [clearEndingTimers, clearMoveTimersAndAnimations, disposeEngine]);
 
   const handleBackToSetupClick = useCallback(() => {
     const hasMoves = gameRef.current.history().length > 0;
@@ -729,7 +901,12 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   }, [activeHighlightSquare, isInteractionBlocked, isPlayerTurn, version]);
 
   const tryCommitMove = useCallback(
-    (from: Square, to: Square, promotion?: PromotionPiece): boolean => {
+    (
+      from: Square,
+      to: Square,
+      promotion?: PromotionPiece,
+      source: 'jump' | 'drop' = 'jump',
+    ): boolean => {
       soundEngine.unlock();
       try {
         const moved = gameRef.current.move(
@@ -739,7 +916,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         setDragSquare(null);
         setPendingPromotion(null);
         syncFromGame({ from: moved.from, to: moved.to });
-        handleAfterMoveApplied(moved);
+        handleAfterMoveApplied(moved, source);
         return true;
       } catch {
         return false;
@@ -749,7 +926,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   );
 
   const attemptMoveOrPromptPromotion = useCallback(
-    (from: Square, to: Square): boolean => {
+    (from: Square, to: Square, source: 'jump' | 'drop' = 'jump'): boolean => {
       const current = gameRef.current;
       if (isGameEnded || isReviewingHistory || current.isGameOver()) return false;
       if (isComputerGame && current.turn() !== playerSide) return false;
@@ -764,7 +941,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         return false;
       }
 
-      return tryCommitMove(from, to);
+      return tryCommitMove(from, to, undefined, source);
     },
     [isComputerGame, isGameEnded, isReviewingHistory, playerSide, tryCommitMove],
   );
@@ -815,7 +992,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
       const from = sourceSquare as Square;
       const to = targetSquare as Square;
       if (from === to) return false;
-      return attemptMoveOrPromptPromotion(from, to);
+      return attemptMoveOrPromptPromotion(from, to, 'drop');
     },
     [attemptMoveOrPromptPromotion, isComputerGame, isInteractionBlocked, playerSide],
   );
@@ -848,6 +1025,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
 
   const handleUndo = useCallback(() => {
     if (!canUndo) return;
+    clearMoveTimersAndAnimations();
     cancelPendingAi();
     const current = gameRef.current;
 
@@ -871,7 +1049,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     setPendingPromotion(null);
     setViewPly(null);
     syncFromGame();
-  }, [canUndo, cancelPendingAi, isComputerGame, playerSide, syncFromGame]);
+  }, [canUndo, cancelPendingAi, clearMoveTimersAndAnimations, isComputerGame, playerSide, syncFromGame]);
 
   const handleConfirmResign = useCallback(() => {
     setConfirmResignOpen(false);
@@ -901,11 +1079,65 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
 
   const handleSelectPly = useCallback(
     (ply: number) => {
+      const targetPly = Math.max(0, Math.min(historyLength, ply));
+      if (targetPly === activePly) return;
+
+      soundEngine.unlock();
       setSelectedSquare(null);
       setDragSquare(null);
-      setViewPly(ply >= historyLength ? null : ply);
+      setViewPly(targetPly >= historyLength ? null : targetPly);
+
+      const delta = targetPly - activePly;
+      if (delta === 1) {
+        const moved = verboseHistory[activePly];
+        if (moved) {
+          const soundDelayMs = enqueueMoveJump(moved);
+          const isCapture = Boolean(moved.captured);
+          const isCastle = moved.isKingsideCastle() || moved.isQueensideCastle();
+          const isPromotion = moved.isPromotion();
+          const isCheck = moved.san.includes('+');
+          const playReviewSound = () => {
+            if (isCheck) {
+              soundEngine.playChessCheck(isCapture);
+            } else if (isPromotion) {
+              soundEngine.playChessPromote();
+            } else if (isCastle) {
+              soundEngine.playChessCastle();
+            } else if (isCapture) {
+              soundEngine.playChessCapture();
+            } else {
+              soundEngine.playChessMove(moved.piece);
+            }
+          };
+          if (soundDelayMs > 0) {
+            const tid = window.setTimeout(playReviewSound, soundDelayMs);
+            soundTimersRef.current.push(tid);
+          } else {
+            playReviewSound();
+          }
+          return;
+        }
+      } else if (delta === -1) {
+        const undone = verboseHistory[targetPly];
+        if (undone) {
+          const soundDelayMs = enqueueMoveJump(undone, { reverse: true });
+          if (soundDelayMs > 0) {
+            const tid = window.setTimeout(
+              () => soundEngine.playChessMove(undone.piece),
+              soundDelayMs,
+            );
+            soundTimersRef.current.push(tid);
+          } else {
+            soundEngine.playChessMove(undone.piece);
+          }
+          return;
+        }
+      }
+
+      clearMoveTimersAndAnimations();
+      soundEngine.playChessMove();
     },
-    [historyLength],
+    [activePly, clearMoveTimersAndAnimations, enqueueMoveJump, historyLength, verboseHistory],
   );
 
   const handleToggleMute = useCallback(() => {
@@ -924,7 +1156,9 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   );
 
   const boardPieces = useMemo<PieceRenderObject | undefined>(() => {
-    if (!isFaceToFaceActive && !shouldTipMatedKing) return undefined;
+    if (!isFaceToFaceActive && !shouldTipMatedKing) {
+      return undefined;
+    }
     const result: PieceRenderObject = {};
     for (const [key, renderFn] of Object.entries(defaultPieces)) {
       const pieceColor = key[0] as Color;
@@ -934,12 +1168,14 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
 
       if (isMatedKing) {
         result[key] = (props) => (
-          <div
-            className={`w-full h-full ${
-              isTopPiece ? 'chess-king-tip-flipped' : 'chess-king-tip'
-            }`}
-          >
-            {renderFn(props)}
+          <div className="w-full h-full flex items-center justify-center overflow-hidden">
+            <div
+              className={`w-full h-full ${
+                isTopPiece ? 'chess-king-tip-flipped' : 'chess-king-tip'
+              }`}
+            >
+              {renderFn(props)}
+            </div>
           </div>
         );
       } else if (isTopPiece) {
@@ -1208,44 +1444,49 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         <main className="w-full lg:col-start-1 lg:row-start-1 lg:row-end-8 flex items-center justify-center">
           <div
             data-testid="chess-board-container"
-            className="w-full lg:w-[min(calc(100vh-56px),calc(100vw-480px),800px)] aspect-square rounded-xl overflow-hidden shadow-[0_12px_34px_rgba(4,22,54,0.65)] ring-[3px] ring-amber-400/85 bg-[#052654]"
+            className="relative w-full lg:w-[min(calc(100vh-56px),calc(100vw-480px),800px)] aspect-square rounded-xl shadow-[0_12px_34px_rgba(4,22,54,0.65)] ring-[3px] ring-amber-400/85 bg-[#052654]"
           >
-            <Chessboard
-              options={{
-                id: 'playpal-chess-board',
-                position: displayedFen,
-                boardOrientation: orientation,
-                pieces: boardPieces,
-                squareRenderer,
-                allowDragging: isPlayerTurn && !isInteractionBlocked,
-                dragActivationDistance: 4,
-                showNotation: true,
-                animationDurationInMs: prefersReducedMotion() ? 0 : 180,
-                lightSquareStyle: { backgroundColor: LIGHT_SQUARE_COLOR },
-                darkSquareStyle: { backgroundColor: DARK_SQUARE_COLOR },
-                lightSquareNotationStyle: {
-                  color: DARK_SQUARE_COLOR,
-                  fontWeight: 700,
-                },
-                darkSquareNotationStyle: {
-                  color: LIGHT_SQUARE_COLOR,
-                  fontWeight: 700,
-                },
-                dropSquareStyle: {
-                  boxShadow: 'inset 0 0 0 3px rgba(253, 224, 71, 0.9)',
-                },
-                boardStyle: {
-                  width: '100%',
-                  height: '100%',
-                },
-                squareStyles,
-                canDragPiece: handleCanDragPiece,
-                onPieceDrag: handlePieceDrag,
-                onPieceDragCancel: handlePieceDragCancel,
-                onPieceDrop: handlePieceDrop,
-                onSquareClick: handleSquareClick,
-              }}
-            />
+            <div className="w-full h-full rounded-xl overflow-hidden">
+              <Chessboard
+                options={{
+                  id: 'playpal-chess-board',
+                  position: displayedFen,
+                  boardOrientation: orientation,
+                  pieces: boardPieces,
+                  squareRenderer,
+                  allowDragging: isPlayerTurn && !isInteractionBlocked,
+                  dragActivationDistance: 4,
+                  showNotation: true,
+                  showAnimations: false,
+                  animationDurationInMs: 0,
+                  lightSquareStyle: { backgroundColor: LIGHT_SQUARE_COLOR },
+                  darkSquareStyle: { backgroundColor: DARK_SQUARE_COLOR },
+                  lightSquareNotationStyle: {
+                    color: DARK_SQUARE_COLOR,
+                    fontWeight: 700,
+                  },
+                  darkSquareNotationStyle: {
+                    color: LIGHT_SQUARE_COLOR,
+                    fontWeight: 700,
+                  },
+                  dropSquareStyle: {
+                    boxShadow: 'inset 0 0 0 3px rgba(253, 224, 71, 0.9)',
+                  },
+                  boardStyle: {
+                    width: '100%',
+                    height: '100%',
+                  },
+                  squareStyles,
+                  canDragPiece: handleCanDragPiece,
+                  onPieceDrag: handlePieceDrag,
+                  onPieceDragCancel: handlePieceDragCancel,
+                  onPieceDrop: handlePieceDrop,
+                  onSquareClick: handleSquareClick,
+                }}
+              />
+            </div>
+
+            <ChessJumpOverlay animations={activeAnimations} orientation={orientation} />
           </div>
         </main>
 
@@ -1271,7 +1512,10 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
             <button
               type="button"
               data-testid="chess-flip-button"
-              onClick={() => setOrientation((prev) => (prev === 'white' ? 'black' : 'white'))}
+              onClick={() => {
+                clearMoveTimersAndAnimations();
+                setOrientation((prev) => (prev === 'white' ? 'black' : 'white'));
+              }}
               className="h-9 sm:h-10 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
             >
               <ArrowLeftRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />

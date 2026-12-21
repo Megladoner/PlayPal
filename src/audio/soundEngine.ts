@@ -6,6 +6,7 @@
 class LudoSoundEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private chessBus: GainNode | null = null;
   private muted = false;
 
   constructor() {
@@ -348,35 +349,202 @@ class LudoSoundEngine {
     this.playTone(ctx, 'sine', 640, now, 0.055, 0.06);
   }
 
-  public playChessMove(): void {
+  /**
+   * Returns a clean GainNode bus exclusively for chess sounds.
+   * Any previous in-flight chess sound is quickly faded and disconnected so sounds never overlap.
+   */
+  private freshChessBus(ctx: AudioContext): GainNode {
+    const now = ctx.currentTime;
+    if (this.chessBus) {
+      const old = this.chessBus;
+      try {
+        old.gain.cancelScheduledValues(now);
+        old.gain.setValueAtTime(old.gain.value, now);
+        old.gain.linearRampToValueAtTime(0.0001, now + 0.008);
+        window.setTimeout(() => {
+          try {
+            old.disconnect();
+          } catch {
+            // ignore already-disconnected node
+          }
+        }, 40);
+      } catch {
+        try {
+          old.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+    }
+    const bus = ctx.createGain();
+    bus.gain.setValueAtTime(1, now);
+    bus.connect(ctx.destination);
+    this.chessBus = bus;
+    return bus;
+  }
+
+  /**
+   * Single clean, dry wooden chess piece tap (no muddy tail).
+   */
+  private scheduleDryWoodTap(
+    ctx: AudioContext,
+    dest: AudioNode,
+    startTime: number,
+    gainLevel: number,
+    bodyFreq: number,
+    clickFreq: number,
+    decaySec: number,
+  ): void {
+    try {
+      // Short filtered noise impulse for the wood-on-wood contact click
+      if (this.noiseBuffer) {
+        const noise = ctx.createBufferSource();
+        noise.buffer = this.noiseBuffer;
+
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(clickFreq, startTime);
+        bp.Q.setValueAtTime(2.1, startTime);
+
+        const nGain = ctx.createGain();
+        nGain.gain.setValueAtTime(0.0001, startTime);
+        nGain.gain.linearRampToValueAtTime(gainLevel * 0.55, startTime + 0.0012);
+        nGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.016);
+
+        noise.connect(bp);
+        bp.connect(nGain);
+        nGain.connect(dest);
+        noise.onended = () => {
+          noise.disconnect();
+          bp.disconnect();
+          nGain.disconnect();
+        };
+        noise.start(startTime);
+        noise.stop(startTime + 0.022);
+      }
+
+      // Single tight woody body tone (warm triangle pitched down cleanly)
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(bodyFreq, startTime);
+      osc.frequency.exponentialRampToValueAtTime(bodyFreq * 0.44, startTime + decaySec);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, startTime);
+      g.gain.linearRampToValueAtTime(gainLevel, startTime + 0.0014);
+      g.gain.exponentialRampToValueAtTime(0.0001, startTime + decaySec + 0.004);
+
+      osc.connect(g);
+      g.connect(dest);
+      osc.onended = () => {
+        osc.disconnect();
+        g.disconnect();
+      };
+      osc.start(startTime);
+      osc.stop(startTime + decaySec + 0.01);
+    } catch {
+      // Ignore transient Web Audio scheduling errors
+    }
+  }
+
+  private playBusTone(
+    ctx: AudioContext,
+    dest: AudioNode,
+    type: OscillatorType,
+    freq: number,
+    startTime: number,
+    duration: number,
+    gainLevel: number,
+  ): void {
+    try {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, startTime);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, startTime);
+      g.gain.linearRampToValueAtTime(gainLevel, startTime + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+      osc.connect(g);
+      g.connect(dest);
+      osc.onended = () => {
+        osc.disconnect();
+        g.disconnect();
+      };
+      osc.start(startTime);
+      osc.stop(startTime + duration + 0.015);
+    } catch {
+      // Ignore transient Web Audio scheduling errors
+    }
+  }
+
+  public playChessMove(pieceType?: string): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    this.scheduleDieKnock(ctx, ctx.currentTime, 0.18, 520);
+    const bus = this.freshChessBus(ctx);
+    const jitter = 0.96 + Math.random() * 0.08;
+    const weightMap: Record<string, number> = {
+      p: 1.12,
+      n: 1.0,
+      b: 1.04,
+      r: 0.92,
+      q: 0.87,
+      k: 0.84,
+    };
+    const scale = (pieceType ? (weightMap[pieceType] ?? 1.0) : 1.0) * jitter;
+    this.scheduleDryWoodTap(ctx, bus, ctx.currentTime, 0.24, 270 * scale, 1180 * jitter, 0.036);
   }
 
   public playChessCapture(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    this.scheduleDieKnock(ctx, now, 0.28, 390);
-    this.scheduleDieKnock(ctx, now + 0.025, 0.16, 760);
+    const bus = this.freshChessBus(ctx);
+    const jitter = 0.96 + Math.random() * 0.08;
+    // One crisp, heavier wood clack — no muddy double knock
+    this.scheduleDryWoodTap(ctx, bus, ctx.currentTime, 0.32, 205 * jitter, 1520 * jitter, 0.056);
   }
 
-  public playChessCheck(): void {
+  public playChessCastle(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
+    const bus = this.freshChessBus(ctx);
     const now = ctx.currentTime;
-    this.playTone(ctx, 'triangle', 659.25, now, 0.12, 0.13);
-    this.playTone(ctx, 'triangle', 880, now + 0.07, 0.18, 0.12);
+    // Cleanly separated taps matching king + rook landing
+    this.scheduleDryWoodTap(ctx, bus, now, 0.23, 225, 1080, 0.036);
+    this.scheduleDryWoodTap(ctx, bus, now + 0.13, 0.21, 265, 1220, 0.034);
+  }
+
+  public playChessPromote(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const bus = this.freshChessBus(ctx);
+    const now = ctx.currentTime;
+    this.scheduleDryWoodTap(ctx, bus, now, 0.24, 240, 1160, 0.038);
+    this.playBusTone(ctx, bus, 'triangle', 659.25, now + 0.045, 0.14, 0.09);
+  }
+
+  public playChessCheck(isCapture = false): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const bus = this.freshChessBus(ctx);
+    const now = ctx.currentTime;
+    if (isCapture) {
+      this.scheduleDryWoodTap(ctx, bus, now, 0.32, 205, 1520, 0.052);
+    } else {
+      this.scheduleDryWoodTap(ctx, bus, now, 0.24, 255, 1160, 0.036);
+    }
+    // Single restrained warm ping right after the wood click
+    this.playBusTone(ctx, bus, 'sine', 698.46, now + 0.055, 0.13, 0.085);
   }
 
   public playChessLoss(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
+    const bus = this.freshChessBus(ctx);
     const now = ctx.currentTime;
-    this.playTone(ctx, 'triangle', 392, now, 0.24, 0.12);
-    this.playTone(ctx, 'triangle', 329.63, now + 0.16, 0.26, 0.12);
-    this.playTone(ctx, 'sine', 261.63, now + 0.34, 0.55, 0.12);
+    this.playBusTone(ctx, bus, 'triangle', 329.63, now, 0.2, 0.1);
+    this.playBusTone(ctx, bus, 'sine', 246.94, now + 0.15, 0.36, 0.1);
   }
 
   private playTone(

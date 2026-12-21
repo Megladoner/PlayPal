@@ -9,6 +9,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
 import { ChessGame } from './chess/ChessGame';
+import type { SavedChessGame } from './chess/chessStats';
 import {
   hasSavedSeatToken,
   probeChessRoom,
@@ -178,6 +179,7 @@ export default function App() {
 
   const [profile, setProfile] = useState<UserProfile | null>(() => loadProfile());
   const [profileMenuOpen, setProfileMenuOpen] = useState<boolean>(false);
+  const [savedChessReview, setSavedChessReview] = useState<SavedChessGame | null>(null);
   const [pendingInviteRoom, setPendingInviteRoom] = useState<string | null>(() =>
     !loadProfile() && queryDefaults.roomFromUrl && queryDefaults.route !== '/chess'
       ? queryDefaults.roomFromUrl
@@ -330,7 +332,26 @@ export default function App() {
       } else {
         setScreen('title');
       }
+      if (clean !== '/chess') {
+        setSavedChessReview(null);
+      }
       setRoute(clean);
+    },
+    [clearScheduledTimers],
+  );
+
+  const handleOpenSavedChessGame = useCallback(
+    (game: SavedChessGame) => {
+      setProfileMenuOpen(false);
+      setSavedChessReview(game);
+      if (typeof window !== 'undefined' && normalizeRoute(window.location.pathname) !== '/chess') {
+        window.history.pushState(null, '', '/chess');
+      }
+      clearScheduledTimers();
+      setChatOpen(false);
+      setRulesOpen(false);
+      setScreen('title');
+      setRoute('/chess');
     },
     [clearScheduledTimers],
   );
@@ -346,6 +367,9 @@ export default function App() {
         setScreen('title');
       } else {
         setScreen('title');
+      }
+      if (nextRoute !== '/chess') {
+        setSavedChessReview(null);
       }
       setRoute(nextRoute);
     };
@@ -1619,6 +1643,8 @@ export default function App() {
     return (
       <ChessGame
         profile={profile}
+        savedGame={savedChessReview}
+        onExitSavedReview={() => navigateTo('/')}
         onBackHome={() => navigateTo('/')}
         onRoomUnavailable={(message) => redirectToHomeWithNotice(message, false)}
       />
@@ -1639,6 +1665,7 @@ export default function App() {
             profile={profile}
             onSave={handleUpdateProfile}
             onClose={() => setProfileMenuOpen(false)}
+            onOpenSavedChessGame={handleOpenSavedChessGame}
           />
         )}
       </>
@@ -1677,6 +1704,7 @@ export default function App() {
             profile={profile}
             onSave={handleUpdateProfile}
             onClose={() => setProfileMenuOpen(false)}
+            onOpenSavedChessGame={handleOpenSavedChessGame}
           />
         )}
       </>
@@ -1703,6 +1731,7 @@ export default function App() {
             profile={profile}
             onSave={handleUpdateProfile}
             onClose={() => setProfileMenuOpen(false)}
+            onOpenSavedChessGame={handleOpenSavedChessGame}
           />
         )}
       </>
@@ -1744,6 +1773,7 @@ export default function App() {
             profile={profile}
             onSave={handleUpdateProfile}
             onClose={() => setProfileMenuOpen(false)}
+            onOpenSavedChessGame={handleOpenSavedChessGame}
           />
         )}
       </>

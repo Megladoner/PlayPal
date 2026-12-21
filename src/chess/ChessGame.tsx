@@ -93,6 +93,11 @@ import {
   type ChessAiLevelId,
 } from './stockfishEngine';
 import {
+  mapChessEndReason,
+  recordChessGame,
+  type SavedChessGame,
+} from './chessStats';
+import {
   computeAiMovetimeCapMs,
   getTimeControl,
   type TimeControlId,
@@ -102,6 +107,8 @@ interface ChessGameProps {
   profile: UserProfile;
   onBackHome: () => void;
   onRoomUnavailable?: (message: string) => void;
+  savedGame?: SavedChessGame | null;
+  onExitSavedReview?: () => void;
 }
 
 interface PendingPromotion {
@@ -155,7 +162,13 @@ function mapOnlineGameOver(
   };
 }
 
-export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameProps) {
+export function ChessGame({
+  profile,
+  onBackHome,
+  onRoomUnavailable,
+  savedGame = null,
+  onExitSavedReview,
+}: ChessGameProps) {
   const gameRef = useRef<Chess>(new Chess());
   const engineRef = useRef<StockfishClient | null>(null);
   const aiTokenRef = useRef<number>(0);
@@ -170,8 +183,14 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
   const clockBaseRef = useRef<{ w: number; b: number }>({ w: 0, b: 0 });
   const clockTurnStartRef = useRef<{ color: Color; atMs: number } | null>(null);
   const clockFinishedRef = useRef<boolean>(false);
+  const gameRecordIdRef = useRef<string | null>(null);
+  const matchConfigRef = useRef<ChessMatchConfig | null>(null);
+  const savedGameRef = useRef<SavedChessGame | null>(savedGame);
+  const loadedSavedGameIdRef = useRef<string | null>(null);
+  savedGameRef.current = savedGame;
 
   const [matchConfig, setMatchConfig] = useState<ChessMatchConfig | null>(null);
+  matchConfigRef.current = matchConfig;
   const [draftMode, setDraftMode] = useState<ChessMode>('local');
   const [draftPlayerName, setDraftPlayerName] = useState<string>(() =>
     profile.name.trim().slice(0, 18),
@@ -417,22 +436,103 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
     [isComputerGame, isOnlineGame, playerSide],
   );
 
+  const recordFinishedGame = useCallback(
+    (
+      info: GameOverInfo,
+      nowMs: number,
+      meta?: {
+        config?: ChessMatchConfig;
+        recordId?: string;
+        onlineReason?: string | null;
+        durationMs?: number;
+        playedAt?: number;
+      },
+    ) => {
+      if (savedGameRef.current) return;
+      const cfg = meta?.config ?? matchConfigRef.current;
+      if (!cfg) return;
+      const id =
+        meta?.recordId ??
+        gameRecordIdRef.current ??
+        `${cfg.mode}:${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      gameRecordIdRef.current = id;
+
+      const outcome =
+        info.winner === null
+          ? 'draw'
+          : info.winner === cfg.playerSide
+            ? 'win'
+            : 'loss';
+      const endReason = mapChessEndReason(info.reason, meta?.onlineReason, info.subtitle);
+      const tc = getTimeControl(cfg.timeControlId);
+      const durationMs =
+        meta?.durationMs !== undefined
+          ? Math.max(0, Math.round(meta.durationMs))
+          : gameStartMsRef.current
+            ? Math.max(0, nowMs - gameStartMsRef.current)
+            : 0;
+
+      const saved: SavedChessGame = {
+        id,
+        mode: cfg.mode,
+        outcome,
+        endReason,
+        endDetail: info.subtitle,
+        playerSide: cfg.playerSide,
+        playerName: cfg.playerName,
+        opponentName: cfg.opponentName,
+        ...(tc.initialMs > 0 ? { timeControlLabel: tc.label } : {}),
+        movesSan: gameRef.current.history(),
+        durationMs,
+        playedAt: meta?.playedAt ?? nowMs,
+      };
+      recordChessGame(saved);
+    },
+    [],
+  );
+
   const triggerEndingSequence = useCallback(
-    (info: GameOverInfo, delayResultAudioMs = 0) => {
+    (
+      info: GameOverInfo,
+      delayResultAudioMs = 0,
+      meta?: {
+        config?: ChessMatchConfig;
+        recordId?: string;
+        onlineReason?: string | null;
+        durationMs?: number;
+        playedAt?: number;
+      },
+    ) => {
       clearEndingTimers();
       cancelPendingAi();
       clockFinishedRef.current = true;
       const nowMs = Date.now();
       const settled = commitActiveClockElapsed(nowMs);
       setClockDisplay(settled);
-      setGameDurationMs(gameStartMsRef.current ? Math.max(0, nowMs - gameStartMsRef.current) : 0);
+      setGameDurationMs(
+        meta?.durationMs !== undefined
+          ? Math.max(0, Math.round(meta.durationMs))
+          : gameStartMsRef.current
+            ? Math.max(0, nowMs - gameStartMsRef.current)
+            : 0,
+      );
       setSelectedSquare(null);
       setDragSquare(null);
       setPendingPromotion(null);
       setViewPly(null);
       setResultDismissed(false);
 
-      const variant = getResultVariant(info);
+      recordFinishedGame(info, nowMs, meta);
+
+      const variant = meta?.config
+        ? !info.winner
+          ? 'draw'
+          : meta.config.mode === 'computer' || meta.config.mode === 'online'
+            ? info.winner === meta.config.playerSide
+              ? 'win'
+              : 'loss'
+            : 'win'
+        : getResultVariant(info);
       const playEndSound = () => {
         if (variant === 'win') {
           soundEngine.playVictory();
@@ -464,7 +564,13 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
         setEndingPhase('done');
       }
     },
-    [cancelPendingAi, clearEndingTimers, commitActiveClockElapsed, getResultVariant],
+    [
+      cancelPendingAi,
+      clearEndingTimers,
+      commitActiveClockElapsed,
+      getResultVariant,
+      recordFinishedGame,
+    ],
   );
 
   const resetClockState = useCallback((tcId: TimeControlId) => {
@@ -751,6 +857,8 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
 
       gameRef.current.reset();
       resetClockState(config.timeControlId);
+      gameRecordIdRef.current = `${config.mode}:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      matchConfigRef.current = config;
       setMatchConfig(config);
       setOrientation(config.playerSide === 'w' ? 'white' : 'black');
       setSelectedSquare(null);
@@ -816,8 +924,10 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
         aiLevelId: draftAiLevelId,
         timeControlId: snapshot.timeControlId,
       };
+      matchConfigRef.current = nextConfig;
       setMatchConfig(nextConfig);
 
+      const onlineRecordId = `online:${snapshot.roomCode}:g${snapshot.gameNumber}:${snapshot.startedAt ?? 0}`;
       const isNewOnlineGame = snapshot.gameNumber !== onlineGameNumberRef.current;
       if (isNewOnlineGame) {
         stopAndResetReview();
@@ -825,6 +935,7 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
         clearEndingTimers();
         disposeEngine();
         onlineGameNumberRef.current = snapshot.gameNumber;
+        gameRecordIdRef.current = onlineRecordId;
         onlineLastMoveCountRef.current = 0;
         onlineEndingTriggeredGameRef.current = null;
         onlineLastDropKeyRef.current = null;
@@ -928,15 +1039,21 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
       if (snapshot.gameOver && onlineEndingTriggeredGameRef.current !== snapshot.gameNumber) {
         onlineEndingTriggeredGameRef.current = snapshot.gameNumber;
         const mapped = mapOnlineGameOver(snapshot.gameOver, resolvedWhite, resolvedBlack);
-        setManualGameOver(mapped);
-        setGameDurationMs(
+        const durationMs =
           snapshot.startedAt && snapshot.finishedAt
             ? Math.max(0, snapshot.finishedAt - snapshot.startedAt)
             : snapshot.startedAt
               ? Math.max(0, snapshot.serverNow - snapshot.startedAt)
-              : 0,
-        );
-        triggerEndingSequence(mapped, newCount === prevMoveCount + 1 ? 260 : 0);
+              : 0;
+        setManualGameOver(mapped);
+        setGameDurationMs(durationMs);
+        triggerEndingSequence(mapped, newCount === prevMoveCount + 1 ? 260 : 0, {
+          config: nextConfig,
+          recordId: onlineRecordId,
+          onlineReason: snapshot.gameOver.reason,
+          durationMs,
+          playedAt: snapshot.finishedAt ?? snapshot.serverNow,
+        });
       }
     },
     [
@@ -1069,6 +1186,7 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
 
   // Auto-join invite link (/chess?game=CODE) on mount (never uses Ludo's ?room=)
   useEffect(() => {
+    if (savedGame) return;
     if (onlineAutoJoinedRef.current) return;
     const code = getGameCodeFromUrl();
     if (!code) return;
@@ -1078,7 +1196,7 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
       roomCode: code,
       playerName: profile.name.trim().slice(0, 18) || 'Player',
     });
-  }, [connectToOnlineRoom, profile.name]);
+  }, [connectToOnlineRoom, profile.name, savedGame]);
 
   // Live countdown badge when the online opponent disconnects
   useEffect(() => {
@@ -1250,14 +1368,140 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
     }
   }, []);
 
+  // Open a saved game from Profile > Stats directly into review mode
+  useEffect(() => {
+    if (!savedGame) {
+      loadedSavedGameIdRef.current = null;
+      return;
+    }
+    if (loadedSavedGameIdRef.current === savedGame.id) return;
+    loadedSavedGameIdRef.current = savedGame.id;
+
+    closeOnlineSession(false);
+    stopAndResetReview();
+    clearMoveTimersAndAnimations();
+    clearEndingTimers();
+    disposeEngine();
+
+    const replay = new Chess();
+    for (const san of savedGame.movesSan) {
+      try {
+        replay.move(san);
+      } catch {
+        break;
+      }
+    }
+    gameRef.current = replay;
+    clockFinishedRef.current = true;
+
+    const restoredConfig: ChessMatchConfig = {
+      mode: savedGame.mode,
+      playerName: savedGame.playerName,
+      opponentName: savedGame.opponentName,
+      playerSide: savedGame.playerSide,
+      sideChoice: savedGame.playerSide === 'w' ? 'white' : 'black',
+      faceToFace: false,
+      aiLevelId: draftAiLevelId,
+      timeControlId: 'none',
+    };
+    const resolvedWhite =
+      savedGame.playerSide === 'w' ? savedGame.playerName : savedGame.opponentName;
+    const resolvedBlack =
+      savedGame.playerSide === 'b' ? savedGame.playerName : savedGame.opponentName;
+    const oppSide: Color = savedGame.playerSide === 'w' ? 'b' : 'w';
+    const winner: Color | null =
+      savedGame.outcome === 'draw'
+        ? null
+        : savedGame.outcome === 'win'
+          ? savedGame.playerSide
+          : oppSide;
+    const winnerName = winner === 'w' ? resolvedWhite : winner === 'b' ? resolvedBlack : null;
+    const mappedReason: GameOverInfo['reason'] =
+      savedGame.endReason === 'checkmate'
+        ? 'checkmate'
+        : savedGame.endReason === 'timeout'
+          ? 'timeout'
+          : savedGame.endReason === 'resign' || savedGame.endReason === 'disconnect'
+            ? 'resign'
+            : 'agreement';
+
+    const restoredGameOver: GameOverInfo = winner
+      ? {
+          reason: mappedReason,
+          title: `${winnerName} Wins!`,
+          subtitle:
+            savedGame.endDetail ||
+            (savedGame.endReason === 'disconnect'
+              ? 'Opponent disconnected'
+              : savedGame.endReason === 'timeout'
+                ? 'Won on time'
+                : savedGame.endReason === 'checkmate'
+                  ? 'Checkmate'
+                  : 'Resignation'),
+          winner,
+          ...(savedGame.endReason === 'checkmate'
+            ? { checkmatedColor: winner === 'w' ? 'b' : 'w' }
+            : {}),
+        }
+      : {
+          reason: 'agreement',
+          title: 'Draw',
+          subtitle: savedGame.endDetail || 'Draw',
+          winner: null,
+        };
+
+    matchConfigRef.current = restoredConfig;
+    setMatchConfig(restoredConfig);
+    setOrientation(savedGame.playerSide === 'w' ? 'white' : 'black');
+    setSelectedSquare(null);
+    setDragSquare(null);
+    setPendingPromotion(null);
+    setViewPly(null);
+    setManualGameOver(restoredGameOver);
+    setGameDurationMs(savedGame.durationMs);
+    setEndingPhase('done');
+    setResultDismissed(true);
+    setConfirmBackOpen(false);
+    setConfirmResignOpen(false);
+    setDrawOfferFrom(null);
+    setReviewMode(true);
+    syncFromGame();
+
+    if (replay.history().length > 0) {
+      void runReviewAnalysis();
+    }
+  }, [
+    clearEndingTimers,
+    clearMoveTimersAndAnimations,
+    closeOnlineSession,
+    disposeEngine,
+    draftAiLevelId,
+    runReviewAnalysis,
+    savedGame,
+    stopAndResetReview,
+    syncFromGame,
+  ]);
+
+  const handleExitReview = useCallback(() => {
+    stopAndResetReview();
+    if (savedGameRef.current && onExitSavedReview) {
+      onExitSavedReview();
+    }
+  }, [onExitSavedReview, stopAndResetReview]);
+
   const handleBackToSetupClick = useCallback(() => {
+    if (savedGameRef.current && onExitSavedReview) {
+      stopAndResetReview();
+      onExitSavedReview();
+      return;
+    }
     const hasMoves = gameRef.current.history().length > 0;
     if (hasMoves && !isGameEnded) {
       setConfirmBackOpen(true);
       return;
     }
     returnToSetup();
-  }, [isGameEnded, returnToSetup]);
+  }, [isGameEnded, onExitSavedReview, returnToSetup, stopAndResetReview]);
 
   const verboseHistory = useMemo<Move[]>(() => {
     void version;
@@ -1965,6 +2209,10 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
     );
   }
 
+  if (savedGame && !matchConfig) {
+    return null;
+  }
+
   if (!matchConfig) {
     return (
       <ChessHub
@@ -2087,7 +2335,7 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
         className="absolute top-2.5 left-2.5 sm:top-4 sm:left-4 z-20 h-9 px-2.5 sm:px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
       >
         <ArrowLeft className="w-4 h-4 shrink-0" />
-        <span>Setup</span>
+        <span>{savedGame ? 'Home' : 'Setup'}</span>
       </button>
 
       {/* Top-right board theme + mute controls */}
@@ -2323,7 +2571,7 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
               onRetryAnalysis={() => {
                 void runReviewAnalysis();
               }}
-              onExitReview={stopAndResetReview}
+              onExitReview={handleExitReview}
             />
           </div>
         ) : (

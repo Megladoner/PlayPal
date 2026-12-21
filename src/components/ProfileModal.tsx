@@ -1,5 +1,14 @@
-import { BarChart3, Check, Upload, User, X } from 'lucide-react';
+import { BarChart3, Check, ChevronRight, Upload, User, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import {
+  formatChessEndReason,
+  formatChessGameDate,
+  formatChessModeLabel,
+  formatChessResultLabel,
+  loadChessStats,
+  type ChessStatsStore,
+  type SavedChessGame,
+} from '../chess/chessStats';
 import {
   getLudoTotalPlayed,
   PRESET_AVATARS,
@@ -17,6 +26,7 @@ interface ProfileModalProps {
   pendingRoomCode?: string | null;
   onSave: (input: ProfileInput) => void;
   onClose?: () => void;
+  onOpenSavedChessGame?: (game: SavedChessGame) => void;
 }
 
 export function ProfileModal({
@@ -25,6 +35,7 @@ export function ProfileModal({
   pendingRoomCode = null,
   onSave,
   onClose,
+  onOpenSavedChessGame,
 }: ProfileModalProps) {
   const isOnboarding = mode === 'onboarding';
   const [activeTab, setActiveTab] = useState<'profile' | 'stats'>('profile');
@@ -37,7 +48,13 @@ export function ProfileModal({
   const [error, setError] = useState<string>('');
   const [uploading, setUploading] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [chessStats, setChessStats] = useState<ChessStatsStore>(() => loadChessStats());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (isOnboarding || activeTab !== 'stats') return;
+    setChessStats(loadChessStats());
+  }, [activeTab, isOnboarding]);
 
   useEffect(() => {
     if (isOnboarding || !onClose) return;
@@ -334,6 +351,120 @@ export function ProfileModal({
                   <div className="text-[10px] text-blue-200/80">Sixes</div>
                 </div>
               </div>
+            </div>
+
+            {/* Chess Tracker */}
+            <div
+              className="rounded-2xl bg-[#052654] border border-amber-400/50 p-4 flex flex-col gap-3"
+              data-testid="chess-stats-card"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-display text-lg font-bold text-white">Chess</div>
+                <div className="text-xs font-bold text-amber-300 tabular-nums" data-testid="stat-chess-played">
+                  {chessStats.totals.played} Played
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
+                  <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-chess-ai">
+                    {chessStats.totals.computer}
+                  </div>
+                  <div className="text-[11px] font-medium text-blue-200/85">Vs AI</div>
+                </div>
+                <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
+                  <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-chess-rooms">
+                    {chessStats.totals.online}
+                  </div>
+                  <div className="text-[11px] font-medium text-blue-200/85">Rooms</div>
+                </div>
+                <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
+                  <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-chess-local">
+                    {chessStats.totals.local}
+                  </div>
+                  <div className="text-[11px] font-medium text-blue-200/85">Local</div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 pt-1 border-t border-white/10 text-center">
+                <div>
+                  <div className="text-sm font-bold text-emerald-300 tabular-nums" data-testid="stat-chess-wins">
+                    {chessStats.totals.wins}
+                  </div>
+                  <div className="text-[10px] text-blue-200/80">Wins</div>
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-rose-300 tabular-nums" data-testid="stat-chess-losses">
+                    {chessStats.totals.losses}
+                  </div>
+                  <div className="text-[10px] text-blue-200/80">Losses</div>
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-amber-300 tabular-nums" data-testid="stat-chess-draws">
+                    {chessStats.totals.draws}
+                  </div>
+                  <div className="text-[10px] text-blue-200/80">Draws</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Recent Chess Games */}
+            <div className="rounded-2xl bg-[#052654] border border-white/15 p-3.5 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-display text-sm font-bold text-white">Recent games</div>
+                <div className="text-[11px] font-medium text-blue-200/75 tabular-nums">
+                  {chessStats.recentGames.length}
+                </div>
+              </div>
+
+              {chessStats.recentGames.length === 0 ? (
+                <div className="py-3 text-center text-xs text-blue-200/70">
+                  No finished chess games yet.
+                </div>
+              ) : (
+                <div className="flex flex-col gap-1.5" data-testid="chess-recent-games">
+                  {chessStats.recentGames.map((game) => {
+                    const resultColor =
+                      game.outcome === 'win'
+                        ? 'text-emerald-300'
+                        : game.outcome === 'loss'
+                          ? 'text-rose-300'
+                          : 'text-amber-300';
+                    const isClickable = Boolean(onOpenSavedChessGame);
+                    return (
+                      <button
+                        key={game.id}
+                        type="button"
+                        disabled={!isClickable}
+                        onClick={() => onOpenSavedChessGame?.(game)}
+                        data-testid={`chess-recent-game-${game.id}`}
+                        className="w-full rounded-xl bg-[#083875] hover:bg-[#0b4ca0] disabled:hover:bg-[#083875] border border-white/10 px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-xs font-bold text-white truncate">
+                              vs {game.opponentName}
+                            </span>
+                            <span className="text-[10px] font-semibold text-blue-200/80 shrink-0">
+                              · {formatChessModeLabel(game.mode)}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-blue-200/80">
+                            <span className={`font-bold ${resultColor}`}>
+                              {formatChessResultLabel(game.outcome)}
+                            </span>
+                            <span>· {formatChessEndReason(game.endReason)}</span>
+                            <span>· {formatChessGameDate(game.playedAt)}</span>
+                          </div>
+                        </div>
+                        {isClickable && (
+                          <ChevronRight className="w-4 h-4 text-blue-200/70 shrink-0" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}

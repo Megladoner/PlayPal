@@ -381,3 +381,40 @@ export function formatChessGameDate(playedAt: number): string {
     return new Date(playedAt).toISOString().slice(0, 10);
   }
 }
+
+export function formatChessGameTime(playedAt: number): string {
+  if (!Number.isFinite(playedAt) || playedAt <= 0) return '—';
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(new Date(playedAt));
+  } catch {
+    return new Date(playedAt).toISOString().slice(11, 16);
+  }
+}
+
+export function formatChessGameDateGroup(playedAt: number, nowMs = Date.now()): string {
+  if (!Number.isFinite(playedAt) || playedAt <= 0) return 'Unknown Date';
+  const date = new Date(playedAt);
+  const now = new Date(nowMs);
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000);
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday';
+  return formatChessGameDate(playedAt);
+}
+
+export function formatChessDuration(durationMs: number): string | null {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return null;
+  const totalSeconds = Math.floor(durationMs / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes >= 60) {
+    const hours = Math.floor(minutes / 60);
+    const remMinutes = minutes % 60;
+    return `${hours}h ${remMinutes}m`;
+  }
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+

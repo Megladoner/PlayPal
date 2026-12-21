@@ -6,6 +6,10 @@
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
 
+:root {
+  color-scheme: only light;
+}
+
 @layer base {
   html,
   body,

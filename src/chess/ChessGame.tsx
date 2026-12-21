@@ -443,48 +443,51 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   const bottomColor: Color = orientation === 'white' ? 'w' : 'b';
 
   return (
-    <div className="min-h-screen w-full ludo-arena-bg flex flex-col justify-between overflow-x-hidden">
-      {/* Header with PlayPalLogo as back-to-home button */}
-      <header className="w-full max-w-[560px] mx-auto px-3 pt-2.5 pb-1 flex flex-col items-center gap-2">
-        <button
-          type="button"
-          onClick={onBackHome}
-          aria-label="Back to PlayPal home"
-          className="cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 transition-opacity hover:opacity-90"
-        >
-          <PlayPalLogo size="md" />
-        </button>
-
-        <div
-          data-testid="chess-turn-banner"
-          aria-live="polite"
-          className={`px-3.5 py-1 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-2 max-w-full ${
-            inCheck && !gameOver
-              ? 'bg-rose-600/90 border-rose-200/80 text-white'
-              : 'bg-[#062d61]/90 border-white/15 text-white'
-          }`}
-        >
-          <span
-            className={`inline-block w-2.5 h-2.5 rounded-full border shrink-0 ${
-              activeTurn === 'w'
-                ? 'bg-white border-slate-300'
-                : 'bg-slate-900 border-slate-400'
-            }`}
-            aria-hidden="true"
-          />
-          <span className="truncate">{turnBannerText}</span>
-          <span className="text-blue-200/80 tabular-nums shrink-0">· #{moveNumber}</span>
-        </div>
-      </header>
-
-      {/* Main Arena */}
-      <main className="flex-1 w-full max-w-[560px] mx-auto px-3 py-2 flex flex-col items-center justify-center gap-2.5 sm:gap-3">
-        <div className="w-full max-w-[min(100%,520px,62vh)] flex flex-col gap-2.5 sm:gap-3">
-          {renderPlayerBar(topColor)}
+    <div className="min-h-screen w-full ludo-arena-bg flex flex-col items-center justify-between lg:justify-center overflow-x-hidden px-3 lg:px-6 pt-2.5 pb-2.5 lg:py-4">
+      <div className="w-full max-w-[min(100%,520px,62vh)] lg:max-w-[1260px] flex-1 lg:flex-none flex flex-col justify-between lg:grid lg:grid-cols-[auto_320px] xl:grid-cols-[auto_360px] lg:grid-rows-[1fr_repeat(5,auto)_1fr] lg:items-center lg:justify-center gap-2.5 sm:gap-3 lg:gap-x-8 lg:gap-y-3">
+        {/* Header with PlayPalLogo as back-to-home button */}
+        <header className="w-full flex flex-col items-center gap-2 pb-1 lg:pb-0 lg:col-start-2 lg:row-start-2">
+          <button
+            type="button"
+            onClick={onBackHome}
+            aria-label="Back to PlayPal home"
+            className="cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 transition-opacity hover:opacity-90"
+          >
+            <PlayPalLogo size="md" />
+          </button>
 
           <div
+            data-testid="chess-turn-banner"
+            aria-live="polite"
+            className={`px-3.5 py-1 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-2 max-w-full ${
+              inCheck && !gameOver
+                ? 'bg-rose-600/90 border-rose-200/80 text-white'
+                : 'bg-[#062d61]/90 border-white/15 text-white'
+            }`}
+          >
+            <span
+              className={`inline-block w-2.5 h-2.5 rounded-full border shrink-0 ${
+                activeTurn === 'w'
+                  ? 'bg-white border-slate-300'
+                  : 'bg-slate-900 border-slate-400'
+              }`}
+              aria-hidden="true"
+            />
+            <span className="truncate">{turnBannerText}</span>
+            <span className="text-blue-200/80 tabular-nums shrink-0">· #{moveNumber}</span>
+          </div>
+        </header>
+
+        {/* Top Player Bar (follows Flip board) */}
+        <div className="w-full lg:col-start-2 lg:row-start-3">
+          {renderPlayerBar(topColor)}
+        </div>
+
+        {/* Chessboard */}
+        <main className="w-full lg:col-start-1 lg:row-start-1 lg:row-end-8 flex items-center justify-center">
+          <div
             data-testid="chess-board-container"
-            className="w-full aspect-square rounded-xl overflow-hidden shadow-[0_12px_34px_rgba(4,22,54,0.65)] ring-[3px] ring-amber-400/85 bg-[#052654]"
+            className="w-full lg:w-[min(calc(100vh-64px),calc(100vw-440px),820px)] aspect-square rounded-xl overflow-hidden shadow-[0_12px_34px_rgba(4,22,54,0.65)] ring-[3px] ring-amber-400/85 bg-[#052654]"
           >
             <Chessboard
               options={{
@@ -521,48 +524,51 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
               }}
             />
           </div>
+        </main>
 
+        {/* Bottom Player Bar (follows Flip board) */}
+        <div className="w-full lg:col-start-2 lg:row-start-4">
           {renderPlayerBar(bottomColor)}
-
-          {/* Controls */}
-          <div className="grid grid-cols-3 gap-2 w-full">
-            <button
-              type="button"
-              data-testid="chess-undo-button"
-              onClick={handleUndo}
-              disabled={!canUndo}
-              className="h-10 sm:h-11 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] disabled:opacity-45 disabled:cursor-not-allowed border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer"
-            >
-              <Undo2 className="w-4 h-4 shrink-0" />
-              <span>Undo</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="chess-flip-button"
-              onClick={handleFlipBoard}
-              className="h-10 sm:h-11 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <ArrowLeftRight className="w-4 h-4 shrink-0" />
-              <span>Flip board</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="chess-new-game-button"
-              onClick={handleNewGame}
-              className="h-10 sm:h-11 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <RotateCcw className="w-4 h-4 shrink-0" />
-              <span>New game</span>
-            </button>
-          </div>
         </div>
-      </main>
 
-      <footer className="w-full px-3 pb-2.5 pt-0.5 text-center text-[11px] text-blue-100/80">
-        Pass &amp; Play · Tap or drag pieces to move
-      </footer>
+        {/* Controls */}
+        <div className="grid grid-cols-3 gap-2 w-full lg:col-start-2 lg:row-start-5">
+          <button
+            type="button"
+            data-testid="chess-undo-button"
+            onClick={handleUndo}
+            disabled={!canUndo}
+            className="h-10 sm:h-11 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] disabled:opacity-45 disabled:cursor-not-allowed border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer"
+          >
+            <Undo2 className="w-4 h-4 shrink-0" />
+            <span>Undo</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="chess-flip-button"
+            onClick={handleFlipBoard}
+            className="h-10 sm:h-11 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <ArrowLeftRight className="w-4 h-4 shrink-0" />
+            <span>Flip board</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="chess-new-game-button"
+            onClick={handleNewGame}
+            className="h-10 sm:h-11 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <RotateCcw className="w-4 h-4 shrink-0" />
+            <span>New game</span>
+          </button>
+        </div>
+
+        <footer className="w-full pt-0.5 text-center text-[11px] text-blue-100/80 lg:col-start-2 lg:row-start-6">
+          Pass &amp; Play · Tap or drag pieces to move
+        </footer>
+      </div>
 
       {/* Pawn Promotion Picker */}
       {pendingPromotion && (

@@ -7,6 +7,8 @@ import {
   getChessAiLevel,
   type ChessAiLevelId,
 } from './stockfishEngine';
+import { BoardThemePicker } from './BoardThemePicker';
+import type { BoardThemeId } from './boardThemes';
 import { TIME_CONTROLS, type TimeControlId } from './timeControl';
 
 export type ChessMode = 'local' | 'computer';
@@ -32,6 +34,8 @@ interface ChessHubProps {
   initialFaceToFace: boolean;
   initialAiLevelId: ChessAiLevelId;
   initialTimeControlId: TimeControlId;
+  boardTheme: BoardThemeId;
+  onBoardThemeChange: (themeId: BoardThemeId) => void;
   onStartGame: (config: ChessMatchConfig) => void;
   onBackHome: () => void;
 }
@@ -45,6 +49,8 @@ export function ChessHub({
   initialFaceToFace,
   initialAiLevelId,
   initialTimeControlId,
+  boardTheme,
+  onBoardThemeChange,
   onStartGame,
   onBackHome,
 }: ChessHubProps) {
@@ -346,6 +352,9 @@ export function ChessHub({
                 })}
               </div>
             </div>
+
+            {/* Board Theme Picker */}
+            <BoardThemePicker value={boardTheme} onChange={onBoardThemeChange} />
 
             {/* Face-to-face toggle (Local mode only) */}
             {mode === 'local' && (

@@ -59,6 +59,15 @@ import {
   REVIEW_DEPTH,
   type GameReviewResult,
 } from './reviewAnalysis';
+import { BoardThemeMenuButton } from './BoardThemePicker';
+import {
+  getBoardTheme,
+  getSquareStyleForTheme,
+  isLightChessSquare,
+  loadSavedBoardTheme,
+  saveBoardTheme,
+  type BoardThemeId,
+} from './boardThemes';
 import { ReviewMoveBadgeOverlay } from './ReviewMoveBadge';
 import { ReviewPanel } from './ReviewPanel';
 import {
@@ -85,8 +94,6 @@ interface PendingPromotion {
 
 type EndingPhase = 'none' | 'pulse' | 'tip' | 'done';
 
-const LIGHT_SQUARE_COLOR = '#f0e7d5';
-const DARK_SQUARE_COLOR = '#3a6ea5';
 const AI_MIN_DELAY_MS = 400;
 const ENDING_TIP_DELAY_MS = 640;
 const ENDING_MODAL_DELAY_MS = 1600;
@@ -133,6 +140,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   const [draftFaceToFace, setDraftFaceToFace] = useState<boolean>(() => detectTouchDevice());
   const [draftAiLevelId, setDraftAiLevelId] = useState<ChessAiLevelId>('club');
   const [draftTimeControlId, setDraftTimeControlId] = useState<TimeControlId>('none');
+  const [boardThemeId, setBoardThemeId] = useState<BoardThemeId>(() => loadSavedBoardTheme());
 
   const [fen, setFen] = useState<string>(() => gameRef.current.fen());
   const [version, setVersion] = useState<number>(0);
@@ -168,6 +176,11 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   });
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewResult, setReviewResult] = useState<GameReviewResult | null>(null);
+
+  const handleBoardThemeChange = useCallback((nextThemeId: BoardThemeId) => {
+    setBoardThemeId(nextThemeId);
+    saveBoardTheme(nextThemeId);
+  }, []);
 
   const clearMoveTimersAndAnimations = useCallback(() => {
     for (const id of animTimersRef.current) {
@@ -1287,64 +1300,91 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     );
   }, [checkmatedKingSquare, shouldPulseMatedKing]);
 
+  const boardTheme = getBoardTheme(boardThemeId);
+
   const activeReviewedMove =
-    reviewMode && reviewResult && activePly >= 1
+    reviewMode && !reviewRunning && reviewResult && activePly >= 1
       ? (reviewResult.moves.find((m) => m.ply === activePly) ?? null)
       : null;
 
   const squareStyles = useMemo<Record<string, React.CSSProperties>>(() => {
     const styles: Record<string, React.CSSProperties> = {};
+    const ringBySquare: Record<string, string[]> = {};
+    const fillBySquare: Record<string, string[]> = {};
+
+    const pushRing = (square: string, shadow: string) => {
+      if (!ringBySquare[square]) ringBySquare[square] = [];
+      ringBySquare[square].push(shadow);
+    };
+    const pushFill = (square: string, shadow: string) => {
+      if (!fillBySquare[square]) fillBySquare[square] = [];
+      fillBySquare[square].push(shadow);
+    };
 
     if (displayedLastMove) {
       if (reviewMode && activeReviewedMove) {
         const meta = LABEL_META[activeReviewedMove.label];
-        styles[displayedLastMove.from] = {
-          backgroundColor: meta.squareFromBg,
-        };
-        styles[displayedLastMove.to] = {
-          backgroundColor: meta.squareToBg,
-          boxShadow: `inset 0 0 0 2.5px ${meta.squareRing}`,
-        };
+        pushFill(displayedLastMove.from, `inset 0 0 0 999px ${meta.squareFromBg}`);
+        pushFill(displayedLastMove.to, `inset 0 0 0 999px ${meta.squareToBg}`);
+        pushRing(displayedLastMove.to, `inset 0 0 0 2.5px ${meta.squareRing}`);
       } else {
-        styles[displayedLastMove.from] = {
-          backgroundColor: 'rgba(244, 196, 48, 0.42)',
-        };
-        styles[displayedLastMove.to] = {
-          backgroundColor: 'rgba(244, 196, 48, 0.42)',
-        };
+        pushFill(displayedLastMove.from, `inset 0 0 0 999px ${boardTheme.lastMoveOverlay}`);
+        pushFill(displayedLastMove.to, `inset 0 0 0 999px ${boardTheme.lastMoveOverlay}`);
       }
     }
 
     if (activeHighlightSquare && isPlayerTurn && !isInteractionBlocked) {
-      styles[activeHighlightSquare] = {
-        ...styles[activeHighlightSquare],
-        backgroundColor: 'rgba(253, 224, 71, 0.58)',
-      };
+      if (!fillBySquare[activeHighlightSquare]) fillBySquare[activeHighlightSquare] = [];
+      fillBySquare[activeHighlightSquare].unshift(
+        `inset 0 0 0 999px ${boardTheme.selectedOverlay}`,
+      );
     }
 
     if (displayedCheckedKing) {
+      delete fillBySquare[displayedCheckedKing];
       styles[displayedCheckedKing] = {
         ...styles[displayedCheckedKing],
-        backgroundColor: 'rgba(220, 38, 38, 0.42)',
         backgroundImage:
-          'radial-gradient(circle, rgba(239, 68, 68, 0.94) 0%, rgba(220, 38, 38, 0.72) 52%, rgba(185, 28, 28, 0.25) 100%)',
+          'radial-gradient(circle, rgba(239, 68, 68, 0.94) 0%, rgba(220, 38, 38, 0.78) 52%, rgba(185, 28, 28, 0.32) 100%)',
       };
     }
 
     for (const move of legalMovesForSelected) {
       const isCapture = move.isCapture();
+      const dotGradient = isCapture
+        ? `radial-gradient(circle, transparent 60%, ${boardTheme.legalCaptureRingColor} 62%, ${boardTheme.legalCaptureRingColor} 76%, transparent 78%)`
+        : `radial-gradient(circle, ${boardTheme.legalDotColor} 22%, transparent 24%)`;
+      const grain = isLightChessSquare(move.to)
+        ? boardTheme.lightSquareGrain
+        : boardTheme.darkSquareGrain;
       styles[move.to] = {
         ...styles[move.to],
-        backgroundImage: isCapture
-          ? 'radial-gradient(circle, transparent 60%, rgba(15, 23, 42, 0.4) 62%, rgba(15, 23, 42, 0.4) 76%, transparent 78%)'
-          : 'radial-gradient(circle, rgba(15, 23, 42, 0.36) 22%, transparent 24%)',
+        backgroundImage: grain ? `${dotGradient}, ${grain}` : dotGradient,
       };
+    }
+
+    const allShadowSquares = new Set([
+      ...Object.keys(ringBySquare),
+      ...Object.keys(fillBySquare),
+    ]);
+    for (const square of allShadowSquares) {
+      const shadows = [
+        ...(ringBySquare[square] ?? []),
+        ...(fillBySquare[square] ?? []),
+      ];
+      if (shadows.length > 0) {
+        styles[square] = {
+          ...styles[square],
+          boxShadow: shadows.join(', '),
+        };
+      }
     }
 
     return styles;
   }, [
     activeHighlightSquare,
     activeReviewedMove,
+    boardTheme,
     displayedCheckedKing,
     displayedLastMove,
     isInteractionBlocked,
@@ -1354,9 +1394,11 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   ]);
 
   const reviewEvalScore =
-    reviewMode && reviewResult ? (reviewResult.positionScores[activePly] ?? null) : null;
+    reviewMode && !reviewRunning && reviewResult
+      ? (reviewResult.positionScores[activePly] ?? null)
+      : null;
   const reviewBestArrowUci =
-    reviewMode && reviewResult && activePly >= 1
+    reviewMode && !reviewRunning && reviewResult && activePly >= 1
       ? (reviewResult.bestMoves[activePly - 1] ?? null)
       : null;
   const reviewArrows = useMemo(() => {
@@ -1366,10 +1408,10 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
       {
         startSquare: parsed.from,
         endSquare: parsed.to,
-        color: 'rgba(16, 185, 129, 0.92)',
+        color: boardTheme.bestMoveArrowColor,
       },
     ];
-  }, [reviewBestArrowUci]);
+  }, [boardTheme.bestMoveArrowColor, reviewBestArrowUci]);
 
   if (!matchConfig) {
     return (
@@ -1382,6 +1424,8 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         initialFaceToFace={draftFaceToFace}
         initialAiLevelId={draftAiLevelId}
         initialTimeControlId={draftTimeControlId}
+        boardTheme={boardThemeId}
+        onBoardThemeChange={handleBoardThemeChange}
         onStartGame={handleStartGame}
         onBackHome={onBackHome}
       />
@@ -1461,20 +1505,24 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         <span>Setup</span>
       </button>
 
-      {/* Top-right mute button */}
-      <button
-        type="button"
-        data-testid="chess-mute-button"
-        aria-label={muted ? 'Unmute sound' : 'Mute sound'}
-        onClick={handleToggleMute}
-        className="absolute top-2.5 right-2.5 sm:top-4 sm:right-4 z-20 w-9 h-9 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white flex items-center justify-center shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-      >
-        {muted ? (
-          <VolumeX className="w-4 h-4 text-rose-300" />
-        ) : (
-          <Volume2 className="w-4 h-4 text-emerald-300" />
-        )}
-      </button>
+      {/* Top-right board theme + mute controls */}
+      <div className="absolute top-2.5 right-2.5 sm:top-4 sm:right-4 z-30 flex items-center gap-1.5">
+        <BoardThemeMenuButton value={boardThemeId} onChange={handleBoardThemeChange} />
+
+        <button
+          type="button"
+          data-testid="chess-mute-button"
+          aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+          onClick={handleToggleMute}
+          className="w-9 h-9 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white flex items-center justify-center shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+        >
+          {muted ? (
+            <VolumeX className="w-4 h-4 text-rose-300" />
+          ) : (
+            <Volume2 className="w-4 h-4 text-emerald-300" />
+          )}
+        </button>
+      </div>
 
       <div className="w-full max-w-[min(100%,520px)] lg:max-w-[1280px] flex flex-col justify-start lg:grid lg:grid-cols-[auto_340px] xl:grid-cols-[auto_380px] lg:grid-rows-[1fr_repeat(5,auto)_1fr] lg:items-center lg:justify-center gap-2 sm:gap-2.5 lg:gap-x-8 lg:gap-y-2.5">
         {/* Header: compact on mobile so board + both cards + clocks fit at 360x740 */}
@@ -1566,13 +1614,14 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
             {reviewMode && <EvalBar score={reviewEvalScore} orientation={orientation} />}
             <div
               data-testid="chess-board-container"
-              className={`relative aspect-square rounded-xl shadow-[0_12px_34px_rgba(4,22,54,0.65)] ring-[3px] ring-amber-400/85 bg-[#052654] ${
+              data-board-theme={boardTheme.id}
+              className={`relative aspect-square rounded-xl ${boardTheme.frameClassName} ${
                 reviewMode
                   ? 'flex-1 min-w-0 lg:flex-none lg:w-[min(calc(100vh-56px),calc(100vw-516px),800px)]'
                   : 'w-full lg:w-[min(calc(100vh-56px),calc(100vw-480px),800px)]'
               }`}
             >
-              <div className="w-full h-full rounded-xl overflow-hidden">
+              <div className="w-full h-full rounded-[7px] overflow-hidden">
                 <Chessboard
                   options={{
                     id: 'playpal-chess-board',
@@ -1586,18 +1635,18 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
                     showNotation: true,
                     showAnimations: false,
                     animationDurationInMs: 0,
-                    lightSquareStyle: { backgroundColor: LIGHT_SQUARE_COLOR },
-                    darkSquareStyle: { backgroundColor: DARK_SQUARE_COLOR },
+                    lightSquareStyle: getSquareStyleForTheme(boardTheme, true),
+                    darkSquareStyle: getSquareStyleForTheme(boardTheme, false),
                     lightSquareNotationStyle: {
-                      color: DARK_SQUARE_COLOR,
+                      color: boardTheme.lightNotationColor,
                       fontWeight: 700,
                     },
                     darkSquareNotationStyle: {
-                      color: LIGHT_SQUARE_COLOR,
+                      color: boardTheme.darkNotationColor,
                       fontWeight: 700,
                     },
                     dropSquareStyle: {
-                      boxShadow: 'inset 0 0 0 3px rgba(253, 224, 71, 0.9)',
+                      boxShadow: `inset 0 0 0 3px ${boardTheme.dropRingColor}`,
                     },
                     boardStyle: {
                       width: '100%',

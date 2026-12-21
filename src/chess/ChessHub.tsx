@@ -1,4 +1,4 @@
-import { ArrowLeft, Bot, Link2, Play, RotateCw, Shuffle, Users } from 'lucide-react';
+import { ArrowLeft, Bot, Clock, Link2, Play, RotateCw, Shuffle, Users } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { PlayPalLogo } from '../components/PlayPalLogo';
 import type { UserProfile } from '../profile/profileStore';
@@ -7,6 +7,7 @@ import {
   getChessAiLevel,
   type ChessAiLevelId,
 } from './stockfishEngine';
+import { TIME_CONTROLS, type TimeControlId } from './timeControl';
 
 export type ChessMode = 'local' | 'computer';
 export type SideChoice = 'white' | 'black' | 'random';
@@ -19,6 +20,7 @@ export interface ChessMatchConfig {
   sideChoice: SideChoice;
   faceToFace: boolean;
   aiLevelId: ChessAiLevelId;
+  timeControlId: TimeControlId;
 }
 
 interface ChessHubProps {
@@ -29,6 +31,7 @@ interface ChessHubProps {
   initialSideChoice: SideChoice;
   initialFaceToFace: boolean;
   initialAiLevelId: ChessAiLevelId;
+  initialTimeControlId: TimeControlId;
   onStartGame: (config: ChessMatchConfig) => void;
   onBackHome: () => void;
 }
@@ -41,6 +44,7 @@ export function ChessHub({
   initialSideChoice,
   initialFaceToFace,
   initialAiLevelId,
+  initialTimeControlId,
   onStartGame,
   onBackHome,
 }: ChessHubProps) {
@@ -50,6 +54,7 @@ export function ChessHub({
   const [sideChoice, setSideChoice] = useState<SideChoice>(initialSideChoice);
   const [faceToFace, setFaceToFace] = useState<boolean>(initialFaceToFace);
   const [aiLevelId, setAiLevelId] = useState<ChessAiLevelId>(initialAiLevelId);
+  const [timeControlId, setTimeControlId] = useState<TimeControlId>(initialTimeControlId);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -71,6 +76,7 @@ export function ChessHub({
       sideChoice,
       faceToFace: mode === 'local' ? faceToFace : false,
       aiLevelId,
+      timeControlId,
     });
   };
 
@@ -219,7 +225,7 @@ export function ChessHub({
                   />
                 </div>
 
-                {/* Computer Level Selector */}
+                {/* Computer Level Selector (no rating numbers) */}
                 <div className="flex flex-col gap-1.5">
                   <span className="text-xs font-medium text-blue-100">Level</span>
                   <div
@@ -238,7 +244,7 @@ export function ChessHub({
                           aria-checked={selected}
                           data-testid={`chess-level-${level.id}`}
                           onClick={() => setAiLevelId(level.id)}
-                          className={`min-h-[38px] px-2 py-1 rounded-lg text-xs font-semibold flex flex-col items-center justify-center leading-tight transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                          className={`h-9 px-2 rounded-lg text-xs font-semibold flex items-center justify-center leading-tight transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
                             isGm ? 'col-span-2 sm:col-span-2' : ''
                           } ${
                             selected
@@ -246,16 +252,7 @@ export function ChessHub({
                               : 'text-blue-100 hover:bg-white/10'
                           }`}
                         >
-                          <span>{level.label}</span>
-                          {level.eloLabel && (
-                            <span
-                              className={`text-[10px] tabular-nums ${
-                                selected ? 'text-slate-800' : 'text-blue-200/70'
-                              }`}
-                            >
-                              {level.eloLabel}
-                            </span>
-                          )}
+                          {level.label}
                         </button>
                       );
                     })}
@@ -263,6 +260,43 @@ export function ChessHub({
                 </div>
               </>
             )}
+
+            {/* Time Control Selector (both modes) */}
+            <div className="flex flex-col gap-1.5">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-100">
+                <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                <span>Time control</span>
+              </span>
+              <div
+                className="grid grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#052654]"
+                role="radiogroup"
+                aria-label="Choose time control"
+              >
+                {TIME_CONTROLS.map((tc) => {
+                  const selected = timeControlId === tc.id;
+                  const isNone = tc.id === 'none';
+                  return (
+                    <button
+                      key={tc.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-testid={`chess-time-${tc.id}`}
+                      onClick={() => setTimeControlId(tc.id)}
+                      className={`h-9 px-2 rounded-lg text-xs font-semibold flex items-center justify-center tabular-nums transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 whitespace-nowrap ${
+                        isNone ? 'col-span-2' : ''
+                      } ${
+                        selected
+                          ? 'bg-amber-400 text-slate-950 shadow-sm'
+                          : 'text-blue-100 hover:bg-white/10'
+                      }`}
+                    >
+                      {tc.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             {/* Side Picker */}
             <div className="flex flex-col gap-1.5">

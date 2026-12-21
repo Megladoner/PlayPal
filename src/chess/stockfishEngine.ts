@@ -10,7 +10,6 @@ export type ChessAiLevelId =
 export interface ChessAiLevel {
   id: ChessAiLevelId;
   label: string;
-  eloLabel?: string;
   randomChance: number;
   limitStrength: boolean;
   uciElo?: number;
@@ -22,10 +21,10 @@ export interface ChessAiLevel {
 export const CHESS_AI_LEVELS: ChessAiLevel[] = [
   { id: 'rookie', label: 'Rookie', randomChance: 0.4, limitStrength: false, skillLevel: 0, depth: 1 },
   { id: 'casual', label: 'Casual', randomChance: 0.15, limitStrength: false, skillLevel: 0, depth: 3 },
-  { id: 'club', label: 'Club', eloLabel: '1400', randomChance: 0, limitStrength: true, uciElo: 1400, movetime: 800 },
-  { id: 'strong', label: 'Strong', eloLabel: '1800', randomChance: 0, limitStrength: true, uciElo: 1800, movetime: 800 },
-  { id: 'expert', label: 'Expert', eloLabel: '2200', randomChance: 0, limitStrength: true, uciElo: 2200, movetime: 800 },
-  { id: 'master', label: 'Master', eloLabel: '2600', randomChance: 0, limitStrength: true, uciElo: 2600, movetime: 800 },
+  { id: 'club', label: 'Club', randomChance: 0, limitStrength: true, uciElo: 1400, movetime: 800 },
+  { id: 'strong', label: 'Strong', randomChance: 0, limitStrength: true, uciElo: 1800, movetime: 800 },
+  { id: 'expert', label: 'Expert', randomChance: 0, limitStrength: true, uciElo: 2200, movetime: 800 },
+  { id: 'master', label: 'Master', randomChance: 0, limitStrength: true, uciElo: 2600, movetime: 800 },
   { id: 'grandmaster', label: 'Grandmaster', randomChance: 0, limitStrength: false, skillLevel: 20, movetime: 2000 },
 ];
 
@@ -216,7 +215,11 @@ export class StockfishClient {
     }
   }
 
-  public async findBestMove(fen: string, level: ChessAiLevel): Promise<string | null> {
+  public async findBestMove(
+    fen: string,
+    level: ChessAiLevel,
+    maxMovetimeMs?: number,
+  ): Promise<string | null> {
     const mySearchId = ++this.searchCounter;
 
     // Cancel any in-flight search before initializing/running the next one
@@ -270,9 +273,18 @@ export class StockfishClient {
 
       this.worker.postMessage(`position fen ${fen}`);
       if (typeof level.depth === 'number') {
-        this.worker.postMessage(`go depth ${level.depth}`);
+        if (typeof maxMovetimeMs === 'number' && maxMovetimeMs < 500) {
+          this.worker.postMessage(`go movetime ${Math.max(50, Math.floor(maxMovetimeMs))}`);
+        } else {
+          this.worker.postMessage(`go depth ${level.depth}`);
+        }
       } else {
-        this.worker.postMessage(`go movetime ${level.movetime ?? 800}`);
+        const baseMovetime = level.movetime ?? 800;
+        const movetime =
+          typeof maxMovetimeMs === 'number'
+            ? Math.max(50, Math.min(baseMovetime, Math.floor(maxMovetimeMs)))
+            : baseMovetime;
+        this.worker.postMessage(`go movetime ${movetime}`);
       }
     });
   }

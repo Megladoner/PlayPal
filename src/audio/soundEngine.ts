@@ -348,6 +348,37 @@ class LudoSoundEngine {
     this.playTone(ctx, 'sine', 640, now, 0.055, 0.06);
   }
 
+  public playChessMove(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.scheduleDieKnock(ctx, ctx.currentTime, 0.18, 520);
+  }
+
+  public playChessCapture(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.scheduleDieKnock(ctx, now, 0.28, 390);
+    this.scheduleDieKnock(ctx, now + 0.025, 0.16, 760);
+  }
+
+  public playChessCheck(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.playTone(ctx, 'triangle', 659.25, now, 0.12, 0.13);
+    this.playTone(ctx, 'triangle', 880, now + 0.07, 0.18, 0.12);
+  }
+
+  public playChessLoss(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.playTone(ctx, 'triangle', 392, now, 0.24, 0.12);
+    this.playTone(ctx, 'triangle', 329.63, now + 0.16, 0.26, 0.12);
+    this.playTone(ctx, 'sine', 261.63, now + 0.34, 0.55, 0.12);
+  }
+
   private playTone(
     ctx: AudioContext,
     type: OscillatorType,

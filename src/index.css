@@ -265,6 +265,65 @@
   animation: burst-ring-expand 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes chess-king-pulse {
+  0%, 100% {
+    box-shadow: inset 0 0 0 3px rgba(254, 202, 202, 0.95), inset 0 0 20px rgba(239, 68, 68, 0.85);
+  }
+  50% {
+    box-shadow: inset 0 0 0 5px rgba(255, 255, 255, 1), inset 0 0 30px rgba(220, 38, 38, 1);
+  }
+}
+
+.chess-king-pulse {
+  animation: chess-king-pulse 0.5s ease-in-out infinite;
+}
+
+@keyframes chess-king-tip {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(90deg);
+  }
+}
+
+@keyframes chess-king-tip-flipped {
+  0% {
+    transform: rotate(180deg);
+  }
+  100% {
+    transform: rotate(270deg);
+  }
+}
+
+.chess-king-tip {
+  transform-origin: center 72%;
+  animation: chess-king-tip 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.chess-king-tip-flipped {
+  transform-origin: center 28%;
+  animation: chess-king-tip-flipped 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes chess-confetti-fall {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(0deg);
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--confetti-dx, 20px), 105vh, 0) rotate(var(--confetti-rot, 540deg));
+    opacity: 0;
+  }
+}
+
+.chess-confetti-piece {
+  animation: chess-confetti-fall var(--confetti-dur, 2.8s) cubic-bezier(0.25, 0.46, 0.45, 0.94) var(--confetti-delay, 0s) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .dice-cube-rolling,
   .token-pulse-ring,
@@ -274,10 +333,22 @@
   .dice-ready-ring,
   .chat-bubble-pop,
   .board-capture-shake,
-  .burst-ring-once {
+  .burst-ring-once,
+  .chess-king-pulse,
+  .chess-king-tip,
+  .chess-king-tip-flipped,
+  .chess-confetti-piece {
     animation: none !important;
   }
-  .burst-ring-once {
+  .burst-ring-once,
+  .chess-confetti-piece {
     opacity: 0;
   }
+  .chess-king-tip {
+    transform: rotate(90deg);
+  }
+  .chess-king-tip-flipped {
+    transform: rotate(270deg);
+  }
 }
+

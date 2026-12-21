@@ -1,30 +1,62 @@
-import { Chess, type Color, type Move, type PieceSymbol, type Square } from 'chess.js';
+import { Chess, type Color, type Move, type Square } from 'chess.js';
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowLeftRight,
-  Crown,
-  Home,
-  Loader2,
+  Flag,
+  Handshake,
   RotateCcw,
+  Trophy,
   Undo2,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Chessboard, defaultPieces, type PieceRenderObject } from 'react-chessboard';
+import {
+  Chessboard,
+  defaultPieces,
+  type PieceRenderObject,
+  type SquareRenderer,
+} from 'react-chessboard';
+import { soundEngine } from '../audio/soundEngine';
 import { PlayPalLogo } from '../components/PlayPalLogo';
-import { PlayerAvatar } from '../components/PlayerAvatar';
 import type { UserProfile } from '../profile/profileStore';
+import {
+  ConfirmLeaveModal,
+  ConfirmResignModal,
+  DrawOfferModal,
+  PromotionModal,
+} from './ChessDialogs';
 import {
   ChessHub,
   type ChessMatchConfig,
   type ChessMode,
   type SideChoice,
 } from './ChessHub';
+import { ChessPlayerCard } from './ChessPlayerCard';
+import { ChessResultModal, type ResultVariant } from './ChessResultModal';
+import {
+  buildHistorySnapshot,
+  computeCapturedAndMaterial,
+  getGameOverInfo,
+  getLastMoveFromHistory,
+  hasOnlyKing,
+  parseUciMove,
+  type GameOverInfo,
+  type LastMove,
+  type PromotionPiece,
+} from './chessUtils';
+import { MoveList } from './MoveList';
 import {
   getChessAiLevel,
   StockfishClient,
   type ChessAiLevelId,
 } from './stockfishEngine';
+import {
+  computeAiMovetimeCapMs,
+  getTimeControl,
+  type TimeControlId,
+} from './timeControl';
 
 interface ChessGameProps {
   profile: UserProfile;
@@ -37,38 +69,13 @@ interface PendingPromotion {
   color: Color;
 }
 
-interface LastMove {
-  from: Square;
-  to: Square;
-}
-
-type PromotionPiece = Extract<PieceSymbol, 'q' | 'r' | 'b' | 'n'>;
-
-type GameOverReason =
-  | 'checkmate'
-  | 'stalemate'
-  | 'threefold'
-  | 'insufficient'
-  | 'fifty-move'
-  | 'draw';
-
-interface GameOverInfo {
-  reason: GameOverReason;
-  title: string;
-  subtitle: string;
-  winner: Color | null;
-}
-
-const PROMOTION_OPTIONS: Array<{ symbol: PromotionPiece; label: string }> = [
-  { symbol: 'q', label: 'Queen' },
-  { symbol: 'r', label: 'Rook' },
-  { symbol: 'b', label: 'Bishop' },
-  { symbol: 'n', label: 'Knight' },
-];
+type EndingPhase = 'none' | 'pulse' | 'tip' | 'done';
 
 const LIGHT_SQUARE_COLOR = '#f0e7d5';
 const DARK_SQUARE_COLOR = '#3a6ea5';
 const AI_MIN_DELAY_MS = 400;
+const ENDING_TIP_DELAY_MS = 520;
+const ENDING_MODAL_DELAY_MS = 1500;
 
 function detectTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -79,86 +86,11 @@ function detectTouchDevice(): boolean {
   return false;
 }
 
-function getGameOverInfo(game: Chess, whiteName: string, blackName: string): GameOverInfo | null {
-  if (!game.isGameOver()) return null;
-
-  if (game.isCheckmate()) {
-    const winner: Color = game.turn() === 'w' ? 'b' : 'w';
-    const winnerName = winner === 'w' ? whiteName : blackName;
-    return {
-      reason: 'checkmate',
-      title: `${winnerName} Wins!`,
-      subtitle: 'Checkmate',
-      winner,
-    };
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
   }
-
-  if (game.isStalemate()) {
-    return {
-      reason: 'stalemate',
-      title: 'Draw',
-      subtitle: 'Stalemate',
-      winner: null,
-    };
-  }
-
-  if (game.isThreefoldRepetition()) {
-    return {
-      reason: 'threefold',
-      title: 'Draw',
-      subtitle: 'Threefold repetition',
-      winner: null,
-    };
-  }
-
-  if (game.isInsufficientMaterial()) {
-    return {
-      reason: 'insufficient',
-      title: 'Draw',
-      subtitle: 'Insufficient material',
-      winner: null,
-    };
-  }
-
-  if (game.isDrawByFiftyMoves()) {
-    return {
-      reason: 'fifty-move',
-      title: 'Draw',
-      subtitle: '50-move rule',
-      winner: null,
-    };
-  }
-
-  if (game.isDraw()) {
-    return {
-      reason: 'draw',
-      title: 'Draw',
-      subtitle: 'Drawn position',
-      winner: null,
-    };
-  }
-
-  return null;
-}
-
-function getLastMoveFromHistory(game: Chess): LastMove | null {
-  const history = game.history({ verbose: true });
-  const latest = history[history.length - 1];
-  return latest ? { from: latest.from, to: latest.to } : null;
-}
-
-function parseUciMove(uci: string): {
-  from: Square;
-  to: Square;
-  promotion?: PromotionPiece;
-} | null {
-  const match = uci.trim().match(/^([a-h][1-8])([a-h][1-8])([qrbn])?$/i);
-  if (!match) return null;
-  return {
-    from: match[1].toLowerCase() as Square,
-    to: match[2].toLowerCase() as Square,
-    promotion: match[3] ? (match[3].toLowerCase() as PromotionPiece) : undefined,
-  };
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 export function ChessGame({ profile, onBackHome }: ChessGameProps) {
@@ -166,6 +98,13 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   const engineRef = useRef<StockfishClient | null>(null);
   const aiTokenRef = useRef<number>(0);
   const aiDelayTimerRef = useRef<number | null>(null);
+  const endingTimersRef = useRef<number[]>([]);
+  const gameStartMsRef = useRef<number | null>(null);
+
+  // Clock timing refs (timestamp-based so tab backgrounding stays exact)
+  const clockBaseRef = useRef<{ w: number; b: number }>({ w: 0, b: 0 });
+  const clockTurnStartRef = useRef<{ color: Color; atMs: number } | null>(null);
+  const clockFinishedRef = useRef<boolean>(false);
 
   const [matchConfig, setMatchConfig] = useState<ChessMatchConfig | null>(null);
   const [draftMode, setDraftMode] = useState<ChessMode>('local');
@@ -176,6 +115,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   const [draftSideChoice, setDraftSideChoice] = useState<SideChoice>('white');
   const [draftFaceToFace, setDraftFaceToFace] = useState<boolean>(() => detectTouchDevice());
   const [draftAiLevelId, setDraftAiLevelId] = useState<ChessAiLevelId>('club');
+  const [draftTimeControlId, setDraftTimeControlId] = useState<TimeControlId>('none');
 
   const [fen, setFen] = useState<string>(() => gameRef.current.fen());
   const [version, setVersion] = useState<number>(0);
@@ -183,13 +123,30 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
   const [dragSquare, setDragSquare] = useState<Square | null>(null);
   const [lastMove, setLastMove] = useState<LastMove | null>(null);
-  const [pendingPromotion, setPendingPromotion] = useState<PendingPromotion | null>(null);
-  const [gameOverDismissed, setGameOverDismissed] = useState<boolean>(false);
-  const [confirmBackOpen, setConfirmBackOpen] = useState<boolean>(false);
+  const [viewPly, setViewPly] = useState<number | null>(null);
 
+  const [clockDisplay, setClockDisplay] = useState<{ w: number; b: number }>({ w: 0, b: 0 });
+  const [manualGameOver, setManualGameOver] = useState<GameOverInfo | null>(null);
+  const [gameDurationMs, setGameDurationMs] = useState<number>(0);
+  const [endingPhase, setEndingPhase] = useState<EndingPhase>('none');
+  const [resultDismissed, setResultDismissed] = useState<boolean>(false);
+
+  const [pendingPromotion, setPendingPromotion] = useState<PendingPromotion | null>(null);
+  const [confirmBackOpen, setConfirmBackOpen] = useState<boolean>(false);
+  const [confirmResignOpen, setConfirmResignOpen] = useState<boolean>(false);
+  const [drawOfferFrom, setDrawOfferFrom] = useState<Color | null>(null);
+
+  const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
   const [aiThinking, setAiThinking] = useState<boolean>(false);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [aiRetryTick, setAiRetryTick] = useState<number>(0);
+
+  const clearEndingTimers = useCallback(() => {
+    for (const id of endingTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    endingTimersRef.current = [];
+  }, []);
 
   const clearAiDelayTimer = useCallback(() => {
     if (aiDelayTimerRef.current !== null) {
@@ -216,20 +173,131 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
 
   useEffect(() => {
     return () => {
+      clearEndingTimers();
       disposeEngine();
     };
-  }, [disposeEngine]);
+  }, [clearEndingTimers, disposeEngine]);
 
   const isComputerGame = matchConfig?.mode === 'computer';
+  const timeControl = getTimeControl(matchConfig?.timeControlId ?? 'none');
+  const isTimedGame = Boolean(matchConfig && timeControl.initialMs > 0);
   const playerSide: Color = matchConfig?.playerSide ?? 'w';
   const playerName = matchConfig?.playerName ?? (profile.name.trim() || 'Player 1');
   const opponentName = matchConfig?.opponentName ?? 'Player 2';
   const whiteName = playerSide === 'w' ? playerName : opponentName;
   const blackName = playerSide === 'b' ? playerName : opponentName;
-  const isFaceToFaceActive = Boolean(matchConfig && matchConfig.mode === 'local' && matchConfig.faceToFace);
+  const isFaceToFaceActive = Boolean(
+    matchConfig && matchConfig.mode === 'local' && matchConfig.faceToFace,
+  );
 
   const topColor: Color = orientation === 'white' ? 'b' : 'w';
   const bottomColor: Color = orientation === 'white' ? 'w' : 'b';
+
+  const commitActiveClockElapsed = useCallback((nowMs: number): { w: number; b: number } => {
+    const running = clockTurnStartRef.current;
+    if (running) {
+      const elapsed = Math.max(0, nowMs - running.atMs);
+      clockBaseRef.current = {
+        ...clockBaseRef.current,
+        [running.color]: Math.max(0, clockBaseRef.current[running.color] - elapsed),
+      };
+      clockTurnStartRef.current = null;
+    }
+    return clockBaseRef.current;
+  }, []);
+
+  const getLiveClocks = useCallback((nowMs = Date.now()): { w: number; b: number } => {
+    const running = clockTurnStartRef.current;
+    if (!running) return clockBaseRef.current;
+    const elapsed = Math.max(0, nowMs - running.atMs);
+    return {
+      ...clockBaseRef.current,
+      [running.color]: Math.max(0, clockBaseRef.current[running.color] - elapsed),
+    };
+  }, []);
+
+  const boardGameOver = useMemo(() => {
+    void version;
+    return getGameOverInfo(gameRef.current, whiteName, blackName);
+  }, [blackName, version, whiteName]);
+
+  const gameOver = manualGameOver ?? boardGameOver;
+  const isGameEnded = Boolean(gameOver);
+  const isPausedByDialog = confirmBackOpen || confirmResignOpen || drawOfferFrom !== null;
+
+  const getResultVariant = useCallback(
+    (info: GameOverInfo): ResultVariant => {
+      if (!info.winner) return 'draw';
+      if (isComputerGame) {
+        return info.winner === playerSide ? 'win' : 'loss';
+      }
+      return 'win';
+    },
+    [isComputerGame, playerSide],
+  );
+
+  const getResultHeadline = useCallback(
+    (info: GameOverInfo): string => {
+      if (!info.winner) return 'Draw';
+      if (isComputerGame) {
+        return info.winner === playerSide ? 'You Won!' : 'You Lost';
+      }
+      return info.title;
+    },
+    [isComputerGame, playerSide],
+  );
+
+  const triggerEndingSequence = useCallback(
+    (info: GameOverInfo) => {
+      clearEndingTimers();
+      cancelPendingAi();
+      clockFinishedRef.current = true;
+      const nowMs = Date.now();
+      const settled = commitActiveClockElapsed(nowMs);
+      setClockDisplay(settled);
+      setGameDurationMs(gameStartMsRef.current ? Math.max(0, nowMs - gameStartMsRef.current) : 0);
+      setSelectedSquare(null);
+      setDragSquare(null);
+      setPendingPromotion(null);
+      setViewPly(null);
+      setResultDismissed(false);
+
+      const variant = getResultVariant(info);
+      if (variant === 'win') {
+        soundEngine.playVictory();
+      } else if (variant === 'loss') {
+        soundEngine.playChessLoss();
+      }
+
+      if (info.reason === 'checkmate') {
+        if (prefersReducedMotion()) {
+          setEndingPhase('done');
+          return;
+        }
+        setEndingPhase('pulse');
+        const tipTimer = window.setTimeout(() => {
+          setEndingPhase('tip');
+        }, ENDING_TIP_DELAY_MS);
+        const doneTimer = window.setTimeout(() => {
+          setEndingPhase('done');
+        }, ENDING_MODAL_DELAY_MS);
+        endingTimersRef.current = [tipTimer, doneTimer];
+      } else {
+        setEndingPhase('done');
+      }
+    },
+    [cancelPendingAi, clearEndingTimers, commitActiveClockElapsed, getResultVariant],
+  );
+
+  const resetClockState = useCallback((tcId: TimeControlId) => {
+    const tc = getTimeControl(tcId);
+    clockBaseRef.current = { w: tc.initialMs, b: tc.initialMs };
+    clockTurnStartRef.current = null;
+    clockFinishedRef.current = false;
+    gameStartMsRef.current = null;
+    setClockDisplay({ w: tc.initialMs, b: tc.initialMs });
+    setGameDurationMs(0);
+  }, []);
 
   const syncFromGame = useCallback((nextLastMove?: LastMove | null) => {
     const game = gameRef.current;
@@ -238,12 +306,158 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     setVersion((v) => v + 1);
   }, []);
 
-  const handleStartGame = useCallback(
+  const handleAfterMoveApplied = useCallback(
+    (moved: Move) => {
+      const nowMs = Date.now();
+      const current = gameRef.current;
+      const plyCount = current.history().length;
+
+      if (plyCount === 1 && gameStartMsRef.current === null) {
+        gameStartMsRef.current = nowMs;
+      }
+
+      // Jump back to latest position whenever a new move arrives
+      setViewPly(null);
+
+      // Update clocks: start after White's first move, apply increment after move completes
+      if (isTimedGame && !clockFinishedRef.current) {
+        if (plyCount === 1) {
+          // White's first move starts Black's clock (give White increment if Fischer? No, clock hasn't run yet)
+          clockTurnStartRef.current = { color: current.turn(), atMs: nowMs };
+          setClockDisplay({ ...clockBaseRef.current });
+        } else {
+          const settled = commitActiveClockElapsed(nowMs);
+          if (timeControl.incrementMs > 0) {
+            settled[moved.color] += timeControl.incrementMs;
+            clockBaseRef.current = { ...settled };
+          }
+          setClockDisplay({ ...clockBaseRef.current });
+          if (!current.isGameOver()) {
+            clockTurnStartRef.current = { color: current.turn(), atMs: nowMs };
+          }
+        }
+      }
+
+      const overInfo = getGameOverInfo(current, whiteName, blackName);
+      if (overInfo) {
+        triggerEndingSequence(overInfo);
+      } else if (current.isCheck()) {
+        soundEngine.playChessCheck();
+      } else if (moved.captured) {
+        soundEngine.playChessCapture();
+      } else {
+        soundEngine.playChessMove();
+      }
+    },
+    [
+      blackName,
+      commitActiveClockElapsed,
+      isTimedGame,
+      timeControl.incrementMs,
+      triggerEndingSequence,
+      whiteName,
+    ],
+  );
+
+  // Clock ticker + visibility sync (pauses while dialog is open or game ended)
+  useEffect(() => {
+    if (!matchConfig || !isTimedGame || isGameEnded || clockFinishedRef.current) return;
+    const plyCount = gameRef.current.history().length;
+    if (plyCount < 1) return;
+
+    if (isPausedByDialog) {
+      const settled = commitActiveClockElapsed(Date.now());
+      setClockDisplay({ ...settled });
+      return;
+    }
+
+    if (!clockTurnStartRef.current) {
+      clockTurnStartRef.current = { color: gameRef.current.turn(), atMs: Date.now() };
+    }
+
+    const tick = () => {
+      if (clockFinishedRef.current || isPausedByDialog) return;
+      const live = getLiveClocks(Date.now());
+      setClockDisplay(live);
+
+      const flaggedColor: Color | null = live.w <= 0 ? 'w' : live.b <= 0 ? 'b' : null;
+      if (flaggedColor) {
+        const winner: Color = flaggedColor === 'w' ? 'b' : 'w';
+        const isInsufficient = hasOnlyKing(gameRef.current, winner);
+        const info: GameOverInfo = isInsufficient
+          ? {
+              reason: 'timeout-draw',
+              title: 'Draw',
+              subtitle: 'Timeout — insufficient material',
+              winner: null,
+            }
+          : {
+              reason: 'timeout',
+              title: `${winner === 'w' ? whiteName : blackName} Wins!`,
+              subtitle: 'Won on time',
+              winner,
+            };
+        setManualGameOver(info);
+        triggerEndingSequence(info);
+      }
+    };
+
+    tick();
+    const intervalId = window.setInterval(tick, 100);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        tick();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [
+    blackName,
+    commitActiveClockElapsed,
+    getLiveClocks,
+    isGameEnded,
+    isPausedByDialog,
+    isTimedGame,
+    matchConfig,
+    triggerEndingSequence,
+    version,
+    whiteName,
+  ]);
+
+  const startFreshBoard = useCallback(
     (config: ChessMatchConfig) => {
+      clearEndingTimers();
       cancelPendingAi();
       if (config.mode !== 'computer') {
         disposeEngine();
       }
+
+      gameRef.current.reset();
+      resetClockState(config.timeControlId);
+      setMatchConfig(config);
+      setOrientation(config.playerSide === 'w' ? 'white' : 'black');
+      setSelectedSquare(null);
+      setDragSquare(null);
+      setPendingPromotion(null);
+      setViewPly(null);
+      setManualGameOver(null);
+      setEndingPhase('none');
+      setResultDismissed(false);
+      setConfirmBackOpen(false);
+      setConfirmResignOpen(false);
+      setDrawOfferFrom(null);
+      setEngineError(null);
+      syncFromGame(null);
+    },
+    [cancelPendingAi, clearEndingTimers, disposeEngine, resetClockState, syncFromGame],
+  );
+
+  const handleStartGame = useCallback(
+    (config: ChessMatchConfig) => {
+      soundEngine.unlock();
       setDraftMode(config.mode);
       setDraftPlayerName(config.playerName);
       if (config.mode === 'local') {
@@ -252,83 +466,126 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
       }
       setDraftSideChoice(config.sideChoice);
       setDraftAiLevelId(config.aiLevelId);
-      setMatchConfig(config);
-
-      gameRef.current.reset();
-      setOrientation(config.playerSide === 'w' ? 'white' : 'black');
-      setSelectedSquare(null);
-      setDragSquare(null);
-      setPendingPromotion(null);
-      setGameOverDismissed(false);
-      setConfirmBackOpen(false);
-      setEngineError(null);
-      syncFromGame(null);
+      setDraftTimeControlId(config.timeControlId);
+      startFreshBoard(config);
     },
-    [cancelPendingAi, disposeEngine, syncFromGame],
+    [startFreshBoard],
   );
 
+  const handleRematch = useCallback(() => {
+    if (!matchConfig) return;
+    soundEngine.unlock();
+    const swappedSide: Color = matchConfig.playerSide === 'w' ? 'b' : 'w';
+    startFreshBoard({
+      ...matchConfig,
+      playerSide: swappedSide,
+      sideChoice: swappedSide === 'w' ? 'white' : 'black',
+    });
+  }, [matchConfig, startFreshBoard]);
+
+  const handleNewGame = useCallback(() => {
+    if (!matchConfig) return;
+    soundEngine.unlock();
+    startFreshBoard(matchConfig);
+  }, [matchConfig, startFreshBoard]);
+
   const returnToSetup = useCallback(() => {
+    clearEndingTimers();
     disposeEngine();
+    clockTurnStartRef.current = null;
+    clockFinishedRef.current = false;
     setConfirmBackOpen(false);
+    setConfirmResignOpen(false);
+    setDrawOfferFrom(null);
     setPendingPromotion(null);
     setSelectedSquare(null);
     setDragSquare(null);
-    setGameOverDismissed(false);
+    setViewPly(null);
+    setManualGameOver(null);
+    setEndingPhase('none');
+    setResultDismissed(false);
     setMatchConfig(null);
-  }, [disposeEngine]);
+  }, [clearEndingTimers, disposeEngine]);
 
   const handleBackToSetupClick = useCallback(() => {
     const hasMoves = gameRef.current.history().length > 0;
-    const isOver = gameRef.current.isGameOver();
-    if (hasMoves && !isOver) {
+    if (hasMoves && !isGameEnded) {
       setConfirmBackOpen(true);
       return;
     }
     returnToSetup();
-  }, [returnToSetup]);
+  }, [isGameEnded, returnToSetup]);
+
+  const verboseHistory = useMemo<Move[]>(() => {
+    void version;
+    return gameRef.current.history({ verbose: true });
+  }, [version]);
+
+  const sanHistory = useMemo<string[]>(
+    () => verboseHistory.map((m) => m.san),
+    [verboseHistory],
+  );
+
+  const historyLength = verboseHistory.length;
+  const isReviewingHistory = viewPly !== null && viewPly < historyLength;
+  const activePly = isReviewingHistory ? viewPly : historyLength;
 
   const game = gameRef.current;
   const activeTurn = game.turn();
-  const inCheck = game.isCheck();
-  const historyLength = useMemo(() => {
-    void version;
-    return gameRef.current.history().length;
-  }, [version]);
-
   const isPlayerTurn = !isComputerGame || activeTurn === playerSide;
+  const isInteractionBlocked =
+    isGameEnded || isReviewingHistory || isPausedByDialog || Boolean(pendingPromotion);
 
-  const gameOver = useMemo(() => {
+  const canUndo =
+    !isTimedGame &&
+    !isGameEnded &&
+    !isPausedByDialog &&
+    (isComputerGame
+      ? activeTurn === playerSide
+        ? historyLength >= 2
+        : historyLength >= 1
+      : historyLength > 0);
+
+  const liveCaptured = useMemo<ReturnType<typeof computeCapturedAndMaterial>>(() => {
     void version;
-    return getGameOverInfo(gameRef.current, whiteName, blackName);
-  }, [blackName, version, whiteName]);
+    return computeCapturedAndMaterial(gameRef.current.board(), verboseHistory);
+  }, [verboseHistory, version]);
 
-  const canUndo = isComputerGame
-    ? activeTurn === playerSide
-      ? historyLength >= 2
-      : historyLength >= 1
-    : historyLength > 0;
+  const reviewedSnapshot = useMemo(() => {
+    if (!isReviewingHistory) return null;
+    return buildHistorySnapshot(verboseHistory, activePly);
+  }, [activePly, isReviewingHistory, verboseHistory]);
 
-  const moveNumber = useMemo(() => {
-    void version;
-    return gameRef.current.moveNumber();
-  }, [version]);
-
-  const checkedKingSquare = useMemo<Square | null>(() => {
+  const liveCheckedKingSquare = useMemo<Square | null>(() => {
     void version;
     if (!gameRef.current.isCheck()) return null;
-    const kings = gameRef.current.findPiece({ type: 'k', color: gameRef.current.turn() });
-    return kings[0] ?? null;
+    return gameRef.current.findPiece({ type: 'k', color: gameRef.current.turn() })[0] ?? null;
   }, [version]);
+
+  const checkmatedKingSquare = useMemo<Square | null>(() => {
+    void version;
+    if (!gameOver?.checkmatedColor) return null;
+    return (
+      gameRef.current.findPiece({ type: 'k', color: gameOver.checkmatedColor })[0] ?? null
+    );
+  }, [gameOver?.checkmatedColor, version]);
+
+  const displayedFen = reviewedSnapshot ? reviewedSnapshot.fen : fen;
+  const displayedLastMove = reviewedSnapshot ? reviewedSnapshot.lastMove : lastMove;
+  const displayedCheckedKing = reviewedSnapshot
+    ? reviewedSnapshot.checkedKingSquare
+    : liveCheckedKingSquare;
+  const displayedCaptured = reviewedSnapshot ? reviewedSnapshot.captured : liveCaptured;
 
   // Computer move orchestration (only loads Stockfish when a computer game starts)
   useEffect(() => {
     if (!matchConfig || matchConfig.mode !== 'computer') return;
-    const current = gameRef.current;
-    if (current.isGameOver()) {
+    if (isGameEnded || isPausedByDialog) {
       setAiThinking(false);
       return;
     }
-    if (current.turn() === matchConfig.playerSide) {
+    const current = gameRef.current;
+    if (current.isGameOver() || current.turn() === matchConfig.playerSide) {
       setAiThinking(false);
       return;
     }
@@ -352,7 +609,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
       promotion?: PromotionPiece;
     }) => {
       if (myToken !== aiTokenRef.current) return;
-      if (gameRef.current.fen() !== requestedFen || gameRef.current.isGameOver()) {
+      if (gameRef.current.fen() !== requestedFen || gameRef.current.isGameOver() || clockFinishedRef.current) {
         setAiThinking(false);
         return;
       }
@@ -361,9 +618,9 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         setSelectedSquare(null);
         setDragSquare(null);
         setPendingPromotion(null);
-        setGameOverDismissed(false);
         setAiThinking(false);
         syncFromGame({ from: moved.from, to: moved.to });
+        handleAfterMoveApplied(moved);
       } catch {
         setAiThinking(false);
         setEngineError('The computer returned an invalid move.');
@@ -377,6 +634,11 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
           return;
         }
 
+        const aiColor = current.turn();
+        const aiRemainingMs = isTimedGame ? getLiveClocks(Date.now())[aiColor] : undefined;
+        const maxMovetimeCap =
+          typeof aiRemainingMs === 'number' ? computeAiMovetimeCapMs(aiRemainingMs) : undefined;
+
         let chosen: { from: Square; to: Square; promotion?: PromotionPiece } | null = null;
         if (level.randomChance > 0 && Math.random() < level.randomChance) {
           const legal = gameRef.current.moves({ verbose: true });
@@ -389,7 +651,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
             };
           }
         } else {
-          const bestUci = await engine.findBestMove(requestedFen, level);
+          const bestUci = await engine.findBestMove(requestedFen, level, maxMovetimeCap);
           if (myToken !== aiTokenRef.current || gameRef.current.fen() !== requestedFen) {
             return;
           }
@@ -408,8 +670,14 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
           return;
         }
 
+        const latestAiRemaining = isTimedGame ? getLiveClocks(Date.now())[aiColor] : undefined;
+        const effectiveMinDelay =
+          typeof latestAiRemaining === 'number'
+            ? Math.min(AI_MIN_DELAY_MS, Math.max(0, Math.floor(latestAiRemaining * 0.25)))
+            : AI_MIN_DELAY_MS;
+
         const elapsed = Date.now() - startedAt;
-        const waitMs = Math.max(0, AI_MIN_DELAY_MS - elapsed);
+        const waitMs = Math.max(0, effectiveMinDelay - elapsed);
         if (waitMs > 0) {
           aiDelayTimerRef.current = window.setTimeout(() => {
             aiDelayTimerRef.current = null;
@@ -433,7 +701,18 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         engine.cancelSearch();
       }
     };
-  }, [aiRetryTick, clearAiDelayTimer, matchConfig, syncFromGame, version]);
+  }, [
+    aiRetryTick,
+    clearAiDelayTimer,
+    getLiveClocks,
+    handleAfterMoveApplied,
+    isGameEnded,
+    isPausedByDialog,
+    isTimedGame,
+    matchConfig,
+    syncFromGame,
+    version,
+  ]);
 
   const handleRetryEngine = useCallback(() => {
     disposeEngine();
@@ -445,12 +724,13 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
 
   const legalMovesForSelected = useMemo<Move[]>(() => {
     void version;
-    if (!activeHighlightSquare || !isPlayerTurn) return [];
+    if (!activeHighlightSquare || !isPlayerTurn || isInteractionBlocked) return [];
     return gameRef.current.moves({ square: activeHighlightSquare, verbose: true });
-  }, [activeHighlightSquare, isPlayerTurn, version]);
+  }, [activeHighlightSquare, isInteractionBlocked, isPlayerTurn, version]);
 
   const tryCommitMove = useCallback(
     (from: Square, to: Square, promotion?: PromotionPiece): boolean => {
+      soundEngine.unlock();
       try {
         const moved = gameRef.current.move(
           promotion ? { from, to, promotion } : { from, to },
@@ -458,27 +738,25 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         setSelectedSquare(null);
         setDragSquare(null);
         setPendingPromotion(null);
-        setGameOverDismissed(false);
         syncFromGame({ from: moved.from, to: moved.to });
+        handleAfterMoveApplied(moved);
         return true;
       } catch {
         return false;
       }
     },
-    [syncFromGame],
+    [handleAfterMoveApplied, syncFromGame],
   );
 
   const attemptMoveOrPromptPromotion = useCallback(
     (from: Square, to: Square): boolean => {
       const current = gameRef.current;
-      if (current.isGameOver()) return false;
+      if (isGameEnded || isReviewingHistory || current.isGameOver()) return false;
       if (isComputerGame && current.turn() !== playerSide) return false;
 
       const legal = current.moves({ square: from, verbose: true });
       const matching = legal.filter((m) => m.to === to);
-      if (matching.length === 0) {
-        return false;
-      }
+      if (matching.length === 0) return false;
 
       if (matching.some((m) => m.isPromotion())) {
         setSelectedSquare(null);
@@ -488,14 +766,14 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
 
       return tryCommitMove(from, to);
     },
-    [isComputerGame, playerSide, tryCommitMove],
+    [isComputerGame, isGameEnded, isReviewingHistory, playerSide, tryCommitMove],
   );
 
   const handleSquareClick = useCallback(
     ({ square }: { square: string }) => {
       const sq = square as Square;
       const current = gameRef.current;
-      if (current.isGameOver() || pendingPromotion || confirmBackOpen) return;
+      if (isInteractionBlocked || current.isGameOver()) return;
       if (isComputerGame && current.turn() !== playerSide) return;
 
       if (selectedSquare === sq) {
@@ -520,7 +798,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         setSelectedSquare(null);
       }
     },
-    [attemptMoveOrPromptPromotion, confirmBackOpen, isComputerGame, pendingPromotion, playerSide, selectedSquare],
+    [attemptMoveOrPromptPromotion, isComputerGame, isInteractionBlocked, playerSide, selectedSquare],
   );
 
   const handlePieceDrop = useCallback(
@@ -532,29 +810,28 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
       targetSquare: string | null;
     }): boolean => {
       setDragSquare(null);
-      if (!targetSquare || pendingPromotion || confirmBackOpen) return false;
+      if (!targetSquare || isInteractionBlocked) return false;
       if (isComputerGame && gameRef.current.turn() !== playerSide) return false;
       const from = sourceSquare as Square;
       const to = targetSquare as Square;
       if (from === to) return false;
       return attemptMoveOrPromptPromotion(from, to);
     },
-    [attemptMoveOrPromptPromotion, confirmBackOpen, isComputerGame, pendingPromotion, playerSide],
+    [attemptMoveOrPromptPromotion, isComputerGame, isInteractionBlocked, playerSide],
   );
 
   const handleCanDragPiece = useCallback(
     ({ piece }: { piece: { pieceType: string } }): boolean => {
-      if (pendingPromotion || confirmBackOpen || gameRef.current.isGameOver()) return false;
+      if (isInteractionBlocked || gameRef.current.isGameOver()) return false;
       if (isComputerGame && gameRef.current.turn() !== playerSide) return false;
-      const pieceColor = piece.pieceType[0];
-      return pieceColor === gameRef.current.turn();
+      return piece.pieceType[0] === gameRef.current.turn();
     },
-    [confirmBackOpen, isComputerGame, pendingPromotion, playerSide],
+    [isComputerGame, isInteractionBlocked, playerSide],
   );
 
   const handlePieceDrag = useCallback(
     ({ square }: { square: string | null }) => {
-      if (!square || pendingPromotion || confirmBackOpen || gameRef.current.isGameOver()) return;
+      if (!square || isInteractionBlocked || gameRef.current.isGameOver()) return;
       if (isComputerGame && gameRef.current.turn() !== playerSide) return;
       const sq = square as Square;
       const pieceOnSquare = gameRef.current.get(sq);
@@ -562,28 +839,15 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         setDragSquare(sq);
       }
     },
-    [confirmBackOpen, isComputerGame, pendingPromotion, playerSide],
+    [isComputerGame, isInteractionBlocked, playerSide],
   );
 
   const handlePieceDragCancel = useCallback(() => {
     setDragSquare(null);
   }, []);
 
-  const handlePromotionChoice = useCallback(
-    (piece: PromotionPiece) => {
-      if (!pendingPromotion) return;
-      tryCommitMove(pendingPromotion.from, pendingPromotion.to, piece);
-    },
-    [pendingPromotion, tryCommitMove],
-  );
-
-  const handleCancelPromotion = useCallback(() => {
-    setPendingPromotion(null);
-    setSelectedSquare(null);
-    setDragSquare(null);
-  }, []);
-
   const handleUndo = useCallback(() => {
+    if (!canUndo) return;
     cancelPendingAi();
     const current = gameRef.current;
 
@@ -605,66 +869,132 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     setSelectedSquare(null);
     setDragSquare(null);
     setPendingPromotion(null);
-    setGameOverDismissed(false);
+    setViewPly(null);
     syncFromGame();
-  }, [cancelPendingAi, isComputerGame, playerSide, syncFromGame]);
+  }, [canUndo, cancelPendingAi, isComputerGame, playerSide, syncFromGame]);
 
-  const handleNewGame = useCallback(() => {
-    cancelPendingAi();
-    gameRef.current.reset();
-    setSelectedSquare(null);
-    setDragSquare(null);
-    setPendingPromotion(null);
-    setGameOverDismissed(false);
-    setConfirmBackOpen(false);
-    syncFromGame(null);
-  }, [cancelPendingAi, syncFromGame]);
+  const handleConfirmResign = useCallback(() => {
+    setConfirmResignOpen(false);
+    const resigningColor: Color = isComputerGame ? playerSide : gameRef.current.turn();
+    const winner: Color = resigningColor === 'w' ? 'b' : 'w';
+    const info: GameOverInfo = {
+      reason: 'resign',
+      title: `${winner === 'w' ? whiteName : blackName} Wins!`,
+      subtitle: `${resigningColor === 'w' ? whiteName : blackName} resigned`,
+      winner,
+    };
+    setManualGameOver(info);
+    triggerEndingSequence(info);
+  }, [blackName, isComputerGame, playerSide, triggerEndingSequence, whiteName]);
 
-  const handleFlipBoard = useCallback(() => {
-    setOrientation((prev) => (prev === 'white' ? 'black' : 'white'));
+  const handleAcceptDraw = useCallback(() => {
+    setDrawOfferFrom(null);
+    const info: GameOverInfo = {
+      reason: 'agreement',
+      title: 'Draw',
+      subtitle: 'Draw by agreement',
+      winner: null,
+    };
+    setManualGameOver(info);
+    triggerEndingSequence(info);
+  }, [triggerEndingSequence]);
+
+  const handleSelectPly = useCallback(
+    (ply: number) => {
+      setSelectedSquare(null);
+      setDragSquare(null);
+      setViewPly(ply >= historyLength ? null : ply);
+    },
+    [historyLength],
+  );
+
+  const handleToggleMute = useCallback(() => {
+    setMuted(soundEngine.toggleMute());
   }, []);
 
+  const shouldTipMatedKing = Boolean(
+    !isReviewingHistory &&
+      gameOver?.checkmatedColor &&
+      (endingPhase === 'tip' || endingPhase === 'done'),
+  );
+  const shouldPulseMatedKing = Boolean(
+    !isReviewingHistory &&
+      checkmatedKingSquare &&
+      (endingPhase === 'pulse' || endingPhase === 'tip'),
+  );
+
   const boardPieces = useMemo<PieceRenderObject | undefined>(() => {
-    if (!isFaceToFaceActive) return undefined;
-    const rotated: PieceRenderObject = {};
+    if (!isFaceToFaceActive && !shouldTipMatedKing) return undefined;
+    const result: PieceRenderObject = {};
     for (const [key, renderFn] of Object.entries(defaultPieces)) {
-      const isTopPiece = key[0] === topColor;
-      rotated[key] = isTopPiece
-        ? (props) =>
-            renderFn({
-              ...props,
-              svgStyle: {
-                ...props?.svgStyle,
-                transform: 'rotate(180deg)',
-              },
-            })
-        : renderFn;
+      const pieceColor = key[0] as Color;
+      const isTopPiece = isFaceToFaceActive && pieceColor === topColor;
+      const isMatedKing =
+        shouldTipMatedKing && key === `${gameOver?.checkmatedColor}K`;
+
+      if (isMatedKing) {
+        result[key] = (props) => (
+          <div
+            className={`w-full h-full ${
+              isTopPiece ? 'chess-king-tip-flipped' : 'chess-king-tip'
+            }`}
+          >
+            {renderFn(props)}
+          </div>
+        );
+      } else if (isTopPiece) {
+        result[key] = (props) =>
+          renderFn({
+            ...props,
+            svgStyle: {
+              ...props?.svgStyle,
+              transform: 'rotate(180deg)',
+            },
+          });
+      } else {
+        result[key] = renderFn;
+      }
     }
-    return rotated;
-  }, [isFaceToFaceActive, topColor]);
+    return result;
+  }, [gameOver?.checkmatedColor, isFaceToFaceActive, shouldTipMatedKing, topColor]);
+
+  const squareRenderer = useMemo<SquareRenderer | undefined>(() => {
+    if (!shouldPulseMatedKing || !checkmatedKingSquare) return undefined;
+    return ({ square, children }) => (
+      <div className="relative w-full h-full">
+        {children}
+        {square === checkmatedKingSquare && (
+          <div
+            className="pointer-events-none absolute inset-0 chess-king-pulse"
+            aria-hidden="true"
+          />
+        )}
+      </div>
+    );
+  }, [checkmatedKingSquare, shouldPulseMatedKing]);
 
   const squareStyles = useMemo<Record<string, React.CSSProperties>>(() => {
     const styles: Record<string, React.CSSProperties> = {};
 
-    if (lastMove) {
-      styles[lastMove.from] = {
+    if (displayedLastMove) {
+      styles[displayedLastMove.from] = {
         backgroundColor: 'rgba(244, 196, 48, 0.42)',
       };
-      styles[lastMove.to] = {
+      styles[displayedLastMove.to] = {
         backgroundColor: 'rgba(244, 196, 48, 0.42)',
       };
     }
 
-    if (activeHighlightSquare && isPlayerTurn) {
+    if (activeHighlightSquare && isPlayerTurn && !isInteractionBlocked) {
       styles[activeHighlightSquare] = {
         ...styles[activeHighlightSquare],
         backgroundColor: 'rgba(253, 224, 71, 0.58)',
       };
     }
 
-    if (checkedKingSquare) {
-      styles[checkedKingSquare] = {
-        ...styles[checkedKingSquare],
+    if (displayedCheckedKing) {
+      styles[displayedCheckedKing] = {
+        ...styles[displayedCheckedKing],
         backgroundColor: 'rgba(220, 38, 38, 0.42)',
         backgroundImage:
           'radial-gradient(circle, rgba(239, 68, 68, 0.94) 0%, rgba(220, 38, 38, 0.72) 52%, rgba(185, 28, 28, 0.25) 100%)',
@@ -682,7 +1012,14 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     }
 
     return styles;
-  }, [activeHighlightSquare, checkedKingSquare, isPlayerTurn, lastMove, legalMovesForSelected]);
+  }, [
+    activeHighlightSquare,
+    displayedCheckedKing,
+    displayedLastMove,
+    isInteractionBlocked,
+    isPlayerTurn,
+    legalMovesForSelected,
+  ]);
 
   if (!matchConfig) {
     return (
@@ -694,6 +1031,7 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
         initialSideChoice={draftSideChoice}
         initialFaceToFace={draftFaceToFace}
         initialAiLevelId={draftAiLevelId}
+        initialTimeControlId={draftTimeControlId}
         onStartGame={handleStartGame}
         onBackHome={onBackHome}
       />
@@ -701,151 +1039,149 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
   }
 
   const activeName = activeTurn === 'w' ? whiteName : blackName;
-  const isComputerThinkingNow = isComputerGame && !isPlayerTurn && !gameOver && aiThinking;
+  const isComputerThinkingNow = isComputerGame && !isPlayerTurn && !isGameEnded && aiThinking;
   const turnBannerText = gameOver
     ? gameOver.winner
-      ? `${gameOver.title} · ${gameOver.subtitle}`
+      ? `${getResultHeadline(gameOver)} · ${gameOver.subtitle}`
       : `Draw · ${gameOver.subtitle}`
     : isComputerThinkingNow
       ? `${activeName} · Thinking...`
-      : inCheck
+      : game.isCheck()
         ? `${activeName}'s turn · Check`
         : `${activeName}'s turn`;
 
-  const renderPlayerBar = (color: Color) => {
+  const renderCard = (color: Color) => {
     const isWhite = color === 'w';
     const isLocalOwner = color === playerSide;
     const isComputerSeat = isComputerGame && !isLocalOwner;
-    const name = isWhite ? whiteName : blackName;
-    const isActive = !gameOver && activeTurn === color;
-    const isInCheck = isActive && inCheck;
-    const isWinner = gameOver?.winner === color;
-    const isThinking = isActive && isComputerSeat && aiThinking;
-    const rotateCard = isFaceToFaceActive && color === topColor;
-    const kingIcon = defaultPieces[isWhite ? 'wK' : 'bK'];
+    const isActive = !isGameEnded && activeTurn === color;
+    const capturedPieces = isWhite
+      ? displayedCaptured.capturedByWhite
+      : displayedCaptured.capturedByBlack;
+    const materialAdvantage = isWhite
+      ? displayedCaptured.whiteAdvantage
+      : displayedCaptured.blackAdvantage;
+    const clockActive =
+      isTimedGame && !isGameEnded && !isPausedByDialog && historyLength >= 1 && isActive;
 
     return (
-      <div
-        data-testid={`chess-player-${isWhite ? 'white' : 'black'}`}
-        data-rotated={rotateCard ? 'true' : 'false'}
-        className={`w-full player-card-frame rounded-2xl px-3 py-2 sm:px-3.5 sm:py-2.5 flex items-center justify-between gap-2.5 transition-shadow ${
-          isActive ? 'player-card-active' : ''
-        } ${rotateCard ? 'rotate-180' : ''}`}
-      >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl overflow-hidden border-2 border-amber-300/75 bg-[#052654] shrink-0 flex items-center justify-center">
-            {isLocalOwner ? (
-              <PlayerAvatar
-                avatarId={profile.avatarId}
-                name={name}
-                imageUrl={profile.avatarType === 'custom' ? profile.customImageDataUrl : undefined}
-              />
-            ) : (
-              kingIcon?.({ svgStyle: { width: '82%', height: '82%' } })
-            )}
-          </div>
-
-          <div className="min-w-0">
-            <div className="font-display font-bold text-sm sm:text-base text-white leading-tight truncate">
-              {name}
-            </div>
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-blue-100/85">
-              <span
-                className={`inline-block w-2.5 h-2.5 rounded-full border shrink-0 ${
-                  isWhite
-                    ? 'bg-white border-slate-300'
-                    : 'bg-slate-900 border-slate-400'
-                }`}
-                aria-hidden="true"
-              />
-              <span>{isWhite ? 'White' : 'Black'}</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="shrink-0 text-right">
-          {isWinner ? (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-display font-bold text-xs">
-              <Crown className="w-3.5 h-3.5" />
-              Winner
-            </span>
-          ) : isThinking ? (
-            <span
-              data-testid="chess-ai-thinking"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-400 text-slate-950 font-display font-bold text-xs"
-            >
-              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-              Thinking...
-            </span>
-          ) : isInCheck ? (
-            <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-rose-500 text-white font-display font-bold text-xs">
-              Check!
-            </span>
-          ) : isActive ? (
-            <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-emerald-400 text-slate-950 font-display font-bold text-xs">
-              Your turn
-            </span>
-          ) : null}
-        </div>
-      </div>
+      <ChessPlayerCard
+        color={color}
+        name={isWhite ? whiteName : blackName}
+        isLocalOwner={isLocalOwner}
+        isActive={isActive}
+        isThinking={isActive && isComputerSeat && aiThinking}
+        isInCheck={isActive && !isReviewingHistory && game.isCheck()}
+        isWinner={gameOver?.winner === color}
+        rotateCard={isFaceToFaceActive && color === topColor}
+        profile={profile}
+        capturedPieces={capturedPieces}
+        materialAdvantage={materialAdvantage}
+        isTimed={isTimedGame}
+        remainingMs={isWhite ? clockDisplay.w : clockDisplay.b}
+        clockActive={clockActive}
+      />
     );
   };
 
   const rotatePromotion = Boolean(
     isFaceToFaceActive && pendingPromotion && pendingPromotion.color === topColor,
   );
+  const resigningColor: Color = isComputerGame ? playerSide : activeTurn;
+  const resigningName = resigningColor === 'w' ? whiteName : blackName;
+  const drawOfferRecipient: Color = drawOfferFrom === 'w' ? 'b' : 'w';
+  const rotateDrawOffer = Boolean(
+    isFaceToFaceActive && drawOfferFrom && drawOfferRecipient === topColor,
+  );
+  const fullMovesPlayed = Math.ceil(historyLength / 2);
+  const showResultModal = Boolean(gameOver && endingPhase === 'done' && !resultDismissed);
 
   return (
-    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center justify-center overflow-x-hidden px-3 lg:pl-24 lg:pr-6 xl:px-6 pt-14 pb-2.5 lg:py-4">
+    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center justify-start lg:justify-center overflow-x-hidden px-3 lg:pl-24 lg:pr-6 xl:px-6 pt-2 pb-4 lg:py-4">
       {/* Top-left corner back button */}
       <button
         type="button"
         data-testid="chess-back-to-setup"
         onClick={handleBackToSetupClick}
-        className="absolute top-3 left-3 sm:top-5 sm:left-5 z-20 h-9 px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+        className="absolute top-2.5 left-2.5 sm:top-4 sm:left-4 z-20 h-9 px-2.5 sm:px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
       >
         <ArrowLeft className="w-4 h-4 shrink-0" />
         <span>Setup</span>
       </button>
 
-      <div className="w-full max-w-[min(100%,520px,62vh)] lg:max-w-[1260px] flex flex-col justify-center lg:grid lg:grid-cols-[auto_320px] xl:grid-cols-[auto_360px] lg:grid-rows-[1fr_repeat(4,auto)_1fr] lg:items-center lg:justify-center gap-2.5 sm:gap-3 lg:gap-x-8 lg:gap-y-3">
-        {/* Header with PlayPalLogo + turn banner */}
-        <header className="w-full flex flex-col items-center gap-2 pb-1 lg:pb-0 lg:col-start-2 lg:row-start-2">
-          <button
-            type="button"
-            onClick={handleBackToSetupClick}
-            aria-label="Back to Chess setup"
-            className="cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 transition-opacity hover:opacity-90"
-          >
-            <PlayPalLogo size="md" />
-          </button>
+      {/* Top-right mute button */}
+      <button
+        type="button"
+        data-testid="chess-mute-button"
+        aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+        onClick={handleToggleMute}
+        className="absolute top-2.5 right-2.5 sm:top-4 sm:right-4 z-20 w-9 h-9 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white flex items-center justify-center shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+      >
+        {muted ? (
+          <VolumeX className="w-4 h-4 text-rose-300" />
+        ) : (
+          <Volume2 className="w-4 h-4 text-emerald-300" />
+        )}
+      </button>
 
-          <div
-            data-testid="chess-turn-banner"
-            aria-live="polite"
-            className={`px-3.5 py-1 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-2 max-w-full ${
-              inCheck && !gameOver
-                ? 'bg-rose-600/90 border-rose-200/80 text-white'
-                : 'bg-[#062d61]/90 border-white/15 text-white'
-            }`}
-          >
-            <span
-              className={`inline-block w-2.5 h-2.5 rounded-full border shrink-0 ${
-                activeTurn === 'w'
-                  ? 'bg-white border-slate-300'
-                  : 'bg-slate-900 border-slate-400'
+      <div className="w-full max-w-[min(100%,520px)] lg:max-w-[1280px] flex flex-col justify-start lg:grid lg:grid-cols-[auto_340px] xl:grid-cols-[auto_380px] lg:grid-rows-[1fr_repeat(5,auto)_1fr] lg:items-center lg:justify-center gap-2 sm:gap-2.5 lg:gap-x-8 lg:gap-y-2.5">
+        {/* Header: compact on mobile so board + both cards + clocks fit at 360x740 */}
+        <header className="w-full flex flex-col items-center gap-1.5 pt-0.5 lg:pt-0 lg:col-start-2 lg:row-start-2">
+          <div className="h-9 lg:h-auto flex items-center justify-center">
+            <button
+              type="button"
+              onClick={handleBackToSetupClick}
+              aria-label="Back to Chess setup"
+              className="cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 transition-opacity hover:opacity-90"
+            >
+              <span className="lg:hidden font-display font-bold text-lg text-white tracking-tight">
+                PlayPal Chess
+              </span>
+              <span className="hidden lg:inline-flex">
+                <PlayPalLogo size="md" />
+              </span>
+            </button>
+          </div>
+
+          <div className="w-full flex items-center justify-center gap-1.5">
+            <div
+              data-testid="chess-turn-banner"
+              aria-live="polite"
+              className={`px-3 py-1 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-1.5 max-w-full ${
+                !isGameEnded && game.isCheck()
+                  ? 'bg-rose-600/90 border-rose-200/80 text-white'
+                  : 'bg-[#062d61]/90 border-white/15 text-white'
               }`}
-              aria-hidden="true"
-            />
-            <span className="truncate">{turnBannerText}</span>
-            <span className="text-blue-200/80 tabular-nums shrink-0">· #{moveNumber}</span>
+            >
+              <span
+                className={`inline-block w-2 h-2 rounded-full border shrink-0 ${
+                  activeTurn === 'w'
+                    ? 'bg-white border-slate-300'
+                    : 'bg-slate-900 border-slate-400'
+                }`}
+                aria-hidden="true"
+              />
+              <span className="truncate">{turnBannerText}</span>
+            </div>
+
+            {gameOver && resultDismissed && (
+              <button
+                type="button"
+                data-testid="chess-reopen-result"
+                onClick={() => setResultDismissed(false)}
+                className="h-7 px-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-xs inline-flex items-center gap-1 shrink-0 cursor-pointer"
+              >
+                <Trophy className="w-3.5 h-3.5" />
+                <span>Result</span>
+              </button>
+            )}
           </div>
 
           {engineError && isComputerGame && (
             <div
               data-testid="chess-engine-error"
               role="alert"
-              className="w-full rounded-xl bg-rose-950/90 border border-rose-300/70 px-3 py-2 flex items-center justify-between gap-2 text-xs text-rose-100"
+              className="w-full rounded-xl bg-rose-950/90 border border-rose-300/70 px-3 py-1.5 flex items-center justify-between gap-2 text-xs text-rose-100"
             >
               <span className="inline-flex items-center gap-1.5 min-w-0">
                 <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
@@ -863,28 +1199,28 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
           )}
         </header>
 
-        {/* Top Player Bar (follows Flip board) */}
+        {/* Top Player Card */}
         <div className="w-full lg:col-start-2 lg:row-start-3">
-          {renderPlayerBar(topColor)}
+          {renderCard(topColor)}
         </div>
 
         {/* Chessboard */}
-        <main className="w-full lg:col-start-1 lg:row-start-1 lg:row-end-7 flex items-center justify-center">
+        <main className="w-full lg:col-start-1 lg:row-start-1 lg:row-end-8 flex items-center justify-center">
           <div
             data-testid="chess-board-container"
-            className="w-full lg:w-[min(calc(100vh-64px),calc(100vw-460px),820px)] aspect-square rounded-xl overflow-hidden shadow-[0_12px_34px_rgba(4,22,54,0.65)] ring-[3px] ring-amber-400/85 bg-[#052654]"
+            className="w-full lg:w-[min(calc(100vh-56px),calc(100vw-480px),800px)] aspect-square rounded-xl overflow-hidden shadow-[0_12px_34px_rgba(4,22,54,0.65)] ring-[3px] ring-amber-400/85 bg-[#052654]"
           >
             <Chessboard
               options={{
                 id: 'playpal-chess-board',
-                position: fen,
+                position: displayedFen,
                 boardOrientation: orientation,
                 pieces: boardPieces,
-                allowDragging:
-                  isPlayerTurn && !gameOver && !pendingPromotion && !confirmBackOpen,
+                squareRenderer,
+                allowDragging: isPlayerTurn && !isInteractionBlocked,
                 dragActivationDistance: 4,
                 showNotation: true,
-                animationDurationInMs: 180,
+                animationDurationInMs: prefersReducedMotion() ? 0 : 180,
                 lightSquareStyle: { backgroundColor: LIGHT_SQUARE_COLOR },
                 darkSquareStyle: { backgroundColor: DARK_SQUARE_COLOR },
                 lightSquareNotationStyle: {
@@ -913,195 +1249,137 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
           </div>
         </main>
 
-        {/* Bottom Player Bar (follows Flip board) */}
+        {/* Bottom Player Card */}
         <div className="w-full lg:col-start-2 lg:row-start-4">
-          {renderPlayerBar(bottomColor)}
+          {renderCard(bottomColor)}
         </div>
 
-        {/* Controls */}
-        <div className="grid grid-cols-3 gap-2 w-full lg:col-start-2 lg:row-start-5">
-          <button
-            type="button"
-            data-testid="chess-undo-button"
-            onClick={handleUndo}
-            disabled={!canUndo}
-            className="h-10 sm:h-11 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] disabled:opacity-45 disabled:cursor-not-allowed border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer"
-          >
-            <Undo2 className="w-4 h-4 shrink-0" />
-            <span>Undo</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="chess-flip-button"
-            onClick={handleFlipBoard}
-            className="h-10 sm:h-11 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <ArrowLeftRight className="w-4 h-4 shrink-0" />
-            <span>Flip board</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="chess-new-game-button"
-            onClick={handleNewGame}
-            className="h-10 sm:h-11 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <RotateCcw className="w-4 h-4 shrink-0" />
-            <span>New game</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Confirm Leave Game Modal */}
-      {confirmBackOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="chess-leave-title"
-        >
-          <div className="player-card-frame w-full max-w-[340px] rounded-2xl p-5 flex flex-col gap-4 text-center">
-            <div>
-              <h2
-                id="chess-leave-title"
-                className="font-display text-2xl font-bold text-white"
-              >
-                Leave this game?
-              </h2>
-              <p className="text-xs sm:text-sm text-blue-100/85 mt-1">
-                Returning to setup will end the current match.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                data-testid="chess-leave-cancel"
-                onClick={() => setConfirmBackOpen(false)}
-                className="h-10 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-sm transition-colors cursor-pointer"
-              >
-                Keep playing
-              </button>
-              <button
-                type="button"
-                data-testid="chess-leave-confirm"
-                onClick={returnToSetup}
-                className="h-10 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-sm transition-colors cursor-pointer"
-              >
-                Back to setup
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Pawn Promotion Picker */}
-      {pendingPromotion && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="chess-promotion-title"
-        >
-          <div
-            data-testid="chess-promotion-dialog"
-            data-rotated={rotatePromotion ? 'true' : 'false'}
-            className={`player-card-frame w-full max-w-[340px] rounded-2xl p-5 flex flex-col gap-4 text-center ${
-              rotatePromotion ? 'rotate-180' : ''
-            }`}
-          >
-            <h2
-              id="chess-promotion-title"
-              className="font-display text-2xl font-bold text-white"
+        {/* Action Buttons */}
+        <div className="w-full flex flex-col gap-1.5 lg:col-start-2 lg:row-start-5">
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              data-testid="chess-undo-button"
+              onClick={handleUndo}
+              disabled={!canUndo}
+              className="h-9 sm:h-10 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] disabled:opacity-40 disabled:cursor-not-allowed border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
             >
-              Promote Pawn
-            </h2>
-
-            <div className="grid grid-cols-4 gap-2">
-              {PROMOTION_OPTIONS.map(({ symbol, label }) => {
-                const pieceKey = `${pendingPromotion.color}${symbol.toUpperCase()}`;
-                const renderPiece = defaultPieces[pieceKey];
-                return (
-                  <button
-                    key={symbol}
-                    type="button"
-                    data-testid={`promote-${symbol}`}
-                    aria-label={`Promote to ${label}`}
-                    onClick={() => handlePromotionChoice(symbol)}
-                    className="aspect-square rounded-xl bg-[#052654] hover:bg-[#0d468c] border-2 border-amber-300/60 hover:border-amber-300 p-1.5 flex flex-col items-center justify-center transition-colors cursor-pointer"
-                  >
-                    {renderPiece?.({ svgStyle: { width: '100%', height: '100%' } })}
-                  </button>
-                );
-              })}
-            </div>
+              <Undo2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span>Undo</span>
+            </button>
 
             <button
               type="button"
-              onClick={handleCancelPromotion}
-              className="h-10 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-sm transition-colors cursor-pointer"
+              data-testid="chess-flip-button"
+              onClick={() => setOrientation((prev) => (prev === 'white' ? 'black' : 'white'))}
+              className="h-9 sm:h-10 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
             >
-              Cancel
+              <ArrowLeftRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span>Flip</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="chess-new-game-button"
+              onClick={handleNewGame}
+              className="h-9 sm:h-10 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span>New game</span>
+            </button>
+          </div>
+
+          <div className={`grid gap-1.5 ${isComputerGame ? 'grid-cols-1' : 'grid-cols-2'}`}>
+            {!isComputerGame && (
+              <button
+                type="button"
+                data-testid="chess-offer-draw-button"
+                disabled={isGameEnded || isPausedByDialog || historyLength < 1}
+                onClick={() => setDrawOfferFrom(activeTurn)}
+                className="h-9 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] disabled:opacity-40 disabled:cursor-not-allowed border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Handshake className="w-3.5 h-3.5 shrink-0" />
+                <span>Offer draw</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              data-testid="chess-resign-button"
+              disabled={isGameEnded || isPausedByDialog}
+              onClick={() => setConfirmResignOpen(true)}
+              className="h-9 rounded-xl bg-rose-900/80 hover:bg-rose-800 disabled:opacity-40 disabled:cursor-not-allowed border border-rose-300/40 text-rose-100 font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Flag className="w-3.5 h-3.5 shrink-0" />
+              <span>Resign</span>
             </button>
           </div>
         </div>
+
+        {/* Move List */}
+        <div className="w-full lg:col-start-2 lg:row-start-6">
+          <MoveList
+            sanHistory={sanHistory}
+            activePly={activePly}
+            isReviewing={isReviewingHistory}
+            onSelectPly={handleSelectPly}
+          />
+        </div>
+      </div>
+
+      {/* Modals */}
+      {confirmBackOpen && (
+        <ConfirmLeaveModal
+          onCancel={() => setConfirmBackOpen(false)}
+          onConfirm={returnToSetup}
+        />
       )}
 
-      {/* Game-Over Modal */}
-      {gameOver && !gameOverDismissed && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/72"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="chess-gameover-title"
-        >
-          <div className="player-card-frame w-full max-w-[380px] rounded-2xl p-6 text-center flex flex-col gap-5">
-            <div>
-              <div className="w-14 h-14 mx-auto mb-2 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center shadow-lg">
-                <Crown className="w-8 h-8" />
-              </div>
-              <h2
-                id="chess-gameover-title"
-                className="font-display text-3xl font-bold text-white"
-              >
-                {gameOver.title}
-              </h2>
-              <p className="text-sm font-medium text-blue-100/90 mt-1">
-                {gameOver.subtitle}
-              </p>
-            </div>
+      {confirmResignOpen && (
+        <ConfirmResignModal
+          playerName={resigningName}
+          onCancel={() => setConfirmResignOpen(false)}
+          onConfirm={handleConfirmResign}
+        />
+      )}
 
-            <div className="flex flex-col gap-2.5">
-              <button
-                type="button"
-                data-testid="chess-gameover-new-game"
-                onClick={handleNewGame}
-                className="h-11 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-display font-bold text-base flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>New game</span>
-              </button>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setGameOverDismissed(true)}
-                  className="h-10 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-sm transition-colors cursor-pointer"
-                >
-                  View board
-                </button>
-                <button
-                  type="button"
-                  onClick={onBackHome}
-                  className="h-10 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Home className="w-4 h-4" />
-                  <span>Home</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      {drawOfferFrom && (
+        <DrawOfferModal
+          offererName={drawOfferFrom === 'w' ? whiteName : blackName}
+          recipientName={drawOfferRecipient === 'w' ? whiteName : blackName}
+          rotated={rotateDrawOffer}
+          onAccept={handleAcceptDraw}
+          onDecline={() => setDrawOfferFrom(null)}
+        />
+      )}
+
+      {pendingPromotion && (
+        <PromotionModal
+          color={pendingPromotion.color}
+          rotated={rotatePromotion}
+          onChoose={(piece) => tryCommitMove(pendingPromotion.from, pendingPromotion.to, piece)}
+          onCancel={() => {
+            setPendingPromotion(null);
+            setSelectedSquare(null);
+            setDragSquare(null);
+          }}
+        />
+      )}
+
+      {showResultModal && gameOver && (
+        <ChessResultModal
+          gameOver={gameOver}
+          variant={getResultVariant(gameOver)}
+          headline={getResultHeadline(gameOver)}
+          fullMovesPlayed={fullMovesPlayed}
+          durationMs={gameDurationMs}
+          piecesCaptured={liveCaptured.totalCaptures}
+          onRematch={handleRematch}
+          onNewGame={handleNewGame}
+          onViewBoard={() => setResultDismissed(true)}
+          onSetup={returnToSetup}
+          onHome={onBackHome}
+        />
       )}
     </div>
   );

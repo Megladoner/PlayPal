@@ -55,9 +55,11 @@ import { MoveList } from './MoveList';
 import { EvalBar } from './EvalBar';
 import {
   analyzeGamePositions,
+  LABEL_META,
   REVIEW_DEPTH,
   type GameReviewResult,
 } from './reviewAnalysis';
+import { ReviewMoveBadgeOverlay } from './ReviewMoveBadge';
 import { ReviewPanel } from './ReviewPanel';
 import {
   getChessAiLevel,
@@ -1285,16 +1287,32 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     );
   }, [checkmatedKingSquare, shouldPulseMatedKing]);
 
+  const activeReviewedMove =
+    reviewMode && reviewResult && activePly >= 1
+      ? (reviewResult.moves.find((m) => m.ply === activePly) ?? null)
+      : null;
+
   const squareStyles = useMemo<Record<string, React.CSSProperties>>(() => {
     const styles: Record<string, React.CSSProperties> = {};
 
     if (displayedLastMove) {
-      styles[displayedLastMove.from] = {
-        backgroundColor: 'rgba(244, 196, 48, 0.42)',
-      };
-      styles[displayedLastMove.to] = {
-        backgroundColor: 'rgba(244, 196, 48, 0.42)',
-      };
+      if (reviewMode && activeReviewedMove) {
+        const meta = LABEL_META[activeReviewedMove.label];
+        styles[displayedLastMove.from] = {
+          backgroundColor: meta.squareFromBg,
+        };
+        styles[displayedLastMove.to] = {
+          backgroundColor: meta.squareToBg,
+          boxShadow: `inset 0 0 0 2.5px ${meta.squareRing}`,
+        };
+      } else {
+        styles[displayedLastMove.from] = {
+          backgroundColor: 'rgba(244, 196, 48, 0.42)',
+        };
+        styles[displayedLastMove.to] = {
+          backgroundColor: 'rgba(244, 196, 48, 0.42)',
+        };
+      }
     }
 
     if (activeHighlightSquare && isPlayerTurn && !isInteractionBlocked) {
@@ -1326,11 +1344,13 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
     return styles;
   }, [
     activeHighlightSquare,
+    activeReviewedMove,
     displayedCheckedKing,
     displayedLastMove,
     isInteractionBlocked,
     isPlayerTurn,
     legalMovesForSelected,
+    reviewMode,
   ]);
 
   const reviewEvalScore =
@@ -1594,6 +1614,24 @@ export function ChessGame({ profile, onBackHome }: ChessGameProps) {
               </div>
 
               <ChessJumpOverlay animations={activeAnimations} orientation={orientation} />
+
+              {reviewMode && activeReviewedMove && displayedLastMove && (() => {
+                const landingAnim = activeAnimations.find(
+                  (a) => a.to === displayedLastMove.to,
+                );
+                const badgeDelayMs = landingAnim
+                  ? Math.round(landingAnim.durationMs * 0.85)
+                  : 0;
+                return (
+                  <ReviewMoveBadgeOverlay
+                    ply={activeReviewedMove.ply}
+                    square={displayedLastMove.to}
+                    label={activeReviewedMove.label}
+                    orientation={orientation}
+                    delayMs={badgeDelayMs}
+                  />
+                );
+              })()}
             </div>
           </div>
         </main>

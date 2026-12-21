@@ -57,45 +57,84 @@ export interface GameReviewResult {
   complete: boolean;
 }
 
-export const LABEL_META: Record<
-  MoveLabel,
-  { short: string; badgeClass: string; textClass: string; dotClass: string }
-> = {
+export interface LabelMeta {
+  short: string;
+  colorHex: string;
+  iconColorClass: string;
+  badgeClass: string;
+  textClass: string;
+  dotClass: string;
+  squareFromBg: string;
+  squareToBg: string;
+  squareRing: string;
+}
+
+export const LABEL_META: Record<MoveLabel, LabelMeta> = {
   Best: {
     short: '★',
-    badgeClass: 'bg-emerald-500/25 border-emerald-400/70 text-emerald-200',
-    textClass: 'text-emerald-300',
-    dotClass: 'bg-emerald-400',
+    colorHex: '#52b141',
+    iconColorClass: 'text-white',
+    badgeClass: 'bg-[#52b141]/25 border-[#52b141]/80 text-[#bbf7d0]',
+    textClass: 'text-[#86efac]',
+    dotClass: 'bg-[#52b141]',
+    squareFromBg: 'rgba(82, 177, 65, 0.36)',
+    squareToBg: 'rgba(82, 177, 65, 0.56)',
+    squareRing: 'rgba(187, 247, 208, 0.92)',
   },
   Excellent: {
-    short: '!',
-    badgeClass: 'bg-teal-500/25 border-teal-400/60 text-teal-200',
-    textClass: 'text-teal-300',
-    dotClass: 'bg-teal-400',
+    short: '👍',
+    colorHex: '#8bbf3e',
+    iconColorClass: 'text-slate-950',
+    badgeClass: 'bg-[#8bbf3e]/25 border-[#8bbf3e]/80 text-[#ecfccb]',
+    textClass: 'text-[#bef264]',
+    dotClass: 'bg-[#8bbf3e]',
+    squareFromBg: 'rgba(139, 191, 62, 0.34)',
+    squareToBg: 'rgba(139, 191, 62, 0.54)',
+    squareRing: 'rgba(236, 252, 203, 0.9)',
   },
   Good: {
     short: '✓',
-    badgeClass: 'bg-sky-500/25 border-sky-400/60 text-sky-200',
-    textClass: 'text-sky-300',
-    dotClass: 'bg-sky-400',
+    colorHex: '#7f94a8',
+    iconColorClass: 'text-white',
+    badgeClass: 'bg-[#7f94a8]/30 border-[#94a3b8]/75 text-slate-100',
+    textClass: 'text-slate-200',
+    dotClass: 'bg-[#90a4b7]',
+    squareFromBg: 'rgba(144, 153, 162, 0.34)',
+    squareToBg: 'rgba(144, 153, 162, 0.52)',
+    squareRing: 'rgba(226, 232, 240, 0.85)',
   },
   Inaccuracy: {
     short: '?!',
-    badgeClass: 'bg-amber-500/25 border-amber-400/70 text-amber-200',
-    textClass: 'text-amber-300',
-    dotClass: 'bg-amber-400',
+    colorHex: '#f7c631',
+    iconColorClass: 'text-slate-950',
+    badgeClass: 'bg-[#f7c631]/25 border-[#f7c631]/85 text-[#fef08a]',
+    textClass: 'text-[#fde047]',
+    dotClass: 'bg-[#f7c631]',
+    squareFromBg: 'rgba(247, 198, 49, 0.36)',
+    squareToBg: 'rgba(247, 198, 49, 0.56)',
+    squareRing: 'rgba(254, 240, 138, 0.95)',
   },
   Mistake: {
     short: '?',
-    badgeClass: 'bg-orange-500/25 border-orange-400/70 text-orange-200',
-    textClass: 'text-orange-300',
-    dotClass: 'bg-orange-400',
+    colorHex: '#e69126',
+    iconColorClass: 'text-white',
+    badgeClass: 'bg-[#e69126]/28 border-[#e69126]/85 text-[#fed7aa]',
+    textClass: 'text-[#fdba74]',
+    dotClass: 'bg-[#e69126]',
+    squareFromBg: 'rgba(230, 145, 38, 0.38)',
+    squareToBg: 'rgba(230, 145, 38, 0.58)',
+    squareRing: 'rgba(253, 186, 116, 0.95)',
   },
   Blunder: {
     short: '??',
-    badgeClass: 'bg-rose-500/30 border-rose-400/80 text-rose-100',
-    textClass: 'text-rose-300',
-    dotClass: 'bg-rose-500',
+    colorHex: '#ca3431',
+    iconColorClass: 'text-white',
+    badgeClass: 'bg-[#ca3431]/32 border-[#ef4444]/85 text-[#fecaca]',
+    textClass: 'text-[#fca5a5]',
+    dotClass: 'bg-[#ca3431]',
+    squareFromBg: 'rgba(202, 52, 49, 0.40)',
+    squareToBg: 'rgba(202, 52, 49, 0.62)',
+    squareRing: 'rgba(254, 202, 202, 0.95)',
   },
 };
 

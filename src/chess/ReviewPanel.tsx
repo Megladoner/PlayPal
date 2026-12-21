@@ -16,6 +16,7 @@ import {
   type PlayerReviewSummary,
   type ReviewedMove,
 } from './reviewAnalysis';
+import { MoveQualityBadgeIcon } from './ReviewMoveBadge';
 
 interface ReviewPanelProps {
   whiteName: string;
@@ -79,8 +80,8 @@ function PlayerSummaryCard({
               key={label}
               className="flex items-center justify-between gap-1 text-[10px] leading-tight"
             >
-              <span className={`inline-flex items-center gap-1 truncate ${meta.textClass}`}>
-                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotClass}`} />
+              <span className={`inline-flex items-center gap-1.5 truncate ${meta.textClass}`}>
+                <MoveQualityBadgeIcon label={label} size="xs" />
                 <span className="truncate">{label}</span>
               </span>
               <span className="font-mono font-semibold text-white/90 tabular-nums shrink-0">
@@ -160,16 +161,19 @@ export function ReviewPanel({
             : 'bg-white/5 hover:bg-white/12 border-white/10 text-white'
         }`}
       >
-        <span className="font-mono text-[11px] font-semibold truncate">{entry.san}</span>
+        <span className="font-mono text-[11px] font-semibold shrink-0">{entry.san}</span>
         {entry.reviewed && meta && (
-          <span
-            className={`px-1 py-0.5 rounded text-[9px] font-semibold leading-none shrink-0 ${
-              isActive
-                ? 'bg-slate-950/15 text-slate-950'
-                : `border ${meta.badgeClass}`
-            }`}
-          >
-            {entry.reviewed.label}
+          <span className="inline-flex items-center gap-1 min-w-0 shrink">
+            <MoveQualityBadgeIcon label={entry.reviewed.label} size="xs" />
+            <span
+              className={`px-1 py-0.5 rounded text-[9px] font-semibold leading-none truncate ${
+                isActive
+                  ? 'bg-slate-950/15 text-slate-950'
+                  : `border ${meta.badgeClass}`
+              }`}
+            >
+              {entry.reviewed.label}
+            </span>
           </span>
         )}
       </button>
@@ -239,6 +243,7 @@ export function ReviewPanel({
               {Math.ceil(activeReviewed.ply / 2)}
               {activeReviewed.color === 'w' ? '.' : '...'} {activeReviewed.san}
             </span>
+            <MoveQualityBadgeIcon label={activeReviewed.label} size="sm" />
             <span
               className={`px-1.5 py-0.5 rounded border text-[10px] font-bold shrink-0 ${
                 LABEL_META[activeReviewed.label].badgeClass

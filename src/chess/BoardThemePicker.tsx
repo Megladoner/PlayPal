@@ -1,5 +1,6 @@
 import { Check } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { SlidingPillGroup } from '../components/SlidingPill';
 import {
   BOARD_THEMES,
   getBoardTheme,
@@ -58,10 +59,12 @@ export function BoardThemePicker({ value, onChange }: BoardThemePickerProps) {
   return (
     <div className="flex flex-col gap-1.5">
       <span className="text-xs font-medium text-blue-100">Board</span>
-      <div
+      <SlidingPillGroup
+        activeKey={value}
+        pillClassName="bg-amber-400 shadow-sm"
         className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#052654]"
         role="radiogroup"
-        aria-label="Choose board theme"
+        ariaLabel="Choose board theme"
       >
         {BOARD_THEMES.map((theme) => {
           const selected = value === theme.id;
@@ -73,9 +76,9 @@ export function BoardThemePicker({ value, onChange }: BoardThemePickerProps) {
               aria-checked={selected}
               data-testid={`chess-theme-option-${theme.id}`}
               onClick={() => onChange(theme.id)}
-              className={`h-10 px-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 whitespace-nowrap ${
+              className={`relative z-10 h-10 px-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 whitespace-nowrap ${
                 selected
-                  ? 'bg-amber-400 text-slate-950 shadow-sm'
+                  ? 'text-slate-950'
                   : 'text-blue-100 hover:bg-white/10'
               }`}
             >
@@ -84,7 +87,7 @@ export function BoardThemePicker({ value, onChange }: BoardThemePickerProps) {
             </button>
           );
         })}
-      </div>
+      </SlidingPillGroup>
     </div>
   );
 }
@@ -142,7 +145,7 @@ export function BoardThemeMenuButton({ value, onChange }: BoardThemeMenuButtonPr
           role="menu"
           aria-label="Board theme"
           data-testid="chess-theme-menu"
-          className="absolute top-11 right-0 z-40 min-w-[144px] rounded-xl bg-[#052654]/98 border border-white/20 p-1.5 shadow-[0_12px_28px_rgba(3,14,34,0.7)] flex flex-col gap-1"
+          className="ui-menu-pop absolute top-11 right-0 z-40 min-w-[144px] rounded-xl bg-[#052654]/98 border border-white/20 p-1.5 shadow-[0_12px_28px_rgba(3,14,34,0.7)] flex flex-col gap-1"
         >
           {BOARD_THEMES.map((theme) => {
             const selected = value === theme.id;

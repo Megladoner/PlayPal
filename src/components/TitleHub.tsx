@@ -7,6 +7,7 @@ import { buildInviteUrl, generateRoomCode, sanitizeRoomCode } from '../multiplay
 import type { UserProfile } from '../profile/profileStore';
 import { PlayPalLogo } from './PlayPalLogo';
 import { ProfileButton } from './ProfileButton';
+import { SlidingPillGroup } from './SlidingPill';
 
 interface TitleHubProps {
   mode: GameMode;
@@ -77,7 +78,7 @@ export function TitleHub({
           <ProfileButton profile={profile} onClick={onOpenProfile} />
         </div>
       )}
-      <div className="w-full max-w-[540px] flex flex-col items-center gap-6 sm:gap-7">
+      <div className="w-full max-w-[540px] flex flex-col items-center gap-6 sm:gap-7 ui-screen-enter">
         {/* Centered Top Brand Header */}
         <header className="w-full flex items-center justify-center pt-1">
           <button
@@ -95,15 +96,21 @@ export function TitleHub({
             {/* Launch Panel */}
             <div className="player-card-frame rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
               {/* Mode Tabs */}
-              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#052654]" role="tablist" aria-label="Game mode">
+              <SlidingPillGroup
+                activeKey={mode}
+                pillClassName="bg-amber-400 shadow-sm"
+                className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#052654]"
+                role="tablist"
+                ariaLabel="Game mode"
+              >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={mode === 'computer'}
                   onClick={() => onModeChange('computer')}
-                  className={`flex items-center justify-center gap-1.5 h-10 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`relative z-10 flex items-center justify-center gap-1.5 h-10 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     mode === 'computer'
-                      ? 'bg-amber-400 text-slate-950 shadow-sm'
+                      ? 'text-slate-950'
                       : 'text-blue-100 hover:bg-white/10'
                   }`}
                 >
@@ -115,9 +122,9 @@ export function TitleHub({
                   role="tab"
                   aria-selected={mode === 'local'}
                   onClick={() => onModeChange('local')}
-                  className={`flex items-center justify-center gap-1.5 h-10 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`relative z-10 flex items-center justify-center gap-1.5 h-10 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     mode === 'local'
-                      ? 'bg-amber-400 text-slate-950 shadow-sm'
+                      ? 'text-slate-950'
                       : 'text-blue-100 hover:bg-white/10'
                   }`}
                 >
@@ -134,16 +141,16 @@ export function TitleHub({
                       onRoomCodeChange(generateRoomCode(6));
                     }
                   }}
-                  className={`flex items-center justify-center gap-1.5 h-10 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`relative z-10 flex items-center justify-center gap-1.5 h-10 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     mode === 'room'
-                      ? 'bg-amber-400 text-slate-950 shadow-sm'
+                      ? 'text-slate-950'
                       : 'text-blue-100 hover:bg-white/10'
                   }`}
                 >
                   <Link2 className="w-4 h-4 shrink-0" />
                   <span>Room</span>
                 </button>
-              </div>
+              </SlidingPillGroup>
 
               {/* Player Name & Count Row */}
               <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
@@ -164,26 +171,35 @@ export function TitleHub({
 
                 <div className="flex flex-col gap-1">
                   <span className="text-xs font-medium text-blue-100">Players</span>
-                  <div className="flex items-center gap-1 p-1 rounded-xl bg-[#052654]">
+                  <SlidingPillGroup
+                    activeKey={playerCount}
+                    pillClassName="bg-sky-400 shadow-sm"
+                    className="flex items-center gap-1 p-1 rounded-xl bg-[#052654]"
+                    role="radiogroup"
+                    ariaLabel="Player count"
+                  >
                     {([2, 3, 4] as const).map((count) => (
                       <button
                         key={count}
                         type="button"
+                        role="radio"
+                        aria-checked={playerCount === count}
                         onClick={() => onPlayerCountChange(count)}
-                        className={`h-8 px-3 rounded-lg text-xs font-bold tabular-nums transition-colors cursor-pointer ${
+                        className={`relative z-10 h-8 px-3 rounded-lg text-xs font-bold tabular-nums transition-colors cursor-pointer ${
                           playerCount === count
-                            ? 'bg-sky-400 text-slate-950'
+                            ? 'text-slate-950'
                             : 'text-blue-100 hover:bg-white/10'
                         }`}
                       >
                         {count}P
                       </button>
                     ))}
-                  </div>
+                  </SlidingPillGroup>
                 </div>
               </div>
 
               {/* Mode-specific controls */}
+              <div key={mode} className="ui-panel-enter">
               {mode === 'computer' && (
                 <div className="flex flex-col gap-3 pt-1">
                   {/* Preferred token color picker (Vs AI only) */}
@@ -202,7 +218,7 @@ export function TitleHub({
                             aria-label={`${theme.label} tokens`}
                             data-testid={`pick-color-${color}`}
                             onClick={() => onPreferredColorChange(color)}
-                            className={`w-9 h-9 rounded-full flex items-center justify-center border-2 transition-transform cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                            className={`w-9 h-9 rounded-full flex items-center justify-center border-2 transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
                               selected
                                 ? 'scale-110 border-white shadow-[0_0_0_2px_rgba(250,204,21,0.95)]'
                                 : 'border-white/40 hover:scale-105 opacity-85 hover:opacity-100'
@@ -211,7 +227,7 @@ export function TitleHub({
                           >
                             {selected && (
                               <Check
-                                className="w-4 h-4 stroke-[3]"
+                                className="w-4 h-4 stroke-[3] ui-panel-enter"
                                 style={{ color: color === 'yellow' ? '#0f172a' : '#ffffff' }}
                               />
                             )}
@@ -223,22 +239,30 @@ export function TitleHub({
 
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-xs font-medium text-blue-100">AI Difficulty</span>
-                    <div className="flex items-center gap-1 p-1 rounded-xl bg-[#052654]">
+                    <SlidingPillGroup
+                      activeKey={difficulty}
+                      pillClassName="bg-emerald-400 shadow-sm"
+                      className="flex items-center gap-1 p-1 rounded-xl bg-[#052654]"
+                      role="radiogroup"
+                      ariaLabel="AI difficulty"
+                    >
                       {(['easy', 'medium', 'hard'] as const).map((diff) => (
                         <button
                           key={diff}
                           type="button"
+                          role="radio"
+                          aria-checked={difficulty === diff}
                           onClick={() => onDifficultyChange(diff)}
-                          className={`h-8 px-3 rounded-lg text-xs font-semibold capitalize transition-colors cursor-pointer ${
+                          className={`relative z-10 h-8 px-3 rounded-lg text-xs font-semibold capitalize transition-colors cursor-pointer ${
                             difficulty === diff
-                              ? 'bg-emerald-400 text-slate-950'
+                              ? 'text-slate-950'
                               : 'text-blue-100 hover:bg-white/10'
                           }`}
                         >
                           {diff}
                         </button>
                       ))}
-                    </div>
+                    </SlidingPillGroup>
                   </div>
                 </div>
               )}
@@ -302,6 +326,7 @@ export function TitleHub({
                   </div>
                 </div>
               )}
+              </div>
 
               {/* Primary CTA */}
               <button

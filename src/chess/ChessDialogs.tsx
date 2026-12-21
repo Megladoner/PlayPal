@@ -18,12 +18,12 @@ export function ConfirmLeaveModal({
 }) {
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70"
+      className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70"
       role="dialog"
       aria-modal="true"
       aria-labelledby="chess-leave-title"
     >
-      <div className="player-card-frame w-full max-w-[340px] rounded-2xl p-5 flex flex-col gap-4 text-center">
+      <div className="ui-modal-card player-card-frame w-full max-w-[340px] rounded-2xl p-5 flex flex-col gap-4 text-center">
         <div>
           <h2 id="chess-leave-title" className="font-display text-2xl font-bold text-white">
             Leave this game?
@@ -67,12 +67,12 @@ export function ConfirmResignModal({
 }) {
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70"
+      className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70"
       role="dialog"
       aria-modal="true"
       aria-labelledby="chess-resign-title"
     >
-      <div className="player-card-frame w-full max-w-[340px] rounded-2xl p-5 flex flex-col gap-4 text-center">
+      <div className="ui-modal-card player-card-frame w-full max-w-[340px] rounded-2xl p-5 flex flex-col gap-4 text-center">
         <div>
           <h2 id="chess-resign-title" className="font-display text-2xl font-bold text-white">
             Resign this game?
@@ -120,7 +120,7 @@ export function DrawOfferModal({
 }) {
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70"
+      className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70"
       role="dialog"
       aria-modal="true"
       aria-labelledby="chess-draw-offer-title"
@@ -129,7 +129,7 @@ export function DrawOfferModal({
         data-testid="chess-draw-offer-dialog"
         data-rotated={rotated ? 'true' : 'false'}
         className={`player-card-frame w-full max-w-[340px] rounded-2xl p-5 flex flex-col gap-4 text-center ${
-          rotated ? 'rotate-180' : ''
+          rotated ? 'rotate-180 ui-modal-card-rotated' : 'ui-modal-card'
         }`}
       >
         <div>
@@ -177,7 +177,7 @@ export function PromotionModal({
 }) {
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70"
+      className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70"
       role="dialog"
       aria-modal="true"
       aria-labelledby="chess-promotion-title"
@@ -186,7 +186,7 @@ export function PromotionModal({
         data-testid="chess-promotion-dialog"
         data-rotated={rotated ? 'true' : 'false'}
         className={`player-card-frame w-full max-w-[340px] rounded-2xl p-5 flex flex-col gap-4 text-center ${
-          rotated ? 'rotate-180' : ''
+          rotated ? 'rotate-180 ui-modal-card-rotated' : 'ui-modal-card'
         }`}
       >
         <h2 id="chess-promotion-title" className="font-display text-2xl font-bold text-white">

@@ -221,8 +221,9 @@ export function ReviewPanel({
   if (running) {
     return (
       <div
+        key="review-running"
         data-testid="chess-review-panel"
-        className="w-full flex flex-col gap-2 min-w-0"
+        className="ui-panel-enter w-full flex flex-col gap-2 min-w-0"
       >
         <div
           data-testid="review-progress-banner"
@@ -258,8 +259,9 @@ export function ReviewPanel({
 
   return (
     <div
+      key="review-done"
       data-testid="chess-review-panel"
-      className="w-full flex flex-col gap-2 min-w-0 pb-[72px] lg:pb-0"
+      className="ui-panel-enter w-full flex flex-col gap-2 min-w-0 pb-[72px] lg:pb-0"
     >
       {error && (
         <div
@@ -282,8 +284,9 @@ export function ReviewPanel({
 
       {activeReviewed && (
         <div
+          key={activeReviewed.ply}
           data-testid="review-active-move"
-          className="rounded-xl bg-[#052654]/95 border border-white/15 px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs"
+          className="ui-fade-enter rounded-xl bg-[#052654]/95 border border-white/15 px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs"
         >
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="font-mono font-bold text-white shrink-0">

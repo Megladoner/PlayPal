@@ -12,12 +12,12 @@ interface PauseModalProps {
 export function PauseModal({ onResume, onRestart, onExitToTitle }: PauseModalProps) {
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65"
+      className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65"
       role="dialog"
       aria-modal="true"
       aria-labelledby="pause-title"
     >
-      <div className="player-card-frame w-full max-w-[360px] rounded-2xl p-6 text-center flex flex-col gap-5">
+      <div className="ui-modal-card player-card-frame w-full max-w-[360px] rounded-2xl p-6 text-center flex flex-col gap-5">
         <div>
           <h2 id="pause-title" className="font-display text-3xl font-bold text-white">
             Paused
@@ -68,12 +68,12 @@ export function VictoryModal({ state, onPlayAgain, onExitToTitle }: VictoryModal
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/72"
+      className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/72"
       role="dialog"
       aria-modal="true"
       aria-labelledby="victory-title"
     >
-      <div className="player-card-frame w-full max-w-[440px] rounded-2xl p-6 flex flex-col gap-5">
+      <div className="ui-modal-card player-card-frame w-full max-w-[440px] rounded-2xl p-6 flex flex-col gap-5">
         <div className="text-center">
           <div className="w-14 h-14 mx-auto mb-2 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center shadow-lg">
             <Trophy className="w-8 h-8" />
@@ -146,12 +146,12 @@ interface RulesModalProps {
 export function RulesModal({ onClose }: RulesModalProps) {
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70"
+      className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70"
       role="dialog"
       aria-modal="true"
       aria-labelledby="rules-title"
     >
-      <div className="player-card-frame w-full max-w-[420px] rounded-2xl p-6 flex flex-col gap-4">
+      <div className="ui-modal-card player-card-frame w-full max-w-[420px] rounded-2xl p-6 flex flex-col gap-4">
         <div className="flex items-center justify-between gap-2">
           <h2 id="rules-title" className="font-display text-2xl font-bold text-white">
             How to Play Ludo

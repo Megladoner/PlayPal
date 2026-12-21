@@ -2409,7 +2409,7 @@ export function ChessGame({
   );
 
   return (
-    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center justify-start lg:justify-center overflow-x-hidden px-3 lg:pl-24 lg:pr-6 xl:px-6 pt-2 pb-4 lg:py-4">
+    <div className="ui-fade-enter relative min-h-screen w-full ludo-arena-bg flex flex-col items-center justify-start lg:justify-center overflow-x-hidden px-3 lg:pl-24 lg:pr-6 xl:px-6 pt-2 pb-4 lg:py-4">
       {/* Top-left corner back button */}
       <button
         type="button"
@@ -2548,7 +2548,7 @@ export function ChessGame({
               {spectatorsOpen && (
                 <div
                   data-testid="chess-spectators-list"
-                  className="w-full rounded-xl bg-[#052654]/95 border border-white/15 px-3 py-2 text-xs text-blue-100"
+                  className="ui-panel-enter w-full rounded-xl bg-[#052654]/95 border border-white/15 px-3 py-2 text-xs text-blue-100"
                 >
                   {onlineSpectators.length === 0 ? (
                     <div className="text-center text-blue-200/65">No spectators watching</div>
@@ -2943,10 +2943,11 @@ export function ChessGame({
       {/* Non-blocking fixed bottom toast so notices never shift board, clocks, or buttons */}
       {isOnlineGame && onlineNotice && (
         <div
+          key={onlineNotice.id}
           data-testid="chess-online-notice"
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-max max-w-[calc(100vw-24px)] rounded-xl bg-[#052654]/95 border border-sky-300/70 px-3.5 py-2 text-center text-xs font-semibold text-sky-100 shadow-lg backdrop-blur-sm"
+          className="ui-toast-enter pointer-events-none fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-max max-w-[calc(100vw-24px)] rounded-xl bg-[#052654]/95 border border-sky-300/70 px-3.5 py-2 text-center text-xs font-semibold text-sky-100 shadow-lg backdrop-blur-sm"
         >
           {onlineNotice.text}
         </div>

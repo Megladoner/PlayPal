@@ -75,7 +75,7 @@ export function ChessResultModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 overflow-hidden"
+      className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-labelledby="chess-gameover-title"
@@ -106,7 +106,7 @@ export function ChessResultModal({
       )}
 
       <div
-        className={`relative z-10 w-full max-w-[400px] rounded-3xl border-[2.5px] p-5 sm:p-6 text-center flex flex-col gap-4 ${frameStyle}`}
+        className={`ui-modal-card relative z-10 w-full max-w-[400px] rounded-3xl border-[2.5px] p-5 sm:p-6 text-center flex flex-col gap-4 ${frameStyle}`}
       >
         <div>
           <div

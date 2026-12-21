@@ -25,7 +25,7 @@ export function LocalSetup({
   return (
     <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center px-4 py-5 sm:px-6 lg:px-10">
       {/* Top Bar */}
-      <div className="w-full max-w-[920px] flex items-center justify-between gap-3 mb-5">
+      <div className="w-full max-w-[920px] flex items-center justify-between gap-3 mb-5 ui-screen-enter">
         <button
           type="button"
           onClick={onBack}
@@ -43,7 +43,7 @@ export function LocalSetup({
       </div>
 
       {/* Main Card */}
-      <div className="w-full max-w-[820px] player-card-frame rounded-3xl p-5 sm:p-7 flex flex-col gap-5">
+      <div className="w-full max-w-[820px] player-card-frame rounded-3xl p-5 sm:p-7 flex flex-col gap-5 ui-card-enter">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/15 pb-4">
           <div className="flex flex-col gap-1">

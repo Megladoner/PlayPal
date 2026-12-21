@@ -81,7 +81,7 @@ export function ChessChatPanel({
     <section
       data-testid="chess-chat-panel"
       aria-label="Room chat"
-      className="w-full rounded-2xl bg-[#052654]/95 border border-white/20 flex flex-col overflow-hidden min-w-0"
+      className="ui-panel-enter w-full rounded-2xl bg-[#052654]/95 border border-white/20 flex flex-col overflow-hidden min-w-0"
     >
       <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-white/10">
         <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-blue-200/85">
@@ -92,7 +92,7 @@ export function ChessChatPanel({
           type="button"
           onClick={onClose}
           aria-label="Close chat"
-          className="w-6 h-6 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+          className="w-6 h-6 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-colors"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -108,7 +108,7 @@ export function ChessChatPanel({
           </div>
         ) : (
           messages.map((msg) => (
-            <div key={msg.id} className="text-xs leading-snug break-words min-w-0">
+            <div key={msg.id} className="ui-panel-enter text-xs leading-snug break-words min-w-0">
               <span className="inline-flex items-center gap-1 font-semibold text-amber-200 mr-1.5">
                 {msg.fromSpectator || msg.fromColor === null ? (
                   <Eye className="w-3 h-3 text-sky-300 shrink-0" aria-label="Spectator" />

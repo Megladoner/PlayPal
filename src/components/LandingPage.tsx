@@ -52,7 +52,7 @@ export function LandingPage({ profile, onOpenProfile, onOpenGame }: LandingPageP
       )}
 
       <div className="w-full max-w-[960px] flex flex-col items-center gap-10 sm:gap-12">
-        <header className="w-full flex items-center justify-center">
+        <header className="w-full flex items-center justify-center ui-screen-enter">
           <PlayPalLogo size="lg" />
         </header>
 
@@ -66,13 +66,14 @@ export function LandingPage({ profile, onOpenProfile, onOpenGame }: LandingPageP
                 : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
           }`}
         >
-          {activeGames.map((game) => (
+          {activeGames.map((game, idx) => (
             <button
               key={game.id}
               type="button"
               data-testid={`game-card-${game.id}`}
               onClick={() => onOpenGame(game.route)}
-              className="group player-card-frame rounded-3xl p-5 sm:p-6 flex flex-col items-center gap-5 text-center transition-all duration-200 hover:-translate-y-1 hover:shadow-[0_14px_32px_rgba(4,22,54,0.6),0_0_0_2px_rgba(253,224,71,0.9)] active:translate-y-0 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300/80 cursor-pointer"
+              style={{ '--enter-delay': `${idx * 70}ms` } as React.CSSProperties}
+              className="ui-card-enter group player-card-frame rounded-3xl p-5 sm:p-6 flex flex-col items-center gap-5 text-center transition-all duration-200 hover:-translate-y-1 hover:shadow-[0_14px_32px_rgba(4,22,54,0.6),0_0_0_2px_rgba(253,224,71,0.9)] active:translate-y-0 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300/80 cursor-pointer"
             >
               <GameCardArt gameId={game.id} />
 

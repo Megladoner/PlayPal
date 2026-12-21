@@ -1617,7 +1617,7 @@ export default function App() {
   if (checkingRoom) {
     return (
       <div className="min-h-screen w-full ludo-arena-bg flex items-center justify-center p-4">
-        <div className="player-card-frame rounded-3xl px-8 py-6 text-center max-w-[360px] w-full">
+        <div className="ui-modal-card player-card-frame rounded-3xl px-8 py-6 text-center max-w-[360px] w-full">
           <div className="font-display text-xl font-bold text-white">Checking room…</div>
         </div>
       </div>
@@ -1630,7 +1630,7 @@ export default function App() {
         <div
           data-testid="room-missing-notice"
           role="alert"
-          className="player-card-frame rounded-3xl px-6 py-6 text-center max-w-[390px] w-full flex flex-col gap-2"
+          className="ui-modal-card player-card-frame rounded-3xl px-6 py-6 text-center max-w-[390px] w-full flex flex-col gap-2"
         >
           <div className="font-display text-2xl font-bold text-amber-300">
             {/is full/i.test(roomMissingNotice) ? 'Room Full' : 'Room Unavailable'}
@@ -1787,7 +1787,7 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen w-full ludo-arena-bg flex flex-col justify-between overflow-x-hidden transition-[padding] duration-200 ${
+      className={`ui-fade-enter min-h-screen w-full ludo-arena-bg flex flex-col justify-between overflow-x-hidden transition-[padding] duration-200 ${
         isChatOpen ? 'lg:pr-[340px]' : ''
       }`}
     >

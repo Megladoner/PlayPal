@@ -1,6 +1,7 @@
 import { AlertTriangle, ArrowLeft, Bot, Clock, Link2, Play, RotateCw, Shuffle, Users } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { PlayPalLogo } from '../components/PlayPalLogo';
+import { SlidingPillGroup } from '../components/SlidingPill';
 import type { UserProfile } from '../profile/profileStore';
 import { sanitizeChessRoomCode } from './onlineProtocol';
 import {
@@ -138,7 +139,7 @@ export function ChessHub({
         <span>Home</span>
       </button>
 
-      <div className="w-full max-w-[540px] flex flex-col items-center gap-5 sm:gap-6">
+      <div className="w-full max-w-[540px] flex flex-col items-center gap-5 sm:gap-6 ui-screen-enter">
         {/* Centered Top Brand Header */}
         <header className="w-full flex flex-col items-center gap-1">
           <button
@@ -159,10 +160,12 @@ export function ChessHub({
           {/* Launch Panel */}
           <div className="player-card-frame rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
             {/* Mode Tabs */}
-            <div
+            <SlidingPillGroup
+              activeKey={mode}
+              pillClassName="bg-amber-400 shadow-sm"
               className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#052654]"
               role="tablist"
-              aria-label="Chess game mode"
+              ariaLabel="Chess game mode"
             >
               <button
                 type="button"
@@ -170,9 +173,9 @@ export function ChessHub({
                 data-testid="chess-tab-local"
                 aria-selected={mode === 'local'}
                 onClick={() => setMode('local')}
-                className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[44px] sm:h-10 px-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`relative z-10 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[44px] sm:h-10 px-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   mode === 'local'
-                    ? 'bg-amber-400 text-slate-950 shadow-sm'
+                    ? 'text-slate-950'
                     : 'text-blue-100 hover:bg-white/10'
                 }`}
               >
@@ -186,9 +189,9 @@ export function ChessHub({
                 data-testid="chess-tab-computer"
                 aria-selected={mode === 'computer'}
                 onClick={() => setMode('computer')}
-                className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[44px] sm:h-10 px-1.5 rounded-lg text-[11px] sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`relative z-10 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[44px] sm:h-10 px-1.5 rounded-lg text-[11px] sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   mode === 'computer'
-                    ? 'bg-amber-400 text-slate-950 shadow-sm'
+                    ? 'text-slate-950'
                     : 'text-blue-100 hover:bg-white/10'
                 }`}
               >
@@ -205,20 +208,20 @@ export function ChessHub({
                   setMode('online');
                   setLocalJoinError(null);
                 }}
-                className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[44px] sm:h-10 px-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`relative z-10 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[44px] sm:h-10 px-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   mode === 'online'
-                    ? 'bg-amber-400 text-slate-950 shadow-sm'
+                    ? 'text-slate-950'
                     : 'text-blue-100 hover:bg-white/10'
                 }`}
               >
                 <Link2 className="w-4 h-4 shrink-0" />
                 <span>Online</span>
               </button>
-            </div>
+            </SlidingPillGroup>
 
             {/* Player Names Row */}
             {mode === 'local' ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div key="names-local" className="grid grid-cols-1 sm:grid-cols-2 gap-3 ui-panel-enter">
                 <div className="flex flex-col gap-1">
                   <label
                     htmlFor="chess-player-name-input"
@@ -277,12 +280,14 @@ export function ChessHub({
 
                 {/* Computer Level Selector (Vs Computer mode only) */}
                 {mode === 'computer' && (
-                  <div className="flex flex-col gap-1.5">
+                  <div className="flex flex-col gap-1.5 ui-panel-enter">
                     <span className="text-xs font-medium text-blue-100">Level</span>
-                    <div
+                    <SlidingPillGroup
+                      activeKey={aiLevelId}
+                      pillClassName="bg-emerald-400 shadow-sm"
                       className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#052654]"
                       role="radiogroup"
-                      aria-label="Choose computer level"
+                      ariaLabel="Choose computer level"
                     >
                       {CHESS_AI_LEVELS.map((level) => {
                         const selected = aiLevelId === level.id;
@@ -295,11 +300,11 @@ export function ChessHub({
                             aria-checked={selected}
                             data-testid={`chess-level-${level.id}`}
                             onClick={() => setAiLevelId(level.id)}
-                            className={`h-9 px-2 rounded-lg text-xs font-semibold flex items-center justify-center leading-tight transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                            className={`relative z-10 h-9 px-2 rounded-lg text-xs font-semibold flex items-center justify-center leading-tight transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
                               isGm ? 'col-span-2 sm:col-span-2' : ''
                             } ${
                               selected
-                                ? 'bg-emerald-400 text-slate-950 shadow-sm'
+                                ? 'text-slate-950'
                                 : 'text-blue-100 hover:bg-white/10'
                             }`}
                           >
@@ -307,18 +312,20 @@ export function ChessHub({
                           </button>
                         );
                       })}
-                    </div>
+                    </SlidingPillGroup>
                   </div>
                 )}
               </>
             )}
 
             {mode === 'online' && (
-              <div className="flex flex-col gap-3">
-                <div
+              <div className="flex flex-col gap-3 ui-panel-enter">
+                <SlidingPillGroup
+                  activeKey={onlineAction}
+                  pillClassName="bg-sky-400 shadow-sm"
                   className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#052654]"
                   role="radiogroup"
-                  aria-label="Online action"
+                  ariaLabel="Online action"
                 >
                   <button
                     type="button"
@@ -329,9 +336,9 @@ export function ChessHub({
                       setOnlineAction('create');
                       setLocalJoinError(null);
                     }}
-                    className={`h-9 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                    className={`relative z-10 h-9 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
                       onlineAction === 'create'
-                        ? 'bg-sky-400 text-slate-950 shadow-sm'
+                        ? 'text-slate-950'
                         : 'text-blue-100 hover:bg-white/10'
                     }`}
                   >
@@ -346,18 +353,18 @@ export function ChessHub({
                       setOnlineAction('join');
                       setLocalJoinError(null);
                     }}
-                    className={`h-9 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                    className={`relative z-10 h-9 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
                       onlineAction === 'join'
-                        ? 'bg-sky-400 text-slate-950 shadow-sm'
+                        ? 'text-slate-950'
                         : 'text-blue-100 hover:bg-white/10'
                     }`}
                   >
                     Join by code
                   </button>
-                </div>
+                </SlidingPillGroup>
 
                 {onlineAction === 'join' && (
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-1 ui-panel-enter">
                     <label
                       htmlFor="chess-join-code-input"
                       className="text-xs font-medium text-blue-100"
@@ -387,7 +394,7 @@ export function ChessHub({
                   <div
                     role="alert"
                     data-testid="chess-online-error"
-                    className="rounded-xl bg-rose-950/90 border border-rose-300/70 px-3 py-2 flex items-center gap-2 text-xs text-rose-100"
+                    className="rounded-xl bg-rose-950/90 border border-rose-300/70 px-3 py-2 flex items-center gap-2 text-xs text-rose-100 ui-panel-enter"
                   >
                     <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
                     <span>{localJoinError || onlineError}</span>
@@ -398,91 +405,95 @@ export function ChessHub({
 
             {/* Time Control Selector (local, computer, and online create) */}
             {(mode !== 'online' || onlineAction === 'create') && (
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-1.5 ui-panel-enter">
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-100">
-                <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
-                <span>Time control</span>
-              </span>
-              <div
-                className="grid grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#052654]"
-                role="radiogroup"
-                aria-label="Choose time control"
-              >
-                {TIME_CONTROLS.map((tc) => {
-                  const selected = timeControlId === tc.id;
-                  const isNone = tc.id === 'none';
-                  return (
-                    <button
-                      key={tc.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      data-testid={`chess-time-${tc.id}`}
-                      onClick={() => setTimeControlId(tc.id)}
-                      className={`h-9 px-2 rounded-lg text-xs font-semibold flex items-center justify-center tabular-nums transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 whitespace-nowrap ${
-                        isNone ? 'col-span-2' : ''
-                      } ${
-                        selected
-                          ? 'bg-amber-400 text-slate-950 shadow-sm'
-                          : 'text-blue-100 hover:bg-white/10'
-                      }`}
-                    >
-                      {tc.label}
-                    </button>
-                  );
-                })}
-                </div>
+                  <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                  <span>Time control</span>
+                </span>
+                <SlidingPillGroup
+                  activeKey={timeControlId}
+                  pillClassName="bg-amber-400 shadow-sm"
+                  className="grid grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#052654]"
+                  role="radiogroup"
+                  ariaLabel="Choose time control"
+                >
+                  {TIME_CONTROLS.map((tc) => {
+                    const selected = timeControlId === tc.id;
+                    const isNone = tc.id === 'none';
+                    return (
+                      <button
+                        key={tc.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        data-testid={`chess-time-${tc.id}`}
+                        onClick={() => setTimeControlId(tc.id)}
+                        className={`relative z-10 h-9 px-2 rounded-lg text-xs font-semibold flex items-center justify-center tabular-nums transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 whitespace-nowrap ${
+                          isNone ? 'col-span-2' : ''
+                        } ${
+                          selected
+                            ? 'text-slate-950'
+                            : 'text-blue-100 hover:bg-white/10'
+                        }`}
+                      >
+                        {tc.label}
+                      </button>
+                    );
+                  })}
+                </SlidingPillGroup>
               </div>
             )}
 
             {/* Side Picker (local and computer modes only; online rooms are always randomized) */}
             {mode !== 'online' && (
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-1.5 ui-panel-enter">
                 <span className="text-xs font-medium text-blue-100">Your side</span>
-              <div
-                className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#052654]"
-                role="radiogroup"
-                aria-label="Choose your chess side"
-              >
-                {(
-                  [
-                    { value: 'white', label: 'White' },
-                    { value: 'black', label: 'Black' },
-                    { value: 'random', label: 'Random' },
-                  ] as const
-                ).map(({ value, label }) => {
-                  const selected = sideChoice === value;
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      data-testid={`chess-side-${value}`}
-                      onClick={() => setSideChoice(value)}
-                      className={`h-9 px-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
-                        selected
-                          ? 'bg-sky-400 text-slate-950 shadow-sm'
-                          : 'text-blue-100 hover:bg-white/10'
-                      }`}
-                    >
-                      {value === 'random' ? (
-                        <Shuffle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      ) : (
-                        <span
-                          className={`inline-block w-3 h-3 rounded-full border shrink-0 ${
-                            value === 'white'
-                              ? 'bg-white border-slate-300'
-                              : 'bg-slate-900 border-slate-400'
-                          }`}
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span>{label}</span>
-                    </button>
-                  );
-                })}
-                </div>
+                <SlidingPillGroup
+                  activeKey={sideChoice}
+                  pillClassName="bg-sky-400 shadow-sm"
+                  className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#052654]"
+                  role="radiogroup"
+                  ariaLabel="Choose your chess side"
+                >
+                  {(
+                    [
+                      { value: 'white', label: 'White' },
+                      { value: 'black', label: 'Black' },
+                      { value: 'random', label: 'Random' },
+                    ] as const
+                  ).map(({ value, label }) => {
+                    const selected = sideChoice === value;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        data-testid={`chess-side-${value}`}
+                        onClick={() => setSideChoice(value)}
+                        className={`relative z-10 h-9 px-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                          selected
+                            ? 'text-slate-950'
+                            : 'text-blue-100 hover:bg-white/10'
+                        }`}
+                      >
+                        {value === 'random' ? (
+                          <Shuffle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <span
+                            className={`inline-block w-3 h-3 rounded-full border shrink-0 ${
+                              value === 'white'
+                                ? 'bg-white border-slate-300'
+                                : 'bg-slate-900 border-slate-400'
+                            }`}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </SlidingPillGroup>
               </div>
             )}
 
@@ -491,7 +502,7 @@ export function ChessHub({
 
             {/* Face-to-face toggle (Local mode only) */}
             {mode === 'local' && (
-              <div className="flex items-center justify-between gap-3 rounded-xl bg-[#052654] px-3 py-2.5 border border-white/15">
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-[#052654] px-3 py-2.5 border border-white/15 ui-panel-enter">
                 <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-white">
                   <RotateCw className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
                   <span>Face-to-face</span>

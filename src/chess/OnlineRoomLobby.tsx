@@ -149,7 +149,7 @@ export function OnlineRoomLobby({
   return (
     <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center px-3 sm:px-6 lg:px-10 py-4 sm:py-5 overflow-x-hidden">
       {/* Top Bar */}
-      <div className="w-full max-w-[760px] flex items-center justify-between gap-2 mb-4 sm:mb-5">
+      <div className="ui-screen-enter w-full max-w-[760px] flex items-center justify-between gap-2 mb-4 sm:mb-5">
         <button
           type="button"
           data-testid="chess-online-leave"
@@ -203,7 +203,7 @@ export function OnlineRoomLobby({
       )}
 
       {/* Main Lobby Card */}
-      <div className="w-full max-w-[760px] player-card-frame rounded-3xl p-4 sm:p-7 flex flex-col gap-4 sm:gap-5">
+      <div className="ui-card-enter w-full max-w-[760px] player-card-frame rounded-3xl p-4 sm:p-7 flex flex-col gap-4 sm:gap-5">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-white/15 pb-4">
           <div className="flex flex-col gap-1 min-w-0">
@@ -551,10 +551,11 @@ export function OnlineRoomLobby({
       {/* Non-blocking fixed bottom toast so notices never shift layout or block taps */}
       {activeNotice && (
         <div
+          key={activeNotice.id}
           data-testid="chess-lobby-notice"
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-max max-w-[calc(100vw-24px)] rounded-xl bg-[#052654]/95 border border-sky-300/70 px-3.5 py-2 text-center text-xs font-semibold text-sky-100 shadow-lg backdrop-blur-sm"
+          className="ui-toast-enter pointer-events-none fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-max max-w-[calc(100vw-24px)] rounded-xl bg-[#052654]/95 border border-sky-300/70 px-3.5 py-2 text-center text-xs font-semibold text-sky-100 shadow-lg backdrop-blur-sm"
         >
           {activeNotice.text}
         </div>

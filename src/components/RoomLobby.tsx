@@ -21,6 +21,7 @@ import type { UserProfile } from '../profile/profileStore';
 import { PlayerAvatar } from './PlayerAvatar';
 import { PlayPalLogo } from './PlayPalLogo';
 import { ProfileButton } from './ProfileButton';
+import { SlidingPillGroup } from './SlidingPill';
 
 interface RoomLobbyProps {
   lobby: RoomLobbyState;
@@ -81,7 +82,7 @@ export function RoomLobby({
   return (
     <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center px-4 py-5 sm:px-6 lg:px-10">
       {/* Top Bar */}
-      <div className="w-full max-w-[920px] flex items-center justify-between gap-3 mb-5">
+      <div className="w-full max-w-[920px] flex items-center justify-between gap-3 mb-5 ui-screen-enter">
         <button
           type="button"
           onClick={onLeaveRoom}
@@ -129,7 +130,7 @@ export function RoomLobby({
       )}
 
       {/* Main Lobby Card */}
-      <div className="w-full max-w-[760px] player-card-frame rounded-3xl p-5 sm:p-7 flex flex-col gap-5">
+      <div className="w-full max-w-[760px] player-card-frame rounded-3xl p-5 sm:p-7 flex flex-col gap-5 ui-card-enter">
         {/* Room Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/15 pb-4">
           <div className="flex flex-col gap-1">
@@ -317,7 +318,13 @@ export function RoomLobby({
             <>
               <div className="flex items-center gap-2.5 flex-wrap">
                 <span className="text-xs font-semibold text-blue-100">Match Size</span>
-                <div className="flex items-center gap-1 p-1 rounded-xl bg-[#083066]">
+                <SlidingPillGroup
+                  activeKey={lobby.maxPlayers}
+                  pillClassName="bg-sky-400 shadow-sm"
+                  className="flex items-center gap-1 p-1 rounded-xl bg-[#083066]"
+                  role="radiogroup"
+                  ariaLabel="Match size"
+                >
                   {([2, 3, 4] as const).map((count) => {
                     const disabled = count < lobby.members.length;
                     const active = lobby.maxPlayers === count;
@@ -325,14 +332,16 @@ export function RoomLobby({
                       <button
                         key={count}
                         type="button"
+                        role="radio"
+                        aria-checked={active}
                         disabled={disabled}
                         onClick={() => onChangeMaxPlayers(count)}
                         data-testid={`lobby-size-${count}`}
-                        className={`h-8 px-3 rounded-lg text-xs font-bold tabular-nums transition-colors ${
+                        className={`relative z-10 h-8 px-3 rounded-lg text-xs font-bold tabular-nums transition-colors ${
                           disabled
                             ? 'text-blue-200/30 cursor-not-allowed'
                             : active
-                              ? 'bg-sky-400 text-slate-950 cursor-pointer'
+                              ? 'text-slate-950 cursor-pointer'
                               : 'text-blue-100 hover:bg-white/10 cursor-pointer'
                         }`}
                       >
@@ -340,7 +349,7 @@ export function RoomLobby({
                       </button>
                     );
                   })}
-                </div>
+                </SlidingPillGroup>
               </div>
 
               <label className="flex items-center gap-2 text-xs font-medium text-blue-100 cursor-pointer select-none">

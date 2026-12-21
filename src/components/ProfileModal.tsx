@@ -21,6 +21,7 @@ import {
   type UserProfile,
 } from '../profile/profileStore';
 import { PlayerAvatar } from './PlayerAvatar';
+import { SlidingPillGroup } from './SlidingPill';
 
 interface ProfileModalProps {
   mode: 'onboarding' | 'manage';
@@ -128,7 +129,7 @@ export function ProfileModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-[2px]"
+      className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="profile-modal-title"
@@ -139,7 +140,7 @@ export function ProfileModal({
         }
       }}
     >
-      <div className="player-card-frame w-full max-w-[440px] max-h-[90vh] overflow-y-auto rounded-3xl p-5 sm:p-6 flex flex-col gap-4">
+      <div className="ui-modal-card player-card-frame w-full max-w-[440px] max-h-[90vh] overflow-y-auto rounded-3xl p-5 sm:p-6 flex flex-col gap-4">
         {/* Header */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -183,7 +184,13 @@ export function ProfileModal({
 
         {/* Tabs in Manage Mode */}
         {!isOnboarding && !showChessReplays && (
-          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#052654]" role="tablist" aria-label="Profile tabs">
+          <SlidingPillGroup
+            activeKey={activeTab}
+            pillClassName="bg-amber-400 shadow-sm"
+            className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#052654]"
+            role="tablist"
+            ariaLabel="Profile tabs"
+          >
             <button
               type="button"
               role="tab"
@@ -192,9 +199,9 @@ export function ProfileModal({
                 setShowChessReplays(false);
                 setActiveTab('profile');
               }}
-              className={`h-9 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              className={`relative z-10 h-9 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                 activeTab === 'profile'
-                  ? 'bg-amber-400 text-slate-950'
+                  ? 'text-slate-950'
                   : 'text-blue-100 hover:bg-white/10'
               }`}
             >
@@ -210,21 +217,21 @@ export function ProfileModal({
                 setShowChessReplays(false);
                 setActiveTab('stats');
               }}
-              className={`h-9 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              className={`relative z-10 h-9 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                 activeTab === 'stats'
-                  ? 'bg-amber-400 text-slate-950'
+                  ? 'text-slate-950'
                   : 'text-blue-100 hover:bg-white/10'
               }`}
             >
               <BarChart3 className="w-4 h-4" />
               <span>Stats</span>
             </button>
-          </div>
+          </SlidingPillGroup>
         )}
 
         {/* Profile Form */}
         {(isOnboarding || activeTab === 'profile') && (
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <form onSubmit={handleSubmit} className="flex flex-col gap-4 ui-panel-enter">
             {/* Avatar Preview & Upload */}
             <div className="flex items-center gap-4">
               <div className="w-20 h-20 rounded-2xl overflow-hidden border-[3px] border-amber-300 bg-slate-100 shadow-lg shrink-0">
@@ -348,7 +355,7 @@ export function ProfileModal({
 
         {/* Per-Game Stats Tracker */}
         {!isOnboarding && activeTab === 'stats' && !showChessReplays && ludoStats && (
-          <div className="flex flex-col gap-3" data-testid="profile-stats-panel">
+          <div className="flex flex-col gap-3 ui-slide-right" data-testid="profile-stats-panel">
             {/* Classic Ludo Tracker */}
             <div className="rounded-2xl bg-[#052654] border border-amber-400/50 p-4 flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
@@ -470,7 +477,7 @@ export function ProfileModal({
 
         {/* Dedicated Chess Replays Section */}
         {!isOnboarding && activeTab === 'stats' && showChessReplays && (
-          <div className="flex flex-col gap-3" data-testid="chess-replays-section">
+          <div className="flex flex-col gap-3 ui-slide-left" data-testid="chess-replays-section">
             <div className="flex items-center justify-between gap-2 px-0.5">
               <div className="text-xs font-medium text-blue-200/80">
                 Sorted by date &amp; time (newest first)

@@ -58,7 +58,7 @@ export function ChatDrawer({
     <aside
       aria-label="Room chat"
       data-testid="chat-drawer"
-      className="fixed inset-y-0 right-0 z-50 w-full max-w-[340px] flex flex-col bg-[#082f63] border-l-2 border-amber-400/80 shadow-[-12px_0_32px_rgba(2,12,32,0.55)]"
+      className="ui-drawer-right fixed inset-y-0 right-0 z-50 w-full max-w-[340px] flex flex-col bg-[#082f63] border-l-2 border-amber-400/80 shadow-[-12px_0_32px_rgba(2,12,32,0.55)]"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-white/15">

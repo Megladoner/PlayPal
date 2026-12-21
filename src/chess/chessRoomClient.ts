@@ -3,6 +3,7 @@ import {
   getChessWsBaseUrl,
   sanitizeChessRoomCode,
   type OnlineChatMessage,
+  type OnlineRoomNotice,
   type OnlineRoomSnapshot,
 } from './onlineProtocol';
 import type { TimeControlId } from './timeControl';
@@ -21,6 +22,7 @@ export interface ChessRoomClientCallbacks {
   onStatusChange: (status: 'connecting' | 'connected' | 'reconnecting' | 'closed') => void;
   onState: (snapshot: OnlineRoomSnapshot) => void;
   onChat: (message: OnlineChatMessage) => void;
+  onNotice?: (notice: OnlineRoomNotice) => void;
   onError: (code: string, message: string, fatal: boolean) => void;
   onRoomClosed: (message: string) => void;
 }
@@ -109,6 +111,10 @@ export class ChessRoomClient {
 
   public sendStartGame(): boolean {
     return this.send({ type: 'start_game' });
+  }
+
+  public sendSwapSpectator(spectatorId: string): boolean {
+    return this.send({ type: 'swap_spectator', spectatorId });
   }
 
   public sendLeaveRoom(): boolean {
@@ -232,6 +238,11 @@ export class ChessRoomClient {
 
       if (msg.type === 'chat' && msg.message) {
         this.callbacks.onChat(msg.message as OnlineChatMessage);
+        return;
+      }
+
+      if (msg.type === 'notice' && msg.notice) {
+        this.callbacks.onNotice?.(msg.notice as OnlineRoomNotice);
         return;
       }
 

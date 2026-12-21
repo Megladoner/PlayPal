@@ -12,8 +12,10 @@ interface ChessResultModalProps {
   durationMs: number;
   piecesCaptured: number;
   canReviewGame: boolean;
+  isSpectator?: boolean;
   rematchLabel?: string;
   rematchDisabled?: boolean;
+  setupLabel?: string;
   onReviewGame: () => void;
   onRematch: () => void;
   onNewGame: () => void;
@@ -44,8 +46,10 @@ export function ChessResultModal({
   durationMs,
   piecesCaptured,
   canReviewGame,
+  isSpectator = false,
   rematchLabel = 'Rematch',
   rematchDisabled = false,
+  setupLabel = 'Setup',
   onReviewGame,
   onRematch,
   onNewGame,
@@ -158,27 +162,29 @@ export function ChessResultModal({
             </button>
           )}
 
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              data-testid="chess-result-rematch"
-              disabled={rematchDisabled}
-              onClick={onRematch}
-              className="h-11 rounded-xl bg-emerald-400 hover:bg-emerald-300 disabled:opacity-65 disabled:cursor-not-allowed text-slate-950 font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer px-2"
-            >
-              <ArrowLeftRight className="w-4 h-4 shrink-0" />
-              <span className="truncate">{rematchLabel}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="chess-gameover-new-game"
-              onClick={onNewGame}
-              className="h-11 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-sm sm:text-base flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4 shrink-0" />
-              <span>New game</span>
-            </button>
-          </div>
+          {!isSpectator && (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="chess-result-rematch"
+                disabled={rematchDisabled}
+                onClick={onRematch}
+                className="h-11 rounded-xl bg-emerald-400 hover:bg-emerald-300 disabled:opacity-65 disabled:cursor-not-allowed text-slate-950 font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer px-2"
+              >
+                <ArrowLeftRight className="w-4 h-4 shrink-0" />
+                <span className="truncate">{rematchLabel}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="chess-gameover-new-game"
+                onClick={onNewGame}
+                className="h-11 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-sm sm:text-base flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4 shrink-0" />
+                <span>New game</span>
+              </button>
+            </div>
+          )}
 
           <div className="grid grid-cols-3 gap-2">
             <button
@@ -197,7 +203,7 @@ export function ChessResultModal({
               className="h-10 rounded-xl bg-white/12 hover:bg-white/22 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
             >
               <SlidersHorizontal className="w-4 h-4 shrink-0" />
-              <span>Setup</span>
+              <span>{setupLabel}</span>
             </button>
             <button
               type="button"

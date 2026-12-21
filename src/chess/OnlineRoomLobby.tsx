@@ -1,9 +1,11 @@
 import {
   ArrowLeft,
+  ArrowLeftRight,
   Check,
   Clock,
   Copy,
   Crown,
+  Eye,
   Lock,
   MessageSquare,
   Play,
@@ -20,7 +22,9 @@ import type { UserProfile } from '../profile/profileStore';
 import { ChessChatPanel } from './ChessChat';
 import {
   getChessInviteUrl,
+  ONLINE_MAX_SPECTATORS,
   type OnlineChatMessage,
+  type OnlineRoomNotice,
   type OnlineRoomSnapshot,
   type OnlineSeatInfo,
 } from './onlineProtocol';
@@ -33,12 +37,14 @@ interface OnlineRoomLobbyProps {
   profile: UserProfile;
   connectionStatus: 'connecting' | 'connected' | 'reconnecting' | 'closed';
   errorMessage: string | null;
+  activeNotice?: OnlineRoomNotice | null;
   chatOpen: boolean;
   messages: OnlineChatMessage[];
   unreadChat: number;
   onToggleChat: () => void;
   onSendChat: (text: string) => boolean;
   onStartMatch: () => void;
+  onSwapSpectator?: (spectatorId: string) => void;
   onLeaveRoom: () => void;
 }
 
@@ -49,12 +55,14 @@ export function OnlineRoomLobby({
   profile,
   connectionStatus,
   errorMessage,
+  activeNotice = null,
   chatOpen,
   messages,
   unreadChat,
   onToggleChat,
   onSendChat,
   onStartMatch,
+  onSwapSpectator,
   onLeaveRoom,
 }: OnlineRoomLobbyProps) {
   const [copied, setCopied] = useState(false);
@@ -74,6 +82,12 @@ export function OnlineRoomLobby({
     return aHost ? -1 : 1;
   });
 
+  const isSpectator = Boolean(
+    snapshot && (snapshot.yourRole === 'spectator' || snapshot.yourColor === null),
+  );
+  const spectators = snapshot?.spectators ?? [];
+  const hasOpponentSeat = seated.length === 2;
+
   // Before the very first snapshot arrives, show local player as provisional host seat
   const displaySeats: Array<(OnlineSeatInfo & { isYou: boolean; isHostSeat: boolean }) | null> =
     snapshot
@@ -81,7 +95,7 @@ export function OnlineRoomLobby({
           const seat = seated[idx];
           if (!seat) return null;
           const isHostSeat = Boolean(seat.isHost ?? snapshot.hostColor === seat.color);
-          const isYou = snapshot.yourColor === seat.color;
+          const isYou = !isSpectator && snapshot.yourColor === seat.color;
           return { ...seat, isYou, isHostSeat };
         })
       : [
@@ -101,8 +115,10 @@ export function OnlineRoomLobby({
 
   const playerCount = snapshot ? seated.length : 1;
   const isHost = snapshot
-    ? snapshot.yourColor === snapshot.hostColor ||
-      Boolean(snapshot.seats[snapshot.yourColor]?.isHost)
+    ? !isSpectator &&
+      snapshot.yourColor !== null &&
+      (snapshot.yourColor === snapshot.hostColor ||
+        Boolean(snapshot.seats[snapshot.yourColor]?.isHost))
     : true;
   const hostSeat = displaySeats.find((s) => s?.isHostSeat) ?? displaySeats[0];
   const canStart = Boolean(snapshot && isHost && seated.length === 2 && connectionStatus === 'connected');
@@ -186,6 +202,18 @@ export function OnlineRoomLobby({
         </div>
       )}
 
+      {/* Short join/leave/swap notice */}
+      {activeNotice && (
+        <div
+          data-testid="chess-lobby-notice"
+          role="status"
+          aria-live="polite"
+          className="w-full max-w-[760px] mb-3 rounded-xl bg-sky-500/20 border border-sky-300/60 px-4 py-1.5 text-center text-xs font-semibold text-sky-100"
+        >
+          {activeNotice.text}
+        </div>
+      )}
+
       {/* Main Lobby Card */}
       <div className="w-full max-w-[760px] player-card-frame rounded-3xl p-4 sm:p-7 flex flex-col gap-4 sm:gap-5">
         {/* Header */}
@@ -202,11 +230,26 @@ export function OnlineRoomLobby({
                 <Users className="w-3.5 h-3.5" />
                 {playerCount}/2 Players
               </span>
-              {!isHost && snapshot && (
-                <span className="px-2 py-1 rounded-lg bg-amber-400/15 border border-amber-300/40 text-[11px] font-semibold text-amber-200 flex items-center gap-1">
-                  <Lock className="w-3 h-3" />
-                  Locked by Host
+              <span
+                data-testid="chess-lobby-spectator-count"
+                className="px-2.5 py-1 rounded-lg bg-[#052654] border border-white/20 text-xs font-bold text-blue-200 flex items-center gap-1 tabular-nums"
+              >
+                <Eye className="w-3.5 h-3.5 text-sky-300" />
+                {spectators.length}/{ONLINE_MAX_SPECTATORS} Watching
+              </span>
+              {isSpectator ? (
+                <span className="px-2 py-1 rounded-lg bg-sky-400/15 border border-sky-300/40 text-[11px] font-semibold text-sky-200 flex items-center gap-1">
+                  <Eye className="w-3 h-3" />
+                  Spectating
                 </span>
+              ) : (
+                !isHost &&
+                snapshot && (
+                  <span className="px-2 py-1 rounded-lg bg-amber-400/15 border border-amber-300/40 text-[11px] font-semibold text-amber-200 flex items-center gap-1">
+                    <Lock className="w-3 h-3" />
+                    Locked by Host
+                  </span>
+                )
               )}
             </div>
             <div className="flex items-center gap-1.5 text-xs text-blue-100/85">
@@ -348,6 +391,94 @@ export function OnlineRoomLobby({
           })}
         </div>
 
+        {/* Spectators Section */}
+        <div
+          data-testid="chess-lobby-spectators"
+          className="rounded-2xl bg-[#052654]/80 border border-white/15 p-3.5 flex flex-col gap-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-blue-200/85">
+              <Eye className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+              <span>Spectators ({spectators.length}/{ONLINE_MAX_SPECTATORS})</span>
+            </span>
+            {isHost && spectators.length > 0 && (
+              <span className="text-[11px] text-blue-200/70">
+                {hasOpponentSeat ? 'Swap any spectator in' : 'Pick an opponent'}
+              </span>
+            )}
+          </div>
+
+          {spectators.length === 0 ? (
+            <div className="text-xs text-blue-200/60 py-1">
+              No spectators yet. Extra visitors joining via the link can watch here.
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {spectators.map((sp) => {
+                const isSelf = isSpectator && snapshot?.yourSpectatorId === sp.id;
+                const avatarUrl = isSelf
+                  ? profile.avatarType === 'custom'
+                    ? profile.customImageDataUrl
+                    : undefined
+                  : sp.avatarUrl?.startsWith('data:image/jpeg;base64,')
+                    ? sp.avatarUrl
+                    : undefined;
+                return (
+                  <div
+                    key={sp.id}
+                    data-testid={`chess-lobby-spectator-${sp.id}`}
+                    className="rounded-xl bg-[#07346d] border border-white/15 px-3 py-2 flex items-center justify-between gap-2.5"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <div className="w-9 h-9 rounded-lg overflow-hidden bg-slate-100 border border-white/70 shrink-0">
+                        <PlayerAvatar
+                          avatarId={(sp.avatarId ?? (isSelf ? profile.avatarId : 'explorer')) as UserProfile['avatarId']}
+                          imageUrl={avatarUrl}
+                          name={sp.name}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-sm font-semibold text-white truncate">
+                            {sp.name}
+                          </span>
+                          {isSelf && (
+                            <span className="px-1.5 py-0.5 rounded bg-sky-400/20 border border-sky-300/40 text-[9px] font-bold text-sky-200 uppercase shrink-0">
+                              You
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-blue-200/75 flex items-center gap-1 mt-0.5">
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              sp.connected ? 'bg-emerald-400' : 'bg-amber-400'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span>{sp.connected ? 'Online' : 'Offline'}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {isHost && onSwapSpectator && (
+                      <button
+                        type="button"
+                        data-testid={`chess-swap-spectator-${sp.id}`}
+                        disabled={!isConnected}
+                        onClick={() => onSwapSpectator(sp.id)}
+                        className="h-8 px-2.5 rounded-lg bg-sky-400 hover:bg-sky-300 disabled:opacity-45 disabled:cursor-not-allowed text-slate-950 text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors whitespace-nowrap"
+                      >
+                        <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                        <span>{hasOpponentSeat ? 'Swap' : 'Play'}</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         {/* Settings Bar */}
         <div className="rounded-2xl bg-[#052654] border border-white/15 p-3.5 flex flex-wrap items-center justify-between gap-2.5 text-xs text-blue-100/90">
           <div className="inline-flex items-center gap-2 font-semibold tabular-nums">
@@ -422,7 +553,9 @@ export function OnlineRoomLobby({
             data-testid="chess-lobby-waiting-banner"
             className="w-full rounded-xl bg-[#052654] border border-amber-300/35 px-4 py-3.5 text-center text-sm font-semibold text-amber-200"
           >
-            Waiting for {hostSeat?.name ?? 'the host'} to start the match…
+            {isSpectator
+              ? `Watching lobby · Waiting for ${hostSeat?.name ?? 'the host'} to start…`
+              : `Waiting for ${hostSeat?.name ?? 'the host'} to start the match…`}
           </div>
         )}
       </div>

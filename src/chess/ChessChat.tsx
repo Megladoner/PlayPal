@@ -1,4 +1,4 @@
-import { MessageSquare, Send, X } from 'lucide-react';
+import { Eye, MessageSquare, Send, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ONLINE_CHAT_MAX_LENGTH,
@@ -110,7 +110,9 @@ export function ChessChatPanel({
           messages.map((msg) => (
             <div key={msg.id} className="text-xs leading-snug break-words min-w-0">
               <span className="inline-flex items-center gap-1 font-semibold text-amber-200 mr-1.5">
-                {showSideDot && (
+                {msg.fromSpectator || msg.fromColor === null ? (
+                  <Eye className="w-3 h-3 text-sky-300 shrink-0" aria-label="Spectator" />
+                ) : showSideDot ? (
                   <span
                     className={`inline-block w-2 h-2 rounded-full border shrink-0 ${
                       msg.fromColor === 'w'
@@ -118,7 +120,7 @@ export function ChessChatPanel({
                         : 'bg-slate-900 border-slate-400'
                     }`}
                   />
-                )}
+                ) : null}
                 <span>{msg.senderName}</span>
               </span>
               <span className="text-white/95">{msg.text}</span>

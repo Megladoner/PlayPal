@@ -1419,9 +1419,9 @@ export default function App() {
         }
         if (!result.canJoin && !hasSavedSeatToken(invitedCode)) {
           redirectToHomeWithNotice(
-            result.status === 'playing'
-              ? `Room ${invitedCode} has already started playing.`
-              : `Room ${invitedCode} is already full (2/2).`,
+            result.full || result.status === 'waiting' || result.status === 'playing' || result.status === 'finished'
+              ? `Room ${invitedCode} is full. Taking you to the home page…`
+              : `Room ${invitedCode} doesn't exist anymore. Taking you to the home page…`,
             false,
           );
           return;
@@ -1632,7 +1632,9 @@ export default function App() {
           role="alert"
           className="player-card-frame rounded-3xl px-6 py-6 text-center max-w-[390px] w-full flex flex-col gap-2"
         >
-          <div className="font-display text-2xl font-bold text-amber-300">Room Unavailable</div>
+          <div className="font-display text-2xl font-bold text-amber-300">
+            {/is full/i.test(roomMissingNotice) ? 'Room Full' : 'Room Unavailable'}
+          </div>
           <div className="text-sm font-medium text-blue-100 leading-relaxed">{roomMissingNotice}</div>
         </div>
       </div>

@@ -11,6 +11,7 @@ import {
   hasOnlyKing,
   MAX_CREATE_JOIN_MESSAGE_LENGTH,
   MAX_MESSAGE_LENGTH,
+  MAX_SPECTATORS,
   parseWsMessage,
   type PersistedRoomState,
 } from '../cloudflare/chess-worker.ts';
@@ -18,6 +19,9 @@ import {
 const TOKEN_A = 'aaaa1111bbbb2222cccc3333dddd4444';
 const TOKEN_B = 'eeee5555ffff6666gggg7777hhhh8888';
 const TOKEN_C = 'iiii9999jjjj0000kkkk1111llll2222';
+const TOKEN_D = 'mmmm3333nnnn4444oooo5555pppp6666';
+const TOKEN_E = 'qqqq7777rrrr8888ssss9999tttt0000';
+const TOKEN_F = 'uuuu1111vvvv2222wwww3333xxxx4444';
 
 function createClock(startMs = 1_700_000_000_000) {
   let now = startMs;
@@ -200,12 +204,27 @@ describe('ChessRoomEngine server rules', () => {
     assert.equal(engine.state!.moves.length, 1);
   });
 
-  it('allows only two seats, rejects a third player, and never leaks secret tokens', () => {
+  it('assigns 2 players + up to 3 spectators, rejects 6th person, and never leaks secret tokens', () => {
     const { engine } = setupTwoPlayerGame();
 
-    const third = engine.joinRoom({ name: 'Eve', token: TOKEN_C });
-    assert.equal(third.ok, false);
-    assert.equal(third.error?.code, 'room_full');
+    const s1 = engine.joinRoom({ name: 'Eve', token: TOKEN_C });
+    assert.equal(s1.ok, true);
+    assert.equal(s1.role, 'spectator');
+    const s2 = engine.joinRoom({ name: 'Frank', token: TOKEN_D });
+    assert.equal(s2.ok, true);
+    assert.equal(s2.role, 'spectator');
+    const s3 = engine.joinRoom({ name: 'Grace', token: TOKEN_E });
+    assert.equal(s3.ok, true);
+    assert.equal(s3.role, 'spectator');
+
+    assert.equal(engine.state!.spectators.length, MAX_SPECTATORS);
+    assert.equal(engine.getRoomProbe().canJoin, false);
+    assert.equal(engine.getRoomProbe().full, true);
+
+    // 6th visitor gets room_full
+    const sixth = engine.joinRoom({ name: 'Heidi', token: TOKEN_F });
+    assert.equal(sixth.ok, false);
+    assert.equal(sixth.error?.code, 'room_full');
 
     // Original player reconnecting with their secret token succeeds
     engine.markDisconnected('b');
@@ -214,14 +233,18 @@ describe('ChessRoomEngine server rules', () => {
     assert.equal(rejoin.ok, true);
     assert.equal(rejoin.seatColor, 'b');
     assert.equal(engine.state!.seats.b!.connected, true);
+    // Quick reconnect must NOT emit a join notice
+    assert.equal(rejoin.notices, undefined);
 
-    // Public snapshots must never contain either secret token
+    // Public snapshots must never contain any secret token
     const whiteSnap = JSON.stringify(engine.getPublicSnapshot('w'));
     const blackSnap = JSON.stringify(engine.getPublicSnapshot('b'));
-    assert.equal(whiteSnap.includes(TOKEN_A), false);
-    assert.equal(whiteSnap.includes(TOKEN_B), false);
-    assert.equal(blackSnap.includes(TOKEN_A), false);
-    assert.equal(blackSnap.includes(TOKEN_B), false);
+    const specSnap = JSON.stringify(engine.getPublicSnapshot('spectator', s1.spectatorId!));
+    for (const snap of [whiteSnap, blackSnap, specSnap]) {
+      for (const secret of [TOKEN_A, TOKEN_B, TOKEN_C, TOKEN_D, TOKEN_E]) {
+        assert.equal(snap.includes(secret), false);
+      }
+    }
   });
 
   it('enforces flag fall via deadline alarm and blocks late moves', () => {
@@ -492,5 +515,158 @@ describe('ChessRoomEngine server rules', () => {
       pad: 'x'.repeat(MAX_MESSAGE_LENGTH),
     });
     assert.equal(parseWsMessage(bigMove).ok, false);
+  });
+
+  it('supports host swapping spectators before start, keeping open seat when opponent leaves, and promoting longest-waiting spectator when host leaves', () => {
+    const clock = createClock();
+    const engine = new ChessRoomEngine({ now: clock.now, random: () => 0.1 });
+    engine.createRoom('SPEC01', { name: 'Host', token: TOKEN_A, timeControlId: 'none' });
+    clock.advance(100);
+    engine.joinRoom({ name: 'Opp', token: TOKEN_B });
+    clock.advance(100);
+    const sp1 = engine.joinRoom({ name: 'Spec1', token: TOKEN_C, avatarId: 'fox' });
+    clock.advance(100);
+    const sp2 = engine.joinRoom({ name: 'Spec2', token: TOKEN_D, avatarId: 'owl' });
+
+    assert.equal(sp1.role, 'spectator');
+    assert.equal(sp2.role, 'spectator');
+    assert.equal(engine.state!.spectators.length, 2);
+
+    // Non-host and spectators cannot swap
+    assert.equal(engine.handleSwapSpectator('b', { spectatorId: sp1.spectatorId }).error?.code, 'not_host');
+    assert.equal(engine.handleSwapSpectator('spectator', { spectatorId: sp1.spectatorId }).error?.code, 'spectator_not_allowed');
+
+    // Host swaps Spec1 into opponent seat -> Opp becomes spectator
+    const swapped = engine.handleSwapSpectator('w', { spectatorId: sp1.spectatorId });
+    assert.equal(swapped.ok, true);
+    assert.equal(engine.findSeatByToken(TOKEN_C), 'b');
+    assert.equal(engine.findParticipantByToken(TOKEN_B)?.role, 'spectator');
+    assert.equal(engine.state!.spectators.length, 2);
+    assert.equal(swapped.notices?.length, 1);
+
+    // Opponent leaves -> seat stays open (does NOT auto-fill with a spectator)
+    const oppLeave = engine.handleLeaveByToken(TOKEN_C);
+    assert.equal(oppLeave.ok, true);
+    assert.equal(engine.state!.seats.b, undefined);
+    assert.equal(engine.state!.spectators.length, 2);
+
+    // Host leaves when no opponent seated -> longest-waiting spectator (Spec2, joined earlier than demoted Opp) becomes host
+    const hostLeave = engine.handleLeaveByToken(TOKEN_A);
+    assert.equal(hostLeave.ok, true);
+    const newHost = engine.findParticipantByToken(TOKEN_D);
+    assert.notEqual(newHost?.role, 'spectator');
+    assert.equal(newHost?.role, engine.state!.hostColor);
+    assert.equal(engine.state!.spectators.length, 1);
+    assert.equal(engine.findParticipantByToken(TOKEN_B)?.role, 'spectator');
+
+    // New host leaves -> Opp (remaining spectator) becomes host
+    const hostLeave2 = engine.handleLeaveByToken(TOKEN_D);
+    assert.equal(hostLeave2.ok, true);
+    assert.equal(engine.findParticipantByToken(TOKEN_B)?.role, engine.state!.hostColor);
+    assert.equal(engine.state!.spectators.length, 0);
+
+    // Last person leaves -> room closes and deletes storage
+    const lastLeave = engine.handleLeaveByToken(TOKEN_B);
+    assert.equal(lastLeave.closeRoom, true);
+    assert.equal(lastLeave.deleteStorage, true);
+  });
+
+  it('rejects all gameplay and lobby-control actions from spectators while allowing chat', () => {
+    const engine = new ChessRoomEngine({ random: () => 0.1 });
+    engine.createRoom('SPEC02', { name: 'Alice', token: TOKEN_A, timeControlId: '3+2' });
+    engine.joinRoom({ name: 'Bob', token: TOKEN_B });
+    const spec = engine.joinRoom({ name: 'Watcher', token: TOKEN_C });
+    assert.equal(spec.role, 'spectator');
+
+    // In lobby: cannot start or swap
+    assert.equal(engine.handleStartGame('spectator').error?.code, 'spectator_not_allowed');
+    assert.equal(engine.handleSwapSpectator('spectator', { spectatorId: spec.spectatorId }).error?.code, 'spectator_not_allowed');
+
+    // Start game & play one move so draw offer is otherwise valid
+    assert.equal(engine.handleStartGame('w').ok, true);
+    assert.equal(engine.handleMove('w', { from: 'e2', to: 'e4' }).ok, true);
+
+    assert.equal(engine.handleMove('spectator', { from: 'e7', to: 'e5' }).error?.code, 'spectator_not_allowed');
+    assert.equal(engine.handleResign('spectator').error?.code, 'spectator_not_allowed');
+    assert.equal(engine.handleOfferDraw('spectator').error?.code, 'spectator_not_allowed');
+    assert.equal(engine.handleRespondDraw('spectator', true).error?.code, 'spectator_not_allowed');
+    assert.equal(engine.handleRespondDraw('spectator', false).error?.code, 'spectator_not_allowed');
+    assert.equal(engine.handleRematch('spectator').error?.code, 'spectator_not_allowed');
+
+    // Spectator chat succeeds and marks fromColor null + fromSpectator true
+    const chat = engine.handleChatByToken(TOKEN_C, { text: 'Nice opening!' });
+    assert.equal(chat.ok, true);
+    assert.equal(chat.chatMessage?.fromColor, null);
+    assert.equal(chat.chatMessage?.fromSpectator, true);
+    assert.equal(chat.chatMessage?.senderName, 'Watcher');
+  });
+
+  it('allows late join mid-game and post-game as spectator with live moves and clocks', () => {
+    const { engine, clock } = setupTwoPlayerGame({ timeControlId: '3+2' });
+    assert.equal(engine.handleMove('w', { from: 'e2', to: 'e4' }).ok, true);
+    clock.advance(5_000);
+    assert.equal(engine.handleMove('b', { from: 'e7', to: 'e5' }).ok, true);
+
+    // Probe reports room is joinable as spectator
+    const probe = engine.getRoomProbe();
+    assert.equal(probe.exists, true);
+    assert.equal(probe.status, 'playing');
+    assert.equal(probe.canJoin, true);
+
+    const late = engine.joinRoom({ name: 'LateViewer', token: TOKEN_C });
+    assert.equal(late.ok, true);
+    assert.equal(late.role, 'spectator');
+    assert.equal(late.notices?.length, 1);
+
+    const snap = engine.getPublicSnapshotForToken(TOKEN_C)!;
+    assert.equal(snap.yourRole, 'spectator');
+    assert.equal(snap.yourColor, null);
+    assert.equal(snap.moves.length, 2);
+    assert.equal(snap.clocksMs.b < 180_000, true);
+    assert.notEqual(snap.turnStartedAt, null);
+
+    // Game finishes -> another late joiner can still enter to watch/review
+    assert.equal(engine.handleResign('w').ok, true);
+    const postGame = engine.joinRoom({ name: 'PostViewer', token: TOKEN_D });
+    assert.equal(postGame.ok, true);
+    assert.equal(postGame.role, 'spectator');
+    assert.equal(engine.getPublicSnapshotForToken(TOKEN_D)!.status, 'finished');
+    assert.equal(engine.getPublicSnapshotForToken(TOKEN_D)!.gameOver?.winner, 'b');
+  });
+
+  it('frees spectator slot immediately on leave and holds for 90s on disconnect without affecting the game', () => {
+    const { engine, clock } = setupTwoPlayerGame({ timeControlId: '3+2' });
+    assert.equal(engine.handleMove('w', { from: 'e2', to: 'e4' }).ok, true);
+    const photo = `${AVATAR_URL_PREFIX}${'S'.repeat(64)}`;
+    const s1 = engine.joinRoom({ name: 'S1', token: TOKEN_C, avatarUrl: photo });
+    assert.equal(s1.role, 'spectator');
+    assert.equal(engine.getPublicSnapshot('w')!.spectators[0].avatarUrl, photo);
+
+    // Explicit leave frees slot immediately and emits leave notice, game unaffected
+    const left = engine.handleLeaveByToken(TOKEN_C);
+    assert.equal(left.ok, true);
+    assert.equal(engine.state!.spectators.length, 0);
+    assert.equal(left.notices?.length, 1);
+    assert.equal(engine.state!.status, 'playing');
+
+    // Rejoin & disconnect -> held for 90s, quick reconnect clears offline without notice
+    const s1Again = engine.joinRoom({ name: 'S1', token: TOKEN_C });
+    assert.equal(s1Again.ok, true);
+    engine.markDisconnectedByToken(TOKEN_C);
+    assert.equal(engine.state!.spectators[0].connected, false);
+    clock.advance(30_000);
+    const quickReconnect = engine.joinRoom({ name: 'S1', token: TOKEN_C });
+    assert.equal(quickReconnect.ok, true);
+    assert.equal(quickReconnect.notices, undefined);
+    assert.equal(engine.state!.spectators[0].connected, true);
+
+    // Disconnect again and stay gone >= 90s -> removed, leave notice emitted, game STILL playing
+    engine.markDisconnectedByToken(TOKEN_C);
+    clock.advance(DISCONNECT_GRACE_MS);
+    const afterGrace = engine.checkDeadlines(clock.now());
+    assert.equal(afterGrace.broadcastState, true);
+    assert.equal(afterGrace.notices?.length, 1);
+    assert.equal(engine.state!.spectators.length, 0);
+    assert.equal(engine.state!.status, 'playing');
   });
 });

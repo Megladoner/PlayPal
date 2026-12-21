@@ -29,6 +29,7 @@ export interface DurableObjectStateLike {
 
 export type TimeControlId = 'none' | '1+0' | '3+0' | '3+2' | '5+0' | '10+0' | '15+10';
 export type RoomStatus = 'waiting' | 'playing' | 'finished' | 'closed';
+export type ParticipantRole = Color | 'spectator';
 
 export interface TimeControlSpec {
   id: TimeControlId;
@@ -46,6 +47,7 @@ export const TIME_CONTROL_SPECS: Record<TimeControlId, TimeControlSpec> = {
   '15+10': { id: '15+10', initialMs: 900_000, incrementMs: 10_000 },
 };
 
+export const MAX_SPECTATORS = 3;
 export const DISCONNECT_GRACE_MS = 90_000;
 export const WAITING_ABANDON_MS = 30 * 60_000;
 export const FINISHED_ABANDON_MS = 30 * 60_000;
@@ -69,6 +71,17 @@ export interface SeatInternal {
   disconnectedAt: number | null;
 }
 
+export interface SpectatorInternal {
+  id: string;
+  token: string;
+  name: string;
+  avatarId?: string;
+  avatarUrl?: string;
+  joinedAt: number;
+  connected: boolean;
+  disconnectedAt: number | null;
+}
+
 export interface PublicSeat {
   color: Color;
   name: string;
@@ -79,11 +92,29 @@ export interface PublicSeat {
   disconnectedAt: number | null;
 }
 
+export interface PublicSpectator {
+  id: string;
+  name: string;
+  avatarId?: string;
+  avatarUrl?: string;
+  joinedAt: number;
+  connected: boolean;
+  disconnectedAt: number | null;
+}
+
 export interface ChatMessageRecord {
   id: string;
-  fromColor: Color;
+  fromColor: Color | null;
+  fromSpectator?: boolean;
   senderName: string;
   text: string;
+  sentAt: number;
+}
+
+export interface RoomNoticeRecord {
+  id: string;
+  text: string;
+  kind: 'join' | 'leave' | 'swap' | 'host';
   sentAt: number;
 }
 
@@ -115,6 +146,7 @@ export interface PersistedRoomState {
   timeControlId: TimeControlId;
   hostColor: Color;
   seats: Partial<Record<Color, SeatInternal>>;
+  spectators: SpectatorInternal[];
   moves: StoredMove[];
   fen: string;
   clocksMs: { w: number; b: number };
@@ -139,7 +171,10 @@ export interface PublicRoomSnapshot {
     w: PublicSeat | null;
     b: PublicSeat | null;
   };
-  yourColor: Color;
+  spectators: PublicSpectator[];
+  yourRole: ParticipantRole;
+  yourColor: Color | null;
+  yourSpectatorId: string | null;
   moves: StoredMove[];
   fen: string;
   turn: Color;
@@ -162,9 +197,16 @@ export interface EngineActionResult {
   closeRoom?: boolean;
   closeReason?: string;
   chatMessage?: ChatMessageRecord;
+  notices?: RoomNoticeRecord[];
+  role?: ParticipantRole;
   seatColor?: Color;
+  spectatorId?: string;
   deleteStorage?: boolean;
 }
+
+export type ParticipantLookup =
+  | { role: Color; color: Color; seat: SeatInternal }
+  | { role: 'spectator'; spectatorId: string; spectator: SpectatorInternal };
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -330,31 +372,71 @@ export class ChessRoomEngine {
   public state: PersistedRoomState | null = null;
   private readonly nowFn: () => number;
   private readonly randomFn: () => number;
-  private chatTimestamps: Record<Color, number[]> = { w: [], b: [] };
+  private chatTimestamps = new Map<string, number[]>();
 
   constructor(options?: { now?: () => number; random?: () => number; initialState?: PersistedRoomState | null }) {
     this.nowFn = options?.now ?? (() => Date.now());
     this.randomFn = options?.random ?? (() => Math.random());
-    this.state = options?.initialState ?? null;
+    if (options?.initialState) {
+      this.state = {
+        ...options.initialState,
+        spectators: Array.isArray(options.initialState.spectators)
+          ? options.initialState.spectators
+          : [],
+      };
+    } else {
+      this.state = null;
+    }
+  }
+
+  private makeNotice(text: string, kind: RoomNoticeRecord['kind'], now: number): RoomNoticeRecord {
+    return {
+      id: `n-${now.toString(36)}-${Math.floor(this.randomFn() * 1e6).toString(36)}`,
+      text,
+      kind,
+      sentAt: now,
+    };
+  }
+
+  private makeSpectatorId(now: number): string {
+    return `sp-${now.toString(36)}-${Math.floor(this.randomFn() * 1e6).toString(36)}`;
+  }
+
+  private getSpectators(): SpectatorInternal[] {
+    if (!this.state) return [];
+    if (!Array.isArray(this.state.spectators)) {
+      this.state.spectators = [];
+    }
+    return this.state.spectators;
   }
 
   public getRoomProbe(): {
     exists: boolean;
     status?: RoomStatus;
     players?: number;
+    spectators?: number;
+    maxSpectators?: number;
     timeControlId?: TimeControlId;
     canJoin?: boolean;
+    full?: boolean;
   } {
     if (!this.state || this.state.status === 'closed') {
       return { exists: false };
     }
     const players = (this.state.seats.w ? 1 : 0) + (this.state.seats.b ? 1 : 0);
+    const spectators = this.getSpectators().length;
+    const hasOpenPlayerSeat = this.state.status === 'waiting' && players < 2;
+    const hasOpenSpectatorSlot = spectators < MAX_SPECTATORS;
+    const canJoin = hasOpenPlayerSeat || hasOpenSpectatorSlot;
     return {
       exists: true,
       status: this.state.status,
       players,
+      spectators,
+      maxSpectators: MAX_SPECTATORS,
       timeControlId: this.state.timeControlId,
-      canJoin: this.state.status === 'waiting' && players < 2,
+      canJoin,
+      full: !canJoin,
     };
   }
 
@@ -365,14 +447,41 @@ export class ChessRoomEngine {
     return null;
   }
 
-  public getPublicSnapshot(forColor: Color): PublicRoomSnapshot | null {
+  public findParticipantByToken(token: string): ParticipantLookup | null {
+    if (!this.state || !token) return null;
+    if (this.state.seats.w?.token === token) {
+      return { role: 'w', color: 'w', seat: this.state.seats.w };
+    }
+    if (this.state.seats.b?.token === token) {
+      return { role: 'b', color: 'b', seat: this.state.seats.b };
+    }
+    const spectator = this.getSpectators().find((sp) => sp.token === token);
+    if (spectator) {
+      return { role: 'spectator', spectatorId: spectator.id, spectator };
+    }
+    return null;
+  }
+
+  public getPublicSnapshotForToken(token: string): PublicRoomSnapshot | null {
+    const participant = this.findParticipantByToken(token);
+    if (!participant) return null;
+    if (participant.role === 'spectator') {
+      return this.getPublicSnapshot('spectator', participant.spectatorId);
+    }
+    return this.getPublicSnapshot(participant.role, null);
+  }
+
+  public getPublicSnapshot(
+    forRole: ParticipantRole,
+    forSpectatorId: string | null = null,
+  ): PublicRoomSnapshot | null {
     if (!this.state) return null;
     const s = this.state;
     const chess = rebuildChess(s.moves);
-    const toPublic = (color: Color): PublicSeat | null => {
+    const toPublicSeat = (color: Color): PublicSeat | null => {
       const seat = s.seats[color];
       if (!seat) return null;
-      // NEVER expose seat.token to either client
+      // NEVER expose seat.token to any client
       return {
         color,
         name: seat.name,
@@ -384,16 +493,30 @@ export class ChessRoomEngine {
       };
     };
 
+    const publicSpectators: PublicSpectator[] = this.getSpectators().map((sp) => ({
+      // NEVER expose sp.token to any client
+      id: sp.id,
+      name: sp.name,
+      ...(sp.avatarId ? { avatarId: sp.avatarId } : {}),
+      ...(sp.avatarUrl ? { avatarUrl: sp.avatarUrl } : {}),
+      joinedAt: sp.joinedAt,
+      connected: sp.connected,
+      disconnectedAt: sp.disconnectedAt,
+    }));
+
     return {
       roomCode: s.roomCode,
       status: s.status,
       timeControlId: s.timeControlId,
       hostColor: s.hostColor,
       seats: {
-        w: toPublic('w'),
-        b: toPublic('b'),
+        w: toPublicSeat('w'),
+        b: toPublicSeat('b'),
       },
-      yourColor: forColor,
+      spectators: publicSpectators,
+      yourRole: forRole,
+      yourColor: forRole === 'spectator' ? null : forRole,
+      yourSpectatorId: forRole === 'spectator' ? forSpectatorId : null,
       moves: s.moves,
       fen: s.fen,
       turn: chess.turn(),
@@ -408,6 +531,61 @@ export class ChessRoomEngine {
       finishedAt: s.finishedAt,
       serverNow: this.nowFn(),
     };
+  }
+
+  private applyAvatarUpdate(
+    target: { avatarId?: string; avatarUrl?: string },
+    avatarIdRaw: unknown,
+    avatarUrlRaw: unknown,
+  ): void {
+    const updatedAvatar = sanitizeAvatarId(avatarIdRaw);
+    if (updatedAvatar) {
+      target.avatarId = updatedAvatar;
+    }
+    const updatedAvatarUrl = sanitizeAvatarUrl(avatarUrlRaw);
+    if (updatedAvatarUrl) {
+      target.avatarUrl = updatedAvatarUrl;
+    } else {
+      delete target.avatarUrl;
+    }
+  }
+
+  private promoteNextHost(now: number, notices: RoomNoticeRecord[]): boolean {
+    if (!this.state) return false;
+    const s = this.state;
+    const remainingSeat: Color | null = s.seats.w ? 'w' : s.seats.b ? 'b' : null;
+    if (remainingSeat) {
+      s.hostColor = remainingSeat;
+      const newHost = s.seats[remainingSeat]!;
+      notices.push(this.makeNotice(`${newHost.name} is now host`, 'host', now));
+      return true;
+    }
+
+    const spectators = this.getSpectators();
+    if (spectators.length > 0) {
+      // Longest-waiting spectator (earliest joinedAt; stable on array order)
+      let oldestIdx = 0;
+      for (let i = 1; i < spectators.length; i += 1) {
+        if (spectators[i].joinedAt < spectators[oldestIdx].joinedAt) {
+          oldestIdx = i;
+        }
+      }
+      const [promoted] = spectators.splice(oldestIdx, 1);
+      const seatColor: Color = this.randomFn() < 0.5 ? 'w' : 'b';
+      s.seats[seatColor] = {
+        token: promoted.token,
+        name: promoted.name,
+        ...(promoted.avatarId ? { avatarId: promoted.avatarId } : {}),
+        ...(promoted.avatarUrl ? { avatarUrl: promoted.avatarUrl } : {}),
+        connected: promoted.connected,
+        disconnectedAt: promoted.disconnectedAt,
+      };
+      s.hostColor = seatColor;
+      notices.push(this.makeNotice(`${promoted.name} is now host`, 'host', now));
+      return true;
+    }
+
+    return false;
   }
 
   public createRoom(
@@ -427,27 +605,34 @@ export class ChessRoomEngine {
 
     // Reconnect idempotency if creator re-sends create
     if (this.state && this.state.status !== 'closed') {
-      const existingSeat = this.findSeatByToken(token);
-      if (existingSeat) {
-        const seat = this.state.seats[existingSeat]!;
-        seat.connected = true;
-        seat.disconnectedAt = null;
-        const updatedAvatar = sanitizeAvatarId(payload.avatarId);
-        if (updatedAvatar) {
-          seat.avatarId = updatedAvatar;
+      const existing = this.findParticipantByToken(token);
+      if (existing) {
+        if (existing.role === 'spectator') {
+          existing.spectator.connected = true;
+          existing.spectator.disconnectedAt = null;
+          this.applyAvatarUpdate(existing.spectator, payload.avatarId, payload.avatarUrl);
+          this.state.updatedAt = this.nowFn();
+          return {
+            ok: true,
+            role: 'spectator',
+            spectatorId: existing.spectatorId,
+            broadcastState: true,
+          };
         }
-        const updatedAvatarUrl = sanitizeAvatarUrl(payload.avatarUrl);
-        if (updatedAvatarUrl) {
-          seat.avatarUrl = updatedAvatarUrl;
-        } else {
-          delete seat.avatarUrl;
-        }
+        existing.seat.connected = true;
+        existing.seat.disconnectedAt = null;
+        this.applyAvatarUpdate(existing.seat, payload.avatarId, payload.avatarUrl);
         this.state.updatedAt = this.nowFn();
-        return { ok: true, seatColor: existingSeat, broadcastState: true };
+        return {
+          ok: true,
+          role: existing.color,
+          seatColor: existing.color,
+          broadcastState: true,
+        };
       }
       return {
         ok: false,
-        error: { code: 'room_full', message: 'This room code is already in use.' },
+        error: { code: 'room_full', message: 'Room is full.' },
       };
     }
 
@@ -474,6 +659,7 @@ export class ChessRoomEngine {
           disconnectedAt: null,
         },
       },
+      spectators: [],
       moves: [],
       fen: startFen,
       clocksMs: { w: spec.initialMs, b: spec.initialMs },
@@ -489,7 +675,7 @@ export class ChessRoomEngine {
       updatedAt: now,
     };
 
-    return { ok: true, seatColor: chosenColor, broadcastState: true };
+    return { ok: true, role: chosenColor, seatColor: chosenColor, broadcastState: true };
   }
 
   public joinRoom(payload: {
@@ -513,63 +699,171 @@ export class ChessRoomEngine {
       return { ok: false, error: { code: 'room_not_found', message: 'Room has been closed.' } };
     }
 
-    // Reclaim seat if returning player matches stored secret token
-    const existingSeat = this.findSeatByToken(token);
-    if (existingSeat) {
-      const seat = this.state.seats[existingSeat]!;
-      seat.connected = true;
-      seat.disconnectedAt = null;
-      const updatedAvatar = sanitizeAvatarId(payload.avatarId);
-      if (updatedAvatar) {
-        seat.avatarId = updatedAvatar;
+    // Reclaim seat or spectator slot if returning participant matches stored secret token (no join notice)
+    const existing = this.findParticipantByToken(token);
+    if (existing) {
+      if (existing.role === 'spectator') {
+        existing.spectator.connected = true;
+        existing.spectator.disconnectedAt = null;
+        this.applyAvatarUpdate(existing.spectator, payload.avatarId, payload.avatarUrl);
+        this.state.updatedAt = now;
+        return {
+          ok: true,
+          role: 'spectator',
+          spectatorId: existing.spectatorId,
+          broadcastState: true,
+        };
       }
-      const updatedAvatarUrl = sanitizeAvatarUrl(payload.avatarUrl);
-      if (updatedAvatarUrl) {
-        seat.avatarUrl = updatedAvatarUrl;
-      } else {
-        delete seat.avatarUrl;
-      }
+      existing.seat.connected = true;
+      existing.seat.disconnectedAt = null;
+      this.applyAvatarUpdate(existing.seat, payload.avatarId, payload.avatarUrl);
       this.state.updatedAt = now;
-      return { ok: true, seatColor: existingSeat, broadcastState: true };
-    }
-
-    // Two seats only: reject any third person
-    if (this.state.seats.w && this.state.seats.b) {
       return {
-        ok: false,
-        error: { code: 'room_full', message: 'This room is already full.' },
+        ok: true,
+        role: existing.color,
+        seatColor: existing.color,
+        broadcastState: true,
       };
     }
 
-    if (this.state.status !== 'waiting') {
-      return {
-        ok: false,
-        error: { code: 'room_full', message: 'This game is already in progress.' },
-      };
-    }
-
-    const assignedColor: Color = this.state.seats.w ? 'b' : 'w';
     const avatarId = sanitizeAvatarId(payload.avatarId);
     const avatarUrl = sanitizeAvatarUrl(payload.avatarUrl);
-    this.state.seats[assignedColor] = {
+
+    // If waiting and an opponent player seat is open, take that seat (never auto-start)
+    if (this.state.status === 'waiting' && (!this.state.seats.w || !this.state.seats.b)) {
+      const assignedColor: Color = this.state.seats.w ? 'b' : 'w';
+      const playerName = sanitizePlayerName(payload.name, 'Player 2');
+      this.state.seats[assignedColor] = {
+        token,
+        name: playerName,
+        ...(avatarId ? { avatarId } : {}),
+        ...(avatarUrl ? { avatarUrl } : {}),
+        connected: true,
+        disconnectedAt: null,
+      };
+      this.state.updatedAt = now;
+      return {
+        ok: true,
+        role: assignedColor,
+        seatColor: assignedColor,
+        broadcastState: true,
+        notices: [this.makeNotice(`${playerName} joined`, 'join', now)],
+      };
+    }
+
+    // Otherwise join as spectator (up to MAX_SPECTATORS)
+    const spectators = this.getSpectators();
+    if (spectators.length >= MAX_SPECTATORS) {
+      return {
+        ok: false,
+        error: { code: 'room_full', message: 'Room is full.' },
+      };
+    }
+
+    const spectatorName = sanitizePlayerName(payload.name, 'Spectator');
+    const spectatorId = this.makeSpectatorId(now);
+    spectators.push({
+      id: spectatorId,
       token,
-      name: sanitizePlayerName(payload.name, 'Player 2'),
+      name: spectatorName,
       ...(avatarId ? { avatarId } : {}),
       ...(avatarUrl ? { avatarUrl } : {}),
+      joinedAt: now,
       connected: true,
       disconnectedAt: null,
-    };
-    // Stay in the lobby until the host explicitly starts the match
+    });
     this.state.updatedAt = now;
 
-    return { ok: true, seatColor: assignedColor, broadcastState: true };
+    return {
+      ok: true,
+      role: 'spectator',
+      spectatorId,
+      broadcastState: true,
+      notices: [this.makeNotice(`${spectatorName} joined to watch`, 'join', now)],
+    };
   }
 
-  public handleStartGame(seatColor: Color): EngineActionResult {
+  public handleSwapSpectator(
+    actorRole: ParticipantRole,
+    payload: { spectatorId?: unknown },
+  ): EngineActionResult {
+    if (!this.state || this.state.status !== 'waiting') {
+      return {
+        ok: false,
+        error: { code: 'not_waiting', message: 'Players can only be swapped before the match starts.' },
+      };
+    }
+    if (actorRole === 'spectator') {
+      return {
+        ok: false,
+        error: { code: 'spectator_not_allowed', message: 'Spectators cannot swap seats.' },
+      };
+    }
+    if (actorRole !== this.state.hostColor) {
+      return {
+        ok: false,
+        error: { code: 'not_host', message: 'Only the host can swap players.' },
+      };
+    }
+
+    const spectatorId = typeof payload.spectatorId === 'string' ? payload.spectatorId.trim() : '';
+    const spectators = this.getSpectators();
+    const idx = spectators.findIndex((sp) => sp.id === spectatorId);
+    if (idx === -1) {
+      return {
+        ok: false,
+        error: { code: 'spectator_not_found', message: 'Spectator not found.' },
+      };
+    }
+
+    const now = this.nowFn();
+    const [promoted] = spectators.splice(idx, 1);
+    const oppColor = otherColor(this.state.hostColor);
+    const previousOpponent = this.state.seats[oppColor];
+
+    this.state.seats[oppColor] = {
+      token: promoted.token,
+      name: promoted.name,
+      ...(promoted.avatarId ? { avatarId: promoted.avatarId } : {}),
+      ...(promoted.avatarUrl ? { avatarUrl: promoted.avatarUrl } : {}),
+      connected: promoted.connected,
+      disconnectedAt: promoted.disconnectedAt,
+    };
+
+    let noticeText = `${promoted.name} took the opponent seat`;
+    if (previousOpponent) {
+      spectators.push({
+        id: this.makeSpectatorId(now),
+        token: previousOpponent.token,
+        name: previousOpponent.name,
+        ...(previousOpponent.avatarId ? { avatarId: previousOpponent.avatarId } : {}),
+        ...(previousOpponent.avatarUrl ? { avatarUrl: previousOpponent.avatarUrl } : {}),
+        joinedAt: now,
+        connected: previousOpponent.connected,
+        disconnectedAt: previousOpponent.disconnectedAt,
+      });
+      noticeText = `${promoted.name} swapped in for ${previousOpponent.name}`;
+    }
+
+    this.state.updatedAt = now;
+    return {
+      ok: true,
+      broadcastState: true,
+      notices: [this.makeNotice(noticeText, 'swap', now)],
+    };
+  }
+
+  public handleStartGame(actorRole: ParticipantRole): EngineActionResult {
+    if (actorRole === 'spectator') {
+      return {
+        ok: false,
+        error: { code: 'spectator_not_allowed', message: 'Spectators cannot start the match.' },
+      };
+    }
     if (!this.state || this.state.status !== 'waiting') {
       return { ok: false, error: { code: 'not_waiting', message: 'Match has already started.' } };
     }
-    if (seatColor !== this.state.hostColor) {
+    if (actorRole !== this.state.hostColor) {
       return { ok: false, error: { code: 'not_host', message: 'Only the host can start the match.' } };
     }
     if (!this.state.seats.w || !this.state.seats.b) {
@@ -604,24 +898,88 @@ export class ChessRoomEngine {
     return { ok: true, broadcastState: true };
   }
 
+  public handleLeaveByToken(token: string): EngineActionResult {
+    if (!this.state || this.state.status === 'closed') {
+      return { ok: true };
+    }
+    const participant = this.findParticipantByToken(token);
+    if (!participant) return { ok: true };
+
+    const now = this.nowFn();
+    const notices: RoomNoticeRecord[] = [];
+
+    // Spectators always leave immediately and free their slot without affecting the game
+    if (participant.role === 'spectator') {
+      const spectators = this.getSpectators();
+      const idx = spectators.findIndex((sp) => sp.token === token);
+      if (idx !== -1) {
+        const [removed] = spectators.splice(idx, 1);
+        this.chatTimestamps.delete(token);
+        notices.push(this.makeNotice(`${removed.name} left`, 'leave', now));
+      }
+      this.state.updatedAt = now;
+      if (
+        !this.state.seats.w &&
+        !this.state.seats.b &&
+        this.getSpectators().length === 0
+      ) {
+        this.state.status = 'closed';
+        return {
+          ok: true,
+          closeRoom: true,
+          closeReason: 'Room closed.',
+          deleteStorage: true,
+        };
+      }
+      return { ok: true, broadcastState: true, notices };
+    }
+
+    // Players leaving during an active/finished game count as disconnecting (90s return window)
+    if (this.state.status !== 'waiting') {
+      return this.markDisconnectedByToken(token);
+    }
+
+    return this.handleLeaveLobby(participant.color);
+  }
+
   public handleLeaveLobby(seatColor: Color): EngineActionResult {
     if (!this.state || this.state.status === 'closed') {
       return { ok: true };
     }
     if (this.state.status !== 'waiting') {
-      // During an active game, leaving counts as disconnecting (90s return window)
+      const seat = this.state.seats[seatColor];
+      if (!seat) return { ok: true };
       return this.markDisconnected(seatColor);
     }
 
-    const now = this.nowFn();
-    delete this.state.seats[seatColor];
-    const remainingColor: Color | null = this.state.seats.w
-      ? 'w'
-      : this.state.seats.b
-        ? 'b'
-        : null;
+    const departing = this.state.seats[seatColor];
+    if (!departing) return { ok: true };
 
-    if (!remainingColor) {
+    const now = this.nowFn();
+    const notices: RoomNoticeRecord[] = [
+      this.makeNotice(`${departing.name} left`, 'leave', now),
+    ];
+    this.chatTimestamps.delete(departing.token);
+    delete this.state.seats[seatColor];
+
+    const wasHost = this.state.hostColor === seatColor;
+    if (wasHost) {
+      const hasNewHost = this.promoteNextHost(now, notices);
+      if (!hasNewHost) {
+        this.state.status = 'closed';
+        this.state.updatedAt = now;
+        return {
+          ok: true,
+          closeRoom: true,
+          closeReason: 'Room closed.',
+          deleteStorage: true,
+        };
+      }
+    } else if (
+      !this.state.seats.w &&
+      !this.state.seats.b &&
+      this.getSpectators().length === 0
+    ) {
       this.state.status = 'closed';
       this.state.updatedAt = now;
       return {
@@ -632,9 +990,27 @@ export class ChessRoomEngine {
       };
     }
 
-    if (this.state.hostColor === seatColor) {
-      this.state.hostColor = remainingColor;
+    // If opponent left (and host remains), leave seat open for host to pick or next visitor
+    this.state.updatedAt = now;
+    return { ok: true, broadcastState: true, notices };
+  }
+
+  public markDisconnectedByToken(token: string): EngineActionResult {
+    if (!this.state || this.state.status === 'closed') {
+      return { ok: true };
     }
+    const participant = this.findParticipantByToken(token);
+    if (!participant) return { ok: true };
+
+    const now = this.nowFn();
+    if (participant.role === 'spectator') {
+      participant.spectator.connected = false;
+      participant.spectator.disconnectedAt = now;
+      this.state.updatedAt = now;
+      return { ok: true, broadcastState: true };
+    }
+    participant.seat.connected = false;
+    participant.seat.disconnectedAt = now;
     this.state.updatedAt = now;
     return { ok: true, broadcastState: true };
   }
@@ -653,13 +1029,20 @@ export class ChessRoomEngine {
   }
 
   public handleMove(
-    seatColor: Color,
+    actorRole: ParticipantRole,
     payload: { from?: unknown; to?: unknown; promotion?: unknown },
   ): EngineActionResult {
+    if (actorRole === 'spectator') {
+      return {
+        ok: false,
+        error: { code: 'spectator_not_allowed', message: 'Spectators cannot make moves.' },
+      };
+    }
     if (!this.state || this.state.status !== 'playing') {
       return { ok: false, error: { code: 'not_playing', message: 'Game is not active.' } };
     }
 
+    const seatColor: Color = actorRole;
     const now = this.nowFn();
     const spec = TIME_CONTROL_SPECS[this.state.timeControlId];
     const chess = rebuildChess(this.state.moves);
@@ -745,14 +1128,20 @@ export class ChessRoomEngine {
     return { ok: true, broadcastState: true };
   }
 
-  public handleResign(seatColor: Color): EngineActionResult {
+  public handleResign(actorRole: ParticipantRole): EngineActionResult {
+    if (actorRole === 'spectator') {
+      return {
+        ok: false,
+        error: { code: 'spectator_not_allowed', message: 'Spectators cannot resign.' },
+      };
+    }
     if (!this.state || this.state.status !== 'playing') {
       return { ok: false, error: { code: 'not_playing', message: 'Game is not active.' } };
     }
     const now = this.nowFn();
     this.state.status = 'finished';
     this.state.gameOver = {
-      winner: otherColor(seatColor),
+      winner: otherColor(actorRole),
       reason: 'resign',
       subtitle: 'Resignation',
     };
@@ -763,7 +1152,13 @@ export class ChessRoomEngine {
     return { ok: true, broadcastState: true };
   }
 
-  public handleOfferDraw(seatColor: Color): EngineActionResult {
+  public handleOfferDraw(actorRole: ParticipantRole): EngineActionResult {
+    if (actorRole === 'spectator') {
+      return {
+        ok: false,
+        error: { code: 'spectator_not_allowed', message: 'Spectators cannot offer a draw.' },
+      };
+    }
     if (!this.state || this.state.status !== 'playing') {
       return { ok: false, error: { code: 'not_playing', message: 'Game is not active.' } };
     }
@@ -773,16 +1168,22 @@ export class ChessRoomEngine {
     if (this.state.drawOfferFrom) {
       return { ok: false, error: { code: 'offer_exists', message: 'A draw offer is already pending.' } };
     }
-    this.state.drawOfferFrom = seatColor;
+    this.state.drawOfferFrom = actorRole;
     this.state.updatedAt = this.nowFn();
     return { ok: true, broadcastState: true };
   }
 
-  public handleRespondDraw(seatColor: Color, accept: boolean): EngineActionResult {
+  public handleRespondDraw(actorRole: ParticipantRole, accept: boolean): EngineActionResult {
+    if (actorRole === 'spectator') {
+      return {
+        ok: false,
+        error: { code: 'spectator_not_allowed', message: 'Spectators cannot respond to draw offers.' },
+      };
+    }
     if (!this.state || this.state.status !== 'playing') {
       return { ok: false, error: { code: 'not_playing', message: 'Game is not active.' } };
     }
-    if (!this.state.drawOfferFrom || this.state.drawOfferFrom === seatColor) {
+    if (!this.state.drawOfferFrom || this.state.drawOfferFrom === actorRole) {
       return { ok: false, error: { code: 'no_offer', message: 'No draw offer to respond to.' } };
     }
     const now = this.nowFn();
@@ -801,12 +1202,18 @@ export class ChessRoomEngine {
     return { ok: true, broadcastState: true };
   }
 
-  public handleRematch(seatColor: Color): EngineActionResult {
+  public handleRematch(actorRole: ParticipantRole): EngineActionResult {
+    if (actorRole === 'spectator') {
+      return {
+        ok: false,
+        error: { code: 'spectator_not_allowed', message: 'Spectators cannot request a rematch.' },
+      };
+    }
     if (!this.state || this.state.status !== 'finished') {
       return { ok: false, error: { code: 'not_finished', message: 'Game has not finished.' } };
     }
-    if (!this.state.rematchAccepted.includes(seatColor)) {
-      this.state.rematchAccepted.push(seatColor);
+    if (!this.state.rematchAccepted.includes(actorRole)) {
+      this.state.rematchAccepted.push(actorRole);
     }
     const now = this.nowFn();
 
@@ -840,9 +1247,13 @@ export class ChessRoomEngine {
     return { ok: true, broadcastState: true };
   }
 
-  public handleChat(seatColor: Color, payload: { text?: unknown }): EngineActionResult {
+  public handleChatByToken(token: string, payload: { text?: unknown }): EngineActionResult {
     if (!this.state || this.state.status === 'closed') {
       return { ok: false, error: { code: 'not_in_room', message: 'Room is closed.' } };
+    }
+    const participant = this.findParticipantByToken(token);
+    if (!participant) {
+      return { ok: false, error: { code: 'unauthorized', message: 'Join the room first.' } };
     }
     const text = sanitizeChatText(payload.text);
     if (!text) {
@@ -850,17 +1261,23 @@ export class ChessRoomEngine {
     }
 
     const now = this.nowFn();
-    const recent = this.chatTimestamps[seatColor].filter((t) => now - t < CHAT_RATE_WINDOW_MS);
+    const recent = (this.chatTimestamps.get(token) ?? []).filter(
+      (t) => now - t < CHAT_RATE_WINDOW_MS,
+    );
     if (recent.length >= CHAT_RATE_MAX_COUNT) {
       return { ok: false, error: { code: 'rate_limited', message: 'Slow down a little.' } };
     }
     recent.push(now);
-    this.chatTimestamps[seatColor] = recent;
+    this.chatTimestamps.set(token, recent);
 
-    const senderName = this.state.seats[seatColor]?.name ?? (seatColor === 'w' ? 'White' : 'Black');
+    const senderName =
+      participant.role === 'spectator'
+        ? participant.spectator.name
+        : participant.seat.name;
     const msg: ChatMessageRecord = {
       id: `${now.toString(36)}-${Math.floor(this.randomFn() * 1e6).toString(36)}`,
-      fromColor: seatColor,
+      fromColor: participant.role === 'spectator' ? null : participant.color,
+      ...(participant.role === 'spectator' ? { fromSpectator: true } : {}),
       senderName,
       text,
       sentAt: now,
@@ -870,12 +1287,39 @@ export class ChessRoomEngine {
     return { ok: true, chatMessage: msg };
   }
 
+  public handleChat(seatColor: Color, payload: { text?: unknown }): EngineActionResult {
+    const token = this.state?.seats[seatColor]?.token;
+    if (!token) {
+      return { ok: false, error: { code: 'not_in_room', message: 'Seat not found.' } };
+    }
+    return this.handleChatByToken(token, payload);
+  }
+
+  private expireDisconnectedSpectators(now: number, notices: RoomNoticeRecord[]): boolean {
+    const spectators = this.getSpectators();
+    let removedAny = false;
+    for (let i = spectators.length - 1; i >= 0; i -= 1) {
+      const sp = spectators[i];
+      if (!sp.connected && sp.disconnectedAt !== null && now - sp.disconnectedAt >= DISCONNECT_GRACE_MS) {
+        spectators.splice(i, 1);
+        this.chatTimestamps.delete(sp.token);
+        notices.push(this.makeNotice(`${sp.name} left`, 'leave', now));
+        removedAny = true;
+      }
+    }
+    return removedAny;
+  }
+
   public checkDeadlines(now = this.nowFn()): EngineActionResult {
     if (!this.state || this.state.status === 'closed') {
       return { ok: true, deleteStorage: true };
     }
 
     const s = this.state;
+    const notices: RoomNoticeRecord[] = [];
+
+    // Always clean up expired disconnected spectators without affecting the game
+    const expiredSpectators = this.expireDisconnectedSpectators(now, notices);
 
     // 1. Flag fall during active timed game
     if (s.status === 'playing') {
@@ -886,11 +1330,11 @@ export class ChessRoomEngine {
         const elapsed = Math.max(0, now - s.turnStartedAt);
         if (elapsed >= s.clocksMs[turn]) {
           this.applyFlagFall(turn, now, chess);
-          return { ok: true, broadcastState: true };
+          return { ok: true, broadcastState: true, notices };
         }
       }
 
-      // 2. Disconnect timeout (90s)
+      // 2. Player disconnect timeout (90s)
       for (const color of ['w', 'b'] as Color[]) {
         const seat = s.seats[color];
         if (seat && !seat.connected && seat.disconnectedAt !== null) {
@@ -915,28 +1359,49 @@ export class ChessRoomEngine {
             s.drawOfferFrom = null;
             s.finishedAt = now;
             s.updatedAt = now;
-            return { ok: true, broadcastState: true };
+            return { ok: true, broadcastState: true, notices };
           }
         }
+      }
+      if (expiredSpectators) {
+        s.updatedAt = now;
+        return { ok: true, broadcastState: true, notices };
       }
       return { ok: true };
     }
 
-    // 3. Waiting room abandonment (90s after a seated player disconnects, or 30 min idle)
+    // 3. Waiting room abandonment (90s after a seated player/spectator disconnects, or 30 min idle)
     if (s.status === 'waiting') {
-      let removedAny = false;
+      let removedAnyPlayer = false;
       for (const color of ['w', 'b'] as Color[]) {
         const seat = s.seats[color];
         if (seat && !seat.connected && seat.disconnectedAt !== null) {
           if (now - seat.disconnectedAt >= DISCONNECT_GRACE_MS) {
+            notices.push(this.makeNotice(`${seat.name} left`, 'leave', now));
+            this.chatTimestamps.delete(seat.token);
             delete s.seats[color];
-            removedAny = true;
+            removedAnyPlayer = true;
           }
         }
       }
-      if (removedAny) {
-        const remainingColor: Color | null = s.seats.w ? 'w' : s.seats.b ? 'b' : null;
-        if (!remainingColor) {
+      if (removedAnyPlayer) {
+        if (!s.seats[s.hostColor]) {
+          const hasNewHost = this.promoteNextHost(now, notices);
+          if (!hasNewHost) {
+            s.status = 'closed';
+            return {
+              ok: true,
+              closeRoom: true,
+              closeReason: 'Room closed.',
+              deleteStorage: true,
+            };
+          }
+        }
+        s.updatedAt = now;
+        return { ok: true, broadcastState: true, notices };
+      }
+      if (expiredSpectators) {
+        if (!s.seats.w && !s.seats.b && this.getSpectators().length === 0) {
           s.status = 'closed';
           return {
             ok: true,
@@ -945,11 +1410,8 @@ export class ChessRoomEngine {
             deleteStorage: true,
           };
         }
-        if (!s.seats[s.hostColor]) {
-          s.hostColor = remainingColor;
-        }
         s.updatedAt = now;
-        return { ok: true, broadcastState: true };
+        return { ok: true, broadcastState: true, notices };
       }
       if (now - s.updatedAt >= WAITING_ABANDON_MS) {
         s.status = 'closed';
@@ -970,6 +1432,10 @@ export class ChessRoomEngine {
         s.status = 'closed';
         return { ok: true, deleteStorage: true };
       }
+      if (expiredSpectators) {
+        s.updatedAt = now;
+        return { ok: true, broadcastState: true, notices };
+      }
     }
 
     return { ok: true };
@@ -979,6 +1445,12 @@ export class ChessRoomEngine {
     if (!this.state || this.state.status === 'closed') return null;
     const s = this.state;
     const candidates: number[] = [];
+
+    for (const sp of this.getSpectators()) {
+      if (!sp.connected && sp.disconnectedAt !== null) {
+        candidates.push(sp.disconnectedAt + DISCONNECT_GRACE_MS);
+      }
+    }
 
     if (s.status === 'playing') {
       const spec = TIME_CONTROL_SPECS[s.timeControlId];
@@ -1035,7 +1507,7 @@ export class ChessRoomEngine {
 }
 
 interface SessionInfo {
-  color: Color;
+  role: ParticipantRole;
   token: string;
 }
 
@@ -1043,7 +1515,7 @@ export class ChessRoom {
   private readonly ctx: DurableObjectStateLike;
   private readonly engine: ChessRoomEngine;
   private sessions = new Map<WebSocket, SessionInfo>();
-  private socketsByColor = new Map<Color, WebSocket>();
+  private socketsByToken = new Map<string, WebSocket>();
 
   constructor(ctx: DurableObjectStateLike, _env: ChessWorkerEnv) {
     this.ctx = ctx;
@@ -1053,12 +1525,21 @@ export class ChessRoom {
       const saved = await this.ctx.storage.get<PersistedRoomState>(ROOM_STATE_KEY);
       if (saved && saved.status !== 'closed') {
         const now = Date.now();
-        // After a DO restart, live sockets are gone until players auto-reconnect
+        if (!Array.isArray(saved.spectators)) {
+          saved.spectators = [];
+        }
+        // After a DO restart, live sockets are gone until participants auto-reconnect
         for (const color of ['w', 'b'] as Color[]) {
           const seat = saved.seats[color];
           if (seat && seat.connected) {
             seat.connected = false;
             seat.disconnectedAt = seat.disconnectedAt ?? now;
+          }
+        }
+        for (const sp of saved.spectators) {
+          if (sp.connected) {
+            sp.connected = false;
+            sp.disconnectedAt = sp.disconnectedAt ?? now;
           }
         }
         this.engine.state = saved;
@@ -1092,13 +1573,13 @@ export class ChessRoom {
     }
   }
 
-  private syncSocketColors(): void {
-    this.socketsByColor.clear();
+  private syncSessions(): void {
+    this.socketsByToken.clear();
     for (const [ws, info] of this.sessions.entries()) {
-      const actualColor = this.engine.findSeatByToken(info.token);
-      if (actualColor) {
-        info.color = actualColor;
-        this.socketsByColor.set(actualColor, ws);
+      const participant = this.engine.findParticipantByToken(info.token);
+      if (participant) {
+        info.role = participant.role;
+        this.socketsByToken.set(info.token, ws);
       } else {
         this.sessions.delete(ws);
       }
@@ -1106,9 +1587,9 @@ export class ChessRoom {
   }
 
   private broadcastState(): void {
-    this.syncSocketColors();
-    for (const [color, ws] of this.socketsByColor.entries()) {
-      const snapshot = this.engine.getPublicSnapshot(color);
+    this.syncSessions();
+    for (const [token, ws] of this.socketsByToken.entries()) {
+      const snapshot = this.engine.getPublicSnapshotForToken(token);
       if (snapshot) {
         this.sendJson(ws, { type: 'state', state: snapshot });
       }
@@ -1116,8 +1597,17 @@ export class ChessRoom {
   }
 
   private broadcastChat(message: ChatMessageRecord): void {
-    for (const ws of this.socketsByColor.values()) {
+    for (const ws of this.socketsByToken.values()) {
       this.sendJson(ws, { type: 'chat', message });
+    }
+  }
+
+  private broadcastNotices(notices?: RoomNoticeRecord[]): void {
+    if (!notices || notices.length === 0) return;
+    for (const ws of this.socketsByToken.values()) {
+      for (const notice of notices) {
+        this.sendJson(ws, { type: 'notice', notice });
+      }
     }
   }
 
@@ -1131,15 +1621,18 @@ export class ChessRoom {
       }
     }
     this.sessions.clear();
-    this.socketsByColor.clear();
+    this.socketsByToken.clear();
   }
 
   public async alarm(): Promise<void> {
     const result = this.engine.checkDeadlines(Date.now());
     if (result.closeRoom) {
       this.closeAllSockets(1000, result.closeReason ?? 'Room closed.');
-    } else if (result.broadcastState) {
-      this.broadcastState();
+    } else {
+      if (result.broadcastState) {
+        this.broadcastState();
+      }
+      this.broadcastNotices(result.notices);
     }
     if (result.deleteStorage) {
       this.engine.state = null;
@@ -1202,21 +1695,21 @@ export class ChessRoom {
     if (!info) return;
     this.sessions.delete(ws);
 
-    // Only mark disconnected if this socket is still the active socket for that seat
-    if (this.socketsByColor.get(info.color) !== ws) {
+    // Only mark disconnected if this socket is still the active socket for that token
+    if (this.socketsByToken.get(info.token) !== ws) {
       return;
     }
-    this.socketsByColor.delete(info.color);
+    this.socketsByToken.delete(info.token);
 
-    const res = this.engine.markDisconnected(info.color);
+    const res = this.engine.markDisconnectedByToken(info.token);
     if (res.broadcastState) {
       this.broadcastState();
     }
     await this.persistAndSchedule();
   }
 
-  private bindSocketToSeat(ws: WebSocket, color: Color, token: string): void {
-    const existingWs = this.socketsByColor.get(color);
+  private bindSocketToParticipant(ws: WebSocket, role: ParticipantRole, token: string): void {
+    const existingWs = this.socketsByToken.get(token);
     if (existingWs && existingWs !== ws) {
       this.sessions.delete(existingWs);
       try {
@@ -1225,8 +1718,8 @@ export class ChessRoom {
         // ignore
       }
     }
-    this.sessions.set(ws, { color, token });
-    this.socketsByColor.set(color, ws);
+    this.sessions.set(ws, { role, token });
+    this.socketsByToken.set(token, ws);
   }
 
   private async handleMessage(ws: WebSocket, roomCode: string, rawData: unknown): Promise<void> {
@@ -1252,7 +1745,7 @@ export class ChessRoom {
         timeControlId: parsed.timeControlId,
         token: parsed.token,
       });
-      if (!res.ok || !res.seatColor) {
+      if (!res.ok || !res.role) {
         this.sendJson(ws, {
           type: 'error',
           code: res.error?.code ?? 'create_failed',
@@ -1260,9 +1753,10 @@ export class ChessRoom {
         });
         return;
       }
-      this.bindSocketToSeat(ws, res.seatColor, token);
+      this.bindSocketToParticipant(ws, res.role, token);
       await this.persistAndSchedule();
       this.broadcastState();
+      this.broadcastNotices(res.notices);
       return;
     }
 
@@ -1274,7 +1768,7 @@ export class ChessRoom {
         avatarUrl: parsed.avatarUrl,
         token: parsed.token,
       });
-      if (!res.ok || !res.seatColor) {
+      if (!res.ok || !res.role) {
         this.sendJson(ws, {
           type: 'error',
           code: res.error?.code ?? 'join_failed',
@@ -1287,9 +1781,10 @@ export class ChessRoom {
         }
         return;
       }
-      this.bindSocketToSeat(ws, res.seatColor, token);
+      this.bindSocketToParticipant(ws, res.role, token);
       await this.persistAndSchedule();
       this.broadcastState();
+      this.broadcastNotices(res.notices);
       return;
     }
 
@@ -1299,16 +1794,31 @@ export class ChessRoom {
       return;
     }
 
+    // Always resolve current authoritative role from token (handles swaps/promotions)
+    const current = this.engine.findParticipantByToken(session.token);
+    if (!current) {
+      this.sessions.delete(ws);
+      this.socketsByToken.delete(session.token);
+      this.sendJson(ws, { type: 'error', code: 'unauthorized', message: 'Join the room first.' });
+      return;
+    }
+    session.role = current.role;
+
     let res: EngineActionResult;
     switch (type) {
       case 'start_game':
-        res = this.engine.handleStartGame(session.color);
+        res = this.engine.handleStartGame(current.role);
+        break;
+      case 'swap_spectator':
+        res = this.engine.handleSwapSpectator(current.role, {
+          spectatorId: parsed.spectatorId,
+        });
         break;
       case 'leave':
-        res = this.engine.handleLeaveLobby(session.color);
+        res = this.engine.handleLeaveByToken(session.token);
         this.sessions.delete(ws);
-        if (this.socketsByColor.get(session.color) === ws) {
-          this.socketsByColor.delete(session.color);
+        if (this.socketsByToken.get(session.token) === ws) {
+          this.socketsByToken.delete(session.token);
         }
         try {
           ws.close(1000, 'Left room');
@@ -1317,38 +1827,35 @@ export class ChessRoom {
         }
         break;
       case 'move':
-        res = this.engine.handleMove(session.color, {
+        res = this.engine.handleMove(current.role, {
           from: parsed.from,
           to: parsed.to,
           promotion: parsed.promotion,
         });
         break;
       case 'resign':
-        res = this.engine.handleResign(session.color);
+        res = this.engine.handleResign(current.role);
         break;
       case 'offer_draw':
-        res = this.engine.handleOfferDraw(session.color);
+        res = this.engine.handleOfferDraw(current.role);
         break;
       case 'accept_draw':
-        res = this.engine.handleRespondDraw(session.color, true);
+        res = this.engine.handleRespondDraw(current.role, true);
         break;
       case 'decline_draw':
-        res = this.engine.handleRespondDraw(session.color, false);
+        res = this.engine.handleRespondDraw(current.role, false);
         break;
       case 'rematch':
-        res = this.engine.handleRematch(session.color);
+        res = this.engine.handleRematch(current.role);
         break;
       case 'chat':
-        res = this.engine.handleChat(session.color, { text: parsed.text });
+        res = this.engine.handleChatByToken(session.token, { text: parsed.text });
         break;
       case 'sync': {
-        this.syncSocketColors();
-        const actual = this.engine.findSeatByToken(session.token);
-        if (actual) {
-          const snap = this.engine.getPublicSnapshot(actual);
-          if (snap) {
-            this.sendJson(ws, { type: 'state', state: snap });
-          }
+        this.syncSessions();
+        const snap = this.engine.getPublicSnapshotForToken(session.token);
+        if (snap) {
+          this.sendJson(ws, { type: 'state', state: snap });
         }
         return;
       }
@@ -1370,8 +1877,11 @@ export class ChessRoom {
     }
     if (res.closeRoom) {
       this.closeAllSockets(1000, res.closeReason ?? 'Room closed.');
-    } else if (res.broadcastState) {
-      this.broadcastState();
+    } else {
+      if (res.broadcastState) {
+        this.broadcastState();
+      }
+      this.broadcastNotices(res.notices);
     }
     if (res.deleteStorage) {
       this.engine.state = null;

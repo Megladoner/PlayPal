@@ -5,8 +5,10 @@ export const DEFAULT_CHESS_WS_URL = 'wss://playpal-chess-rooms.nigakola69.worker
 export const ONLINE_CHAT_MAX_LENGTH = 200;
 export const ONLINE_CHAT_MAX_HISTORY = 50;
 export const ONLINE_DISCONNECT_GRACE_MS = 90_000;
+export const ONLINE_MAX_SPECTATORS = 3;
 
 export type OnlineRoomStatus = 'waiting' | 'playing' | 'finished' | 'closed';
+export type OnlineRole = Color | 'spectator';
 
 export interface OnlineSeatInfo {
   color: Color;
@@ -18,11 +20,29 @@ export interface OnlineSeatInfo {
   disconnectedAt: number | null;
 }
 
+export interface OnlineSpectatorInfo {
+  id: string;
+  name: string;
+  avatarId?: string;
+  avatarUrl?: string;
+  joinedAt: number;
+  connected: boolean;
+  disconnectedAt: number | null;
+}
+
 export interface OnlineChatMessage {
   id: string;
-  fromColor: Color;
+  fromColor: Color | null;
+  fromSpectator?: boolean;
   senderName: string;
   text: string;
+  sentAt: number;
+}
+
+export interface OnlineRoomNotice {
+  id: string;
+  text: string;
+  kind: 'join' | 'leave' | 'swap' | 'host';
   sentAt: number;
 }
 
@@ -57,7 +77,10 @@ export interface OnlineRoomSnapshot {
     w: OnlineSeatInfo | null;
     b: OnlineSeatInfo | null;
   };
-  yourColor: Color;
+  spectators?: OnlineSpectatorInfo[];
+  yourRole?: OnlineRole;
+  yourColor: Color | null;
+  yourSpectatorId?: string | null;
   moves: OnlineStoredMove[];
   fen: string;
   turn: Color;
@@ -226,8 +249,11 @@ export interface ChessRoomProbeResult {
   unreachable?: boolean;
   status?: OnlineRoomStatus;
   players?: number;
+  spectators?: number;
+  maxSpectators?: number;
   timeControlId?: TimeControlId;
   canJoin?: boolean;
+  full?: boolean;
 }
 
 export async function probeChessRoom(
@@ -257,8 +283,11 @@ export async function probeChessRoom(
       exists: Boolean(data.exists),
       status: data.status,
       players: typeof data.players === 'number' ? data.players : undefined,
+      spectators: typeof data.spectators === 'number' ? data.spectators : undefined,
+      maxSpectators: typeof data.maxSpectators === 'number' ? data.maxSpectators : undefined,
       timeControlId: data.timeControlId,
       canJoin: typeof data.canJoin === 'boolean' ? data.canJoin : undefined,
+      full: typeof data.full === 'boolean' ? data.full : undefined,
     };
   } catch {
     return { exists: false, unreachable: true };
@@ -274,7 +303,7 @@ export function formatOnlineErrorMessage(code: string, fallback?: string): strin
     case 'room_not_found':
       return 'Room not found. Check the invite code and try again.';
     case 'room_full':
-      return 'This room is already full (2 players max).';
+      return 'Room is full.';
     case 'server_unreachable':
       return 'Could not reach the chess server. Please try again.';
     case 'room_closed':

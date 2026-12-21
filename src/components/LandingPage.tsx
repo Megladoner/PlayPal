@@ -35,6 +35,22 @@ function GameCardArt({ gameId }: { gameId: string }) {
     );
   }
 
+  if (gameId === 'flappy') {
+    return (
+      <div
+        className="w-24 h-24 rounded-3xl bg-[#052654] border-2 border-amber-300/60 flex items-center justify-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_8px_20px_rgba(0,0,0,0.3)] transition-transform duration-200 group-hover:scale-105 overflow-hidden"
+        aria-hidden="true"
+      >
+        <img
+          src="/flappy/yellowbird-midflap.png"
+          alt=""
+          className="w-14 h-auto select-none"
+          style={{ imageRendering: 'pixelated' }}
+        />
+      </div>
+    );
+  }
+
   return null;
 }
 
@@ -58,12 +74,12 @@ export function LandingPage({ profile, onOpenProfile, onOpenGame }: LandingPageP
 
         <main
           aria-label="Active games"
-          className={`w-full grid gap-6 ${
+          className={`w-full grid gap-6 mx-auto ${
             isSingle
               ? 'grid-cols-1 max-w-[320px] sm:max-w-[340px]'
               : isDouble
                 ? 'grid-cols-1 sm:grid-cols-2 max-w-[340px] sm:max-w-[700px]'
-                : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 max-w-[340px] sm:max-w-[700px] lg:max-w-[960px]'
           }`}
         >
           {activeGames.map((game, idx) => (

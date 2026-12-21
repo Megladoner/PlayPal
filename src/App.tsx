@@ -24,6 +24,7 @@ import { PlayerCard } from './components/PlayerCard';
 import { ProfileModal } from './components/ProfileModal';
 import { RoomLobby } from './components/RoomLobby';
 import { TitleHub } from './components/TitleHub';
+import { FlappyGame } from './flappy/FlappyGame';
 import { COLOR_THEME, getTokenBoardPosition } from './game/boardGeometry';
 import {
   applyDiceRoll,
@@ -1651,6 +1652,27 @@ export default function App() {
           onBackHome={() => navigateTo('/')}
           onOpenProfile={() => setProfileMenuOpen(true)}
           onRoomUnavailable={(message) => redirectToHomeWithNotice(message, false)}
+        />
+        {profileMenuOpen && (
+          <ProfileModal
+            mode="manage"
+            profile={profile}
+            onSave={handleUpdateProfile}
+            onClose={() => setProfileMenuOpen(false)}
+            onOpenSavedChessGame={handleOpenSavedChessGame}
+          />
+        )}
+      </>
+    );
+  }
+
+  if (route === '/flappy') {
+    return (
+      <>
+        <FlappyGame
+          profile={profile}
+          onBackHome={() => navigateTo('/')}
+          onOpenProfile={() => setProfileMenuOpen(true)}
         />
         {profileMenuOpen && (
           <ProfileModal

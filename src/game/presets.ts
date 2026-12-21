@@ -187,6 +187,15 @@ export const ARCADE_GAMES: ArcadeGameTile[] = [
     description: 'Two-player pass-and-play chess on one device with legal moves, undo & board flip.',
   },
   {
+    id: 'flappy',
+    title: 'Flappy Bird',
+    route: '/flappy',
+    players: '1 Player',
+    status: 'live',
+    accent: '#73bf2e',
+    description: 'Classic arcade flight with crisp pixel art, day & night skies, medals & high scores.',
+  },
+  {
     id: 'snakes',
     title: 'Snakes & Ladders',
     route: '/snakes',

@@ -12,6 +12,7 @@ export interface OnlineConnectConfig {
   roomCode: string;
   name: string;
   avatarId?: string;
+  avatarUrl?: string;
   token: string;
   timeControlId?: TimeControlId;
 }
@@ -191,6 +192,7 @@ export class ChessRoomClient {
           type: 'create',
           name: this.config.name,
           ...(this.config.avatarId ? { avatarId: this.config.avatarId } : {}),
+          avatarUrl: this.config.avatarUrl ?? null,
           token: this.config.token,
           timeControlId: this.config.timeControlId ?? 'none',
         });
@@ -199,6 +201,7 @@ export class ChessRoomClient {
           type: 'join',
           name: this.config.name,
           ...(this.config.avatarId ? { avatarId: this.config.avatarId } : {}),
+          avatarUrl: this.config.avatarUrl ?? null,
           token: this.config.token,
         });
       }

@@ -2,11 +2,16 @@ import { Chess } from 'chess.js';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  AVATAR_URL_MAX_LENGTH,
+  AVATAR_URL_PREFIX,
   CHAT_MAX_HISTORY,
   CHAT_MAX_LENGTH,
   ChessRoomEngine,
   DISCONNECT_GRACE_MS,
   hasOnlyKing,
+  MAX_CREATE_JOIN_MESSAGE_LENGTH,
+  MAX_MESSAGE_LENGTH,
+  parseWsMessage,
   type PersistedRoomState,
 } from '../cloudflare/chess-worker.ts';
 
@@ -341,5 +346,151 @@ describe('ChessRoomEngine server rules', () => {
     }
     assert.equal(engine.state!.chat.length, CHAT_MAX_HISTORY);
     assert.equal(engine.state!.chat[engine.state!.chat.length - 1].text, 'msg 59');
+  });
+
+  it('shares valid JPEG avatarUrl with opponent, preserves it across rematch, and clears it on preset switch', () => {
+    const photoA = `${AVATAR_URL_PREFIX}${'A'.repeat(200)}`;
+    const photoB = `${AVATAR_URL_PREFIX}${'B'.repeat(200)}`;
+    let calls = 0;
+    const engine = new ChessRoomEngine({ random: () => (calls++ === 0 ? 0.1 : 0.9) });
+
+    assert.equal(
+      engine.createRoom('AVAT01', {
+        name: 'Alice',
+        avatarId: 'explorer',
+        avatarUrl: photoA,
+        token: TOKEN_A,
+        timeControlId: 'none',
+      }).ok,
+      true,
+    );
+    assert.equal(
+      engine.joinRoom({
+        name: 'Bob',
+        avatarId: 'fox',
+        avatarUrl: photoB,
+        token: TOKEN_B,
+      }).ok,
+      true,
+    );
+
+    // Each player sees the opponent's photo in the lobby snapshot
+    const aliceSnap = engine.getPublicSnapshot('w')!;
+    const bobSnap = engine.getPublicSnapshot('b')!;
+    assert.equal(aliceSnap.seats.b?.avatarUrl, photoB);
+    assert.equal(bobSnap.seats.w?.avatarUrl, photoA);
+
+    // Start, finish, rematch -> photos follow players to their swapped colors
+    assert.equal(engine.handleStartGame('w').ok, true);
+    assert.equal(engine.handleResign('w').ok, true);
+    assert.equal(engine.handleRematch('w').ok, true);
+    assert.equal(engine.handleRematch('b').ok, true);
+
+    const afterRematchSnap = engine.getPublicSnapshot('w')!;
+    assert.equal(afterRematchSnap.seats.w?.name, 'Bob');
+    assert.equal(afterRematchSnap.seats.w?.avatarUrl, photoB);
+    assert.equal(afterRematchSnap.seats.b?.name, 'Alice');
+    assert.equal(afterRematchSnap.seats.b?.avatarUrl, photoA);
+
+    // Switching back to preset (no avatarUrl) clears the old photo
+    assert.equal(
+      engine.joinRoom({
+        name: 'Alice',
+        avatarId: 'panda',
+        avatarUrl: null,
+        token: TOKEN_A,
+      }).ok,
+      true,
+    );
+    assert.equal(engine.getPublicSnapshot('w')!.seats.b?.avatarUrl, undefined);
+    assert.equal(engine.getPublicSnapshot('w')!.seats.b?.avatarId, 'panda');
+
+    // Creator idempotently re-sending create without avatarUrl also clears stale photo
+    assert.equal(
+      engine.joinRoom({ name: 'Bob', avatarId: 'fox', avatarUrl: photoB, token: TOKEN_B }).ok,
+      true,
+    );
+    assert.equal(
+      engine.createRoom('AVAT01', {
+        name: 'Bob',
+        avatarId: 'owl',
+        avatarUrl: undefined,
+        token: TOKEN_B,
+      }).ok,
+      true,
+    );
+    assert.equal(engine.getPublicSnapshot('b')!.seats.w?.avatarUrl, undefined);
+    assert.equal(engine.getPublicSnapshot('b')!.seats.w?.avatarId, 'owl');
+  });
+
+  it('ignores oversized or non-JPEG avatarUrl values', () => {
+    const oversized = `${AVATAR_URL_PREFIX}${'A'.repeat(AVATAR_URL_MAX_LENGTH)}`;
+    const pngDataUrl = 'data:image/png;base64,AAAA';
+    const jsUrl = 'javascript:alert(1)';
+    const httpUrl = 'https://example.com/pic.jpg';
+    const exactLimit = `${AVATAR_URL_PREFIX}${'C'.repeat(AVATAR_URL_MAX_LENGTH - AVATAR_URL_PREFIX.length)}`;
+
+    const engine = new ChessRoomEngine({ random: () => 0.1 });
+    engine.createRoom('AVAT02', {
+      name: 'Alice',
+      avatarUrl: oversized,
+      token: TOKEN_A,
+      timeControlId: 'none',
+    });
+    assert.equal(engine.getPublicSnapshot('w')!.seats.w?.avatarUrl, undefined);
+
+    engine.joinRoom({ name: 'Bob', avatarUrl: pngDataUrl, token: TOKEN_B });
+    assert.equal(engine.getPublicSnapshot('w')!.seats.b?.avatarUrl, undefined);
+
+    engine.joinRoom({ name: 'Bob', avatarUrl: jsUrl, token: TOKEN_B });
+    assert.equal(engine.getPublicSnapshot('w')!.seats.b?.avatarUrl, undefined);
+
+    engine.joinRoom({ name: 'Bob', avatarUrl: httpUrl, token: TOKEN_B });
+    assert.equal(engine.getPublicSnapshot('w')!.seats.b?.avatarUrl, undefined);
+
+    // Exactly 48,000 characters is accepted
+    assert.equal(exactLimit.length, AVATAR_URL_MAX_LENGTH);
+    engine.joinRoom({ name: 'Bob', avatarUrl: exactLimit, token: TOKEN_B });
+    assert.equal(engine.getPublicSnapshot('w')!.seats.b?.avatarUrl, exactLimit);
+  });
+
+  it('allows up to 64,000 chars for create/join and keeps 8,192 limit for other messages', () => {
+    const bigJoin = JSON.stringify({
+      type: 'join',
+      name: 'Bob',
+      token: TOKEN_B,
+      avatarUrl: `${AVATAR_URL_PREFIX}${'A'.repeat(40_000)}`,
+    });
+    assert.equal(bigJoin.length > MAX_MESSAGE_LENGTH, true);
+    assert.equal(bigJoin.length <= MAX_CREATE_JOIN_MESSAGE_LENGTH, true);
+    assert.equal(parseWsMessage(bigJoin).ok, true);
+
+    const bigCreate = JSON.stringify({
+      type: 'create',
+      name: 'Alice',
+      token: TOKEN_A,
+      avatarUrl: `${AVATAR_URL_PREFIX}${'B'.repeat(40_000)}`,
+    });
+    assert.equal(parseWsMessage(bigCreate).ok, true);
+
+    const overCreate = JSON.stringify({
+      type: 'create',
+      pad: 'x'.repeat(MAX_CREATE_JOIN_MESSAGE_LENGTH),
+    });
+    assert.equal(parseWsMessage(overCreate).ok, false);
+
+    const bigChat = JSON.stringify({
+      type: 'chat',
+      text: 'x'.repeat(MAX_MESSAGE_LENGTH + 50),
+    });
+    assert.equal(parseWsMessage(bigChat).ok, false);
+
+    const bigMove = JSON.stringify({
+      type: 'move',
+      from: 'e2',
+      to: 'e4',
+      pad: 'x'.repeat(MAX_MESSAGE_LENGTH),
+    });
+    assert.equal(parseWsMessage(bigMove).ok, false);
   });
 });

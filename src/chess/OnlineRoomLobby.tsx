@@ -89,6 +89,8 @@ export function OnlineRoomLobby({
             color: 'w',
             name: profile.name.trim().slice(0, 18) || 'Player 1',
             avatarId: profile.avatarId,
+            avatarUrl:
+              profile.avatarType === 'custom' ? profile.customImageDataUrl : undefined,
             connected: connectionStatus === 'connected',
             disconnectedAt: null,
             isYou: true,
@@ -258,9 +260,12 @@ export function OnlineRoomLobby({
         >
           {displaySeats.map((seat, idx) => {
             if (seat) {
-              const avatarUrl =
-                seat.isYou && profile.avatarType === 'custom'
+              const avatarUrl = seat.isYou
+                ? profile.avatarType === 'custom'
                   ? profile.customImageDataUrl
+                  : undefined
+                : seat.avatarUrl?.startsWith('data:image/jpeg;base64,')
+                  ? seat.avatarUrl
                   : undefined;
               return (
                 <div

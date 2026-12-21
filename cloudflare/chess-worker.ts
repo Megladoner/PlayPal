@@ -51,6 +51,10 @@ export const WAITING_ABANDON_MS = 30 * 60_000;
 export const FINISHED_ABANDON_MS = 30 * 60_000;
 export const CHAT_MAX_LENGTH = 200;
 export const CHAT_MAX_HISTORY = 50;
+export const AVATAR_URL_PREFIX = 'data:image/jpeg;base64,';
+export const AVATAR_URL_MAX_LENGTH = 48_000;
+export const MAX_MESSAGE_LENGTH = 8_192;
+export const MAX_CREATE_JOIN_MESSAGE_LENGTH = 64_000;
 const CHAT_RATE_WINDOW_MS = 3_000;
 const CHAT_RATE_MAX_COUNT = 5;
 const WS_OPEN_STATE = 1;
@@ -60,6 +64,7 @@ export interface SeatInternal {
   token: string;
   name: string;
   avatarId?: string;
+  avatarUrl?: string;
   connected: boolean;
   disconnectedAt: number | null;
 }
@@ -68,6 +73,7 @@ export interface PublicSeat {
   color: Color;
   name: string;
   avatarId?: string;
+  avatarUrl?: string;
   isHost: boolean;
   connected: boolean;
   disconnectedAt: number | null;
@@ -206,6 +212,39 @@ function sanitizeAvatarId(raw: unknown): string | undefined {
   return cleaned;
 }
 
+export function sanitizeAvatarUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  if (!raw.startsWith(AVATAR_URL_PREFIX)) return undefined;
+  if (raw.length > AVATAR_URL_MAX_LENGTH) return undefined;
+  return raw;
+}
+
+export function parseWsMessage(
+  rawData: unknown,
+):
+  | { ok: true; type: string; parsed: { type?: unknown; [key: string]: unknown } }
+  | { ok: false; code: 'bad_message' | 'bad_json'; message: string } {
+  if (typeof rawData !== 'string' || rawData.length > MAX_CREATE_JOIN_MESSAGE_LENGTH) {
+    return { ok: false, code: 'bad_message', message: 'Invalid message.' };
+  }
+
+  let parsed: { type?: unknown; [key: string]: unknown };
+  try {
+    const val = JSON.parse(rawData);
+    if (!val || typeof val !== 'object') throw new Error('not object');
+    parsed = val as { type?: unknown; [key: string]: unknown };
+  } catch {
+    return { ok: false, code: 'bad_json', message: 'Malformed JSON.' };
+  }
+
+  const type = typeof parsed.type === 'string' ? parsed.type : '';
+  if (type !== 'create' && type !== 'join' && rawData.length > MAX_MESSAGE_LENGTH) {
+    return { ok: false, code: 'bad_message', message: 'Invalid message.' };
+  }
+
+  return { ok: true, type, parsed };
+}
+
 function sanitizeChatText(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const cleaned = raw
@@ -338,6 +377,7 @@ export class ChessRoomEngine {
         color,
         name: seat.name,
         ...(seat.avatarId ? { avatarId: seat.avatarId } : {}),
+        ...(seat.avatarUrl ? { avatarUrl: seat.avatarUrl } : {}),
         isHost: s.hostColor === color,
         connected: seat.connected,
         disconnectedAt: seat.disconnectedAt,
@@ -372,7 +412,13 @@ export class ChessRoomEngine {
 
   public createRoom(
     roomCode: string,
-    payload: { name?: unknown; avatarId?: unknown; timeControlId?: unknown; token?: unknown },
+    payload: {
+      name?: unknown;
+      avatarId?: unknown;
+      avatarUrl?: unknown;
+      timeControlId?: unknown;
+      token?: unknown;
+    },
   ): EngineActionResult {
     const token = sanitizeToken(payload.token);
     if (!token) {
@@ -386,6 +432,16 @@ export class ChessRoomEngine {
         const seat = this.state.seats[existingSeat]!;
         seat.connected = true;
         seat.disconnectedAt = null;
+        const updatedAvatar = sanitizeAvatarId(payload.avatarId);
+        if (updatedAvatar) {
+          seat.avatarId = updatedAvatar;
+        }
+        const updatedAvatarUrl = sanitizeAvatarUrl(payload.avatarUrl);
+        if (updatedAvatarUrl) {
+          seat.avatarUrl = updatedAvatarUrl;
+        } else {
+          delete seat.avatarUrl;
+        }
         this.state.updatedAt = this.nowFn();
         return { ok: true, seatColor: existingSeat, broadcastState: true };
       }
@@ -399,6 +455,7 @@ export class ChessRoomEngine {
     const timeControlId = sanitizeTimeControlId(payload.timeControlId);
     const chosenColor: Color = this.randomFn() < 0.5 ? 'w' : 'b';
     const avatarId = sanitizeAvatarId(payload.avatarId);
+    const avatarUrl = sanitizeAvatarUrl(payload.avatarUrl);
     const spec = TIME_CONTROL_SPECS[timeControlId];
     const startFen = new Chess().fen();
 
@@ -412,6 +469,7 @@ export class ChessRoomEngine {
           token,
           name: sanitizePlayerName(payload.name, 'Player 1'),
           ...(avatarId ? { avatarId } : {}),
+          ...(avatarUrl ? { avatarUrl } : {}),
           connected: true,
           disconnectedAt: null,
         },
@@ -434,7 +492,12 @@ export class ChessRoomEngine {
     return { ok: true, seatColor: chosenColor, broadcastState: true };
   }
 
-  public joinRoom(payload: { name?: unknown; avatarId?: unknown; token?: unknown }): EngineActionResult {
+  public joinRoom(payload: {
+    name?: unknown;
+    avatarId?: unknown;
+    avatarUrl?: unknown;
+    token?: unknown;
+  }): EngineActionResult {
     const token = sanitizeToken(payload.token);
     if (!token) {
       return { ok: false, error: { code: 'invalid_token', message: 'Invalid player token.' } };
@@ -460,6 +523,12 @@ export class ChessRoomEngine {
       if (updatedAvatar) {
         seat.avatarId = updatedAvatar;
       }
+      const updatedAvatarUrl = sanitizeAvatarUrl(payload.avatarUrl);
+      if (updatedAvatarUrl) {
+        seat.avatarUrl = updatedAvatarUrl;
+      } else {
+        delete seat.avatarUrl;
+      }
       this.state.updatedAt = now;
       return { ok: true, seatColor: existingSeat, broadcastState: true };
     }
@@ -481,10 +550,12 @@ export class ChessRoomEngine {
 
     const assignedColor: Color = this.state.seats.w ? 'b' : 'w';
     const avatarId = sanitizeAvatarId(payload.avatarId);
+    const avatarUrl = sanitizeAvatarUrl(payload.avatarUrl);
     this.state.seats[assignedColor] = {
       token,
       name: sanitizePlayerName(payload.name, 'Player 2'),
       ...(avatarId ? { avatarId } : {}),
+      ...(avatarUrl ? { avatarUrl } : {}),
       connected: true,
       disconnectedAt: null,
     };
@@ -1159,22 +1230,13 @@ export class ChessRoom {
   }
 
   private async handleMessage(ws: WebSocket, roomCode: string, rawData: unknown): Promise<void> {
-    if (typeof rawData !== 'string' || rawData.length > 8_192) {
-      this.sendJson(ws, { type: 'error', code: 'bad_message', message: 'Invalid message.' });
+    const validated = parseWsMessage(rawData);
+    if (!validated.ok) {
+      this.sendJson(ws, { type: 'error', code: validated.code, message: validated.message });
       return;
     }
 
-    let parsed: { type?: unknown; [key: string]: unknown };
-    try {
-      const val = JSON.parse(rawData);
-      if (!val || typeof val !== 'object') throw new Error('not object');
-      parsed = val as { type?: unknown; [key: string]: unknown };
-    } catch {
-      this.sendJson(ws, { type: 'error', code: 'bad_json', message: 'Malformed JSON.' });
-      return;
-    }
-
-    const type = typeof parsed.type === 'string' ? parsed.type : '';
+    const { type, parsed } = validated;
 
     if (type === 'ping') {
       this.sendJson(ws, { type: 'pong', serverNow: Date.now() });
@@ -1186,6 +1248,7 @@ export class ChessRoom {
       const res = this.engine.createRoom(roomCode, {
         name: parsed.name,
         avatarId: parsed.avatarId,
+        avatarUrl: parsed.avatarUrl,
         timeControlId: parsed.timeControlId,
         token: parsed.token,
       });
@@ -1208,6 +1271,7 @@ export class ChessRoom {
       const res = this.engine.joinRoom({
         name: parsed.name,
         avatarId: parsed.avatarId,
+        avatarUrl: parsed.avatarUrl,
         token: parsed.token,
       });
       if (!res.ok || !res.seatColor) {

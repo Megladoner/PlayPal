@@ -21,6 +21,8 @@ interface ChessPlayerCardProps {
   remainingMs: number;
   clockActive: boolean;
   isDisconnected?: boolean;
+  opponentAvatarId?: string;
+  opponentAvatarUrl?: string;
 }
 
 export function ChessPlayerCard({
@@ -39,6 +41,8 @@ export function ChessPlayerCard({
   remainingMs,
   clockActive,
   isDisconnected = false,
+  opponentAvatarId,
+  opponentAvatarUrl,
 }: ChessPlayerCardProps) {
   const isWhite = color === 'w';
   const kingIcon = defaultPieces[isWhite ? 'wK' : 'bK'];
@@ -60,6 +64,12 @@ export function ChessPlayerCard({
               avatarId={profile.avatarId}
               name={name}
               imageUrl={profile.avatarType === 'custom' ? profile.customImageDataUrl : undefined}
+            />
+          ) : opponentAvatarId || opponentAvatarUrl ? (
+            <PlayerAvatar
+              avatarId={(opponentAvatarId ?? 'explorer') as UserProfile['avatarId']}
+              name={name}
+              imageUrl={opponentAvatarUrl}
             />
           ) : (
             kingIcon?.({ svgStyle: { width: '82%', height: '82%' } })

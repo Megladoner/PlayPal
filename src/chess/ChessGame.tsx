@@ -992,6 +992,8 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
           roomCode: cleanCode,
           name: resolvedName,
           avatarId: profile.avatarId,
+          avatarUrl:
+            profile.avatarType === 'custom' ? profile.customImageDataUrl : undefined,
           token,
           timeControlId: opts.timeControlId,
         },
@@ -1058,6 +1060,8 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
       disposeEngine,
       onRoomUnavailable,
       profile.avatarId,
+      profile.avatarType,
+      profile.customImageDataUrl,
       profile.name,
       stopAndResetReview,
     ],
@@ -2018,6 +2022,13 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
         !onlineSnapshot.seats[color]?.connected,
     );
 
+    const seatInfo = isOnlineGame && onlineSnapshot ? onlineSnapshot.seats[color] : null;
+    const opponentAvatarId = !isLocalOwner ? seatInfo?.avatarId : undefined;
+    const opponentAvatarUrl =
+      !isLocalOwner && seatInfo?.avatarUrl?.startsWith('data:image/jpeg;base64,')
+        ? seatInfo.avatarUrl
+        : undefined;
+
     return (
       <ChessPlayerCard
         color={color}
@@ -2035,6 +2046,8 @@ export function ChessGame({ profile, onBackHome, onRoomUnavailable }: ChessGameP
         remainingMs={isWhite ? clockDisplay.w : clockDisplay.b}
         clockActive={clockActive}
         isDisconnected={isDisconnectedSeat}
+        opponentAvatarId={opponentAvatarId}
+        opponentAvatarUrl={opponentAvatarUrl}
       />
     );
   };

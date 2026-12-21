@@ -12,6 +12,7 @@ export interface OnlineSeatInfo {
   color: Color;
   name: string;
   avatarId?: string;
+  avatarUrl?: string;
   isHost?: boolean;
   connected: boolean;
   disconnectedAt: number | null;

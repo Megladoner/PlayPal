@@ -182,9 +182,9 @@ export const ARCADE_GAMES: ArcadeGameTile[] = [
     title: 'Chess',
     route: '/chess',
     players: '2 Players',
-    status: 'soon',
+    status: 'live',
     accent: '#f4c430',
-    description: 'Timed matches, puzzles, and room invites.',
+    description: 'Two-player pass-and-play chess on one device with legal moves, undo & board flip.',
   },
   {
     id: 'snakes',

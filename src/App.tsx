@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
+import { ChessGame } from './chess/ChessGame';
 import { ChatDrawer } from './components/ChatDrawer';
 import { LandingPage } from './components/LandingPage';
 import { LocalSetup } from './components/LocalSetup';
@@ -1552,6 +1553,10 @@ export default function App() {
         </div>
       </div>
     );
+  }
+
+  if (route === '/chess') {
+    return <ChessGame profile={profile} onBackHome={() => navigateTo('/')} />;
   }
 
   if (!isLudoRoute) {

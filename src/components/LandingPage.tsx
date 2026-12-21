@@ -1,4 +1,5 @@
 import { Dices, Play } from 'lucide-react';
+import { defaultPieces } from 'react-chessboard';
 import { ARCADE_GAMES, type ArcadeGameTile } from '../game/presets';
 import type { UserProfile } from '../profile/profileStore';
 import { PlayPalLogo } from './PlayPalLogo';
@@ -22,12 +23,25 @@ function GameCardArt({ gameId }: { gameId: string }) {
     );
   }
 
+  if (gameId === 'chess') {
+    const renderKnight = defaultPieces.wN;
+    return (
+      <div
+        className="w-24 h-24 rounded-3xl bg-[#052654] border-2 border-amber-300/60 flex items-center justify-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_8px_20px_rgba(0,0,0,0.3)] transition-transform duration-200 group-hover:scale-105 p-3"
+        aria-hidden="true"
+      >
+        {renderKnight?.({ svgStyle: { width: '100%', height: '100%' } })}
+      </div>
+    );
+  }
+
   return null;
 }
 
 export function LandingPage({ profile, onOpenProfile, onOpenGame }: LandingPageProps) {
   const activeGames: ArcadeGameTile[] = ARCADE_GAMES.filter((g) => g.status === 'live');
   const isSingle = activeGames.length === 1;
+  const isDouble = activeGames.length === 2;
 
   return (
     <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center justify-center px-4 py-10 sm:px-6">
@@ -47,7 +61,9 @@ export function LandingPage({ profile, onOpenProfile, onOpenGame }: LandingPageP
           className={`w-full grid gap-6 ${
             isSingle
               ? 'grid-cols-1 max-w-[320px] sm:max-w-[340px]'
-              : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+              : isDouble
+                ? 'grid-cols-1 sm:grid-cols-2 max-w-[340px] sm:max-w-[700px]'
+                : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
           }`}
         >
           {activeGames.map((game) => (

@@ -3,12 +3,14 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
   Loader2,
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
   X,
 } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   LABEL_META,
   MOVE_LABELS,
@@ -111,6 +113,7 @@ export function ReviewPanel({
   onExitReview,
 }: ReviewPanelProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [autoPlaying, setAutoPlaying] = useState(false);
   const totalPlies = sanHistory.length;
 
   const reviewedByPly = new Map<number, ReviewedMove>();
@@ -141,6 +144,18 @@ export function ReviewPanel({
     }
   }, [activePly, running]);
 
+  useEffect(() => {
+    if (!autoPlaying) return;
+    if (running || activePly >= totalPlies) {
+      setAutoPlaying(false);
+      return;
+    }
+    const id = window.setTimeout(() => {
+      onSelectPly(activePly + 1);
+    }, 1050);
+    return () => window.clearTimeout(id);
+  }, [activePly, autoPlaying, onSelectPly, running, totalPlies]);
+
   const activeReviewed = !running && activePly > 0 ? reviewedByPly.get(activePly) : undefined;
   const hasSummaryCounts = Boolean(
     !running &&
@@ -151,6 +166,23 @@ export function ReviewPanel({
   const canGoBack = activePly > 0;
   const canGoForward = activePly < totalPlies;
 
+  const jumpManual = (ply: number) => {
+    setAutoPlaying(false);
+    onSelectPly(ply);
+  };
+
+  const handleToggleAutoPlay = () => {
+    if (totalPlies === 0) return;
+    if (autoPlaying) {
+      setAutoPlaying(false);
+      return;
+    }
+    if (activePly >= totalPlies) {
+      onSelectPly(0);
+    }
+    setAutoPlaying(true);
+  };
+
   const renderMoveBtn = (entry?: { san: string; ply: number; reviewed?: ReviewedMove }) => {
     if (!entry) return <span />;
     const isActive = activePly === entry.ply;
@@ -160,7 +192,7 @@ export function ReviewPanel({
         type="button"
         data-review-ply={entry.ply}
         data-label={entry.reviewed?.label ?? ''}
-        onClick={() => onSelectPly(entry.ply)}
+        onClick={() => jumpManual(entry.ply)}
         className={`min-w-0 px-1.5 py-1 rounded-lg border text-left transition-colors cursor-pointer flex items-center justify-between gap-1 ${
           isActive
             ? 'bg-amber-400 border-amber-200 text-slate-950 font-bold'
@@ -227,7 +259,7 @@ export function ReviewPanel({
   return (
     <div
       data-testid="chess-review-panel"
-      className="w-full flex flex-col gap-2 min-w-0"
+      className="w-full flex flex-col gap-2 min-w-0 pb-[72px] lg:pb-0"
     >
       {error && (
         <div
@@ -291,54 +323,15 @@ export function ReviewPanel({
         </div>
       )}
 
-      {/* Review Move List with First / Prev / Next / Last */}
+      {/* Review Move List */}
       <div className="w-full rounded-2xl bg-[#052654]/95 border border-white/15 flex flex-col overflow-hidden min-w-0">
-        <div className="flex items-center justify-between gap-1 px-2 py-1.5 border-b border-white/10">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-200/80 pl-1">
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-white/10">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-200/80">
             Review
           </span>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              data-testid="review-move-first"
-              aria-label="First position"
-              disabled={!canGoBack}
-              onClick={() => onSelectPly(0)}
-              className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 disabled:cursor-not-allowed text-white flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <ChevronsLeft className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              data-testid="review-move-prev"
-              aria-label="Previous move"
-              disabled={!canGoBack}
-              onClick={() => onSelectPly(Math.max(0, activePly - 1))}
-              className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 disabled:cursor-not-allowed text-white flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              data-testid="review-move-next"
-              aria-label="Next move"
-              disabled={!canGoForward}
-              onClick={() => onSelectPly(Math.min(totalPlies, activePly + 1))}
-              className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 disabled:cursor-not-allowed text-white flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              data-testid="review-move-last"
-              aria-label="Latest position"
-              disabled={!canGoForward}
-              onClick={() => onSelectPly(totalPlies)}
-              className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 disabled:cursor-not-allowed text-white flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <ChevronsRight className="w-4 h-4" />
-            </button>
-          </div>
+          <span className="font-mono text-[11px] font-semibold text-blue-200/65 tabular-nums">
+            {activePly} / {totalPlies}
+          </span>
         </div>
 
         <div
@@ -365,12 +358,83 @@ export function ReviewPanel({
       <button
         type="button"
         data-testid="review-exit-button"
-        onClick={onExitReview}
+        onClick={() => {
+          setAutoPlaying(false);
+          onExitReview();
+        }}
         className="h-9 rounded-xl bg-[#083875]/95 hover:bg-[#0b4ca0] border border-white/25 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer"
       >
         <ArrowLeft className="w-4 h-4 shrink-0" />
         <span>Exit review</span>
       </button>
+
+      {/* Chess.com-style full-width navigation bar: pinned at bottom on mobile, docked on desktop */}
+      <nav
+        aria-label="Review move controls"
+        data-testid="review-nav-bar"
+        className="fixed bottom-0 inset-x-0 z-30 bg-[#041d42]/95 backdrop-blur-sm border-t border-white/15 px-2.5 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] shadow-[0_-8px_24px_rgba(0,0,0,0.45)] lg:static lg:bg-transparent lg:backdrop-blur-none lg:border-t-0 lg:p-0 lg:shadow-none"
+      >
+        <div className="grid grid-cols-5 gap-2 max-w-[540px] mx-auto lg:max-w-none">
+          <button
+            type="button"
+            data-testid="review-move-first"
+            aria-label="First position"
+            disabled={!canGoBack}
+            onClick={() => jumpManual(0)}
+            className="h-12 rounded-xl bg-[#0b3e82] hover:bg-[#1152a8] active:scale-[0.97] disabled:opacity-35 disabled:cursor-not-allowed border border-white/20 text-white shadow-md flex items-center justify-center transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+          >
+            <SkipBack className="w-5 h-5 fill-current" />
+          </button>
+          <button
+            type="button"
+            data-testid="review-move-prev"
+            aria-label="Previous move"
+            disabled={!canGoBack}
+            onClick={() => jumpManual(Math.max(0, activePly - 1))}
+            className="h-12 rounded-xl bg-[#0b3e82] hover:bg-[#1152a8] active:scale-[0.97] disabled:opacity-35 disabled:cursor-not-allowed border border-white/20 text-white shadow-md flex items-center justify-center transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+          >
+            <ChevronLeft className="w-6 h-6" strokeWidth={2.75} />
+          </button>
+          <button
+            type="button"
+            data-testid="review-move-autoplay"
+            aria-label={autoPlaying ? 'Pause replay' : 'Play moves'}
+            disabled={totalPlies === 0}
+            onClick={handleToggleAutoPlay}
+            className={`h-12 rounded-xl active:scale-[0.97] disabled:opacity-35 disabled:cursor-not-allowed border shadow-md flex items-center justify-center transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+              autoPlaying
+                ? 'bg-amber-400 hover:bg-amber-300 border-amber-200 text-slate-950'
+                : 'bg-[#0b3e82] hover:bg-[#1152a8] border-white/20 text-white'
+            }`}
+          >
+            {autoPlaying ? (
+              <Pause className="w-5 h-5 fill-current" />
+            ) : (
+              <Play className="w-5 h-5 fill-current" />
+            )}
+          </button>
+          <button
+            type="button"
+            data-testid="review-move-next"
+            aria-label="Next move"
+            disabled={!canGoForward}
+            onClick={() => jumpManual(Math.min(totalPlies, activePly + 1))}
+            className="h-12 rounded-xl bg-[#0b3e82] hover:bg-[#1152a8] active:scale-[0.97] disabled:opacity-35 disabled:cursor-not-allowed border border-white/20 text-white shadow-md flex items-center justify-center transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+          >
+            <ChevronRight className="w-6 h-6" strokeWidth={2.75} />
+          </button>
+          <button
+            type="button"
+            data-testid="review-move-last"
+            aria-label="Latest position"
+            disabled={!canGoForward}
+            onClick={() => jumpManual(totalPlies)}
+            className="h-12 rounded-xl bg-[#0b3e82] hover:bg-[#1152a8] active:scale-[0.97] disabled:opacity-35 disabled:cursor-not-allowed border border-white/20 text-white shadow-md flex items-center justify-center transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+          >
+            <SkipForward className="w-5 h-5 fill-current" />
+          </button>
+        </div>
+      </nav>
     </div>
   );
 }

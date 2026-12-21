@@ -160,6 +160,9 @@ export function ChessHub({
           >
             <PlayPalLogo size="md" />
           </button>
+          <span className="font-display text-sm font-semibold tracking-wide text-amber-300">
+            Chess
+          </span>
         </header>
 
         {/* Centered Match Setup */}

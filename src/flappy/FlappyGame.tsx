@@ -2,7 +2,13 @@ import { ArrowLeft, Info, Pause, Play, RotateCcw, Settings, X } from 'lucide-rea
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ProfileButton } from '../components/ProfileButton';
 import type { UserProfile } from '../profile/profileStore';
-import { createEmptyAssets, loadFlappyAssets, renderFlappyFrame, type FlappyAssets } from './flappyAssets';
+import {
+  createEmptyAssets,
+  getCachedFlappyAssets,
+  loadFlappyAssets,
+  renderFlappyFrame,
+  type FlappyAssets,
+} from './flappyAssets';
 import { FlappyAudio } from './flappyAudio';
 import {
   createEffectsState,
@@ -114,6 +120,7 @@ function FlappyLiveGame({
   const [showPlayAgain, setShowPlayAgain] = useState<boolean>(false);
   const [ignoredScoreNotice, setIgnoredScoreNotice] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [assetsReady, setAssetsReady] = useState<boolean>(() => Boolean(getCachedFlappyAssets()?.ready));
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({
     w: WORLD_WIDTH,
     h: WORLD_HEIGHT,
@@ -121,7 +128,7 @@ function FlappyLiveGame({
 
   const stageAreaRef = useRef<HTMLElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const assetsRef = useRef<FlappyAssets>(createEmptyAssets());
+  const assetsRef = useRef<FlappyAssets>(getCachedFlappyAssets() ?? createEmptyAssets());
   const audioRef = useRef<FlappyAudio | null>(null);
   const effectsRef = useRef<FlappyEffectsState>(createEffectsState());
   const stateRef = useRef<FlappyState>(
@@ -371,9 +378,18 @@ function FlappyLiveGame({
     const audio = new FlappyAudio(settingsRef.current.muted);
     audioRef.current = audio;
     let active = true;
-    loadFlappyAssets().then((assets) => {
-      if (active) assetsRef.current = assets;
-    });
+    const cached = getCachedFlappyAssets();
+    if (cached) {
+      assetsRef.current = cached;
+      setAssetsReady(true);
+    } else {
+      loadFlappyAssets().then((assets) => {
+        if (active) {
+          assetsRef.current = assets;
+          setAssetsReady(true);
+        }
+      });
+    }
     return () => {
       active = false;
       audio.dispose();
@@ -594,7 +610,7 @@ function FlappyLiveGame({
               </div>
             )}
 
-            {phase === 'ready' && (
+            {phase === 'ready' && assetsReady && (
               <div className="pointer-events-none absolute inset-x-0 bottom-[8%] flex flex-col items-center gap-1 px-4 text-center">
                 <span
                   className="font-display font-bold tracking-wide text-white drop-shadow-[0_2px_0_rgba(51,36,24,0.92)]"

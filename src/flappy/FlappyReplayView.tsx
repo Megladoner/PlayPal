@@ -2,7 +2,13 @@ import { ArrowLeft, Pause, Play, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ProfileButton } from '../components/ProfileButton';
 import type { UserProfile } from '../profile/profileStore';
-import { createEmptyAssets, loadFlappyAssets, renderFlappyFrame, type FlappyAssets } from './flappyAssets';
+import {
+  createEmptyAssets,
+  getCachedFlappyAssets,
+  loadFlappyAssets,
+  renderFlappyFrame,
+  type FlappyAssets,
+} from './flappyAssets';
 import { FlappyAudio } from './flappyAudio';
 import { createEffectsState, resetEffectsTrail, stepEffects, type FlappyEffectsState } from './flappyEffects';
 import { getWingFrameIndex } from './flappyEngine';
@@ -45,7 +51,7 @@ export function FlappyReplayView({
 
   const stageAreaRef = useRef<HTMLElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const assetsRef = useRef<FlappyAssets>(createEmptyAssets());
+  const assetsRef = useRef<FlappyAssets>(getCachedFlappyAssets() ?? createEmptyAssets());
   const audioRef = useRef<FlappyAudio | null>(null);
   const effectsRef = useRef<FlappyEffectsState>(createEffectsState());
   const runnerRef = useRef(createReplayRunner(run));
@@ -169,12 +175,18 @@ export function FlappyReplayView({
     const audio = new FlappyAudio(muted);
     audioRef.current = audio;
     let active = true;
-    loadFlappyAssets().then((assets) => {
-      if (active) {
-        assetsRef.current = assets;
-        drawCurrent();
-      }
-    });
+    const cached = getCachedFlappyAssets();
+    if (cached) {
+      assetsRef.current = cached;
+      drawCurrent();
+    } else {
+      loadFlappyAssets().then((assets) => {
+        if (active) {
+          assetsRef.current = assets;
+          drawCurrent();
+        }
+      });
+    }
     return () => {
       active = false;
       audio.dispose();

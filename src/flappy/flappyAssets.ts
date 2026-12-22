@@ -43,10 +43,10 @@ export interface FlappyAssets {
 
 const BASE_PATH = '/flappy';
 
-function loadImage(src: string): Promise<HTMLImageElement | null> {
+function loadImage(src: string, syncDecode = false): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();
-    img.decoding = 'async';
+    img.decoding = syncDecode ? 'sync' : 'async';
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
     img.src = src;
@@ -150,26 +150,21 @@ export function createEmptyAssets(): FlappyAssets {
 }
 
 let cachedPromise: Promise<FlappyAssets> | null = null;
+let cachedAssets: FlappyAssets | null = null;
+
+export function getCachedFlappyAssets(): FlappyAssets | null {
+  return cachedAssets;
+}
 
 export function loadFlappyAssets(): Promise<FlappyAssets> {
+  if (cachedAssets) return Promise.resolve(cachedAssets);
   if (cachedPromise) return cachedPromise;
 
   cachedPromise = (async () => {
     const assets = createEmptyAssets();
 
-    const [
-      atlasImage,
-      atlasTxt,
-      pipeGreen,
-      backgroundFallback,
-      foregroundFallback,
-      fontsLoaded,
-      ...rest
-    ] = await Promise.all([
-      loadImage(`${BASE_PATH}/atlas.png`),
-      fetch(`${BASE_PATH}/atlas.txt`)
-        .then((res) => (res.ok ? res.text() : ''))
-        .catch(() => ''),
+    // Load secondary sprites & fonts in parallel so core atlas never blocks on them
+    const secondaryPromise = Promise.all([
       loadImage(`${BASE_PATH}/pipe-green.png`),
       loadImage(`${BASE_PATH}/background.png`),
       loadImage(`${BASE_PATH}/foreground.png`),
@@ -184,6 +179,24 @@ export function loadFlappyAssets(): Promise<FlappyAssets> {
       loadImage(`${BASE_PATH}/redbird-midflap.png`),
       loadImage(`${BASE_PATH}/redbird-downflap.png`),
       ...Array.from({ length: 10 }, (_, i) => loadImage(`${BASE_PATH}/number_${i}.png`)),
+    ]).then(([pipeGreen, backgroundFallback, foregroundFallback, fontsLoaded, ...rest]) => {
+      assets.pipeGreen = pipeGreen;
+      assets.backgroundFallback = backgroundFallback;
+      assets.foregroundFallback = foregroundFallback;
+      assets.fontsLoaded = fontsLoaded;
+      assets.birds = {
+        yellow: [rest[0], rest[1], rest[2]],
+        blue: [rest[3], rest[4], rest[5]],
+        red: [rest[6], rest[7], rest[8]],
+      };
+      assets.numbers = rest.slice(9, 19);
+    });
+
+    const [atlasImage, atlasTxt] = await Promise.all([
+      loadImage(`${BASE_PATH}/atlas.png`, true),
+      fetch(`${BASE_PATH}/atlas.txt`)
+        .then((res) => (res.ok ? res.text() : ''))
+        .catch(() => ''),
     ]);
 
     assets.atlasImage = atlasImage;
@@ -197,19 +210,13 @@ export function loadFlappyAssets(): Promise<FlappyAssets> {
       const upRegion = assets.atlasRegions.get('pipe_up');
       if (downRegion) assets.goldPipeDown = buildGoldPipeCanvas(atlasImage, downRegion);
       if (upRegion) assets.goldPipeUp = buildGoldPipeCanvas(atlasImage, upRegion);
+    } else {
+      // Wait for fallback images/fonts if the atlas failed to load
+      await secondaryPromise;
     }
 
-    assets.pipeGreen = pipeGreen;
-    assets.backgroundFallback = backgroundFallback;
-    assets.foregroundFallback = foregroundFallback;
-    assets.fontsLoaded = fontsLoaded;
-    assets.birds = {
-      yellow: [rest[0], rest[1], rest[2]],
-      blue: [rest[3], rest[4], rest[5]],
-      red: [rest[6], rest[7], rest[8]],
-    };
-    assets.numbers = rest.slice(9, 19);
     assets.ready = true;
+    cachedAssets = assets;
     return assets;
   })();
 
@@ -677,6 +684,12 @@ export function renderFlappyFrame(
   // Solid base fill prevents any sub-pixel/shake background bleed along frame edges
   ctx.fillStyle = state.skyTheme === 'night' ? '#008793' : '#4ec0ca';
   ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Do not flash procedural fallback shapes while sprite assets are still loading
+  if (!assets.ready) {
+    ctx.restore();
+    return;
+  }
 
   // Flip the rendered game world vertically in Upside Down mode (HUD stays upright)
   ctx.save();

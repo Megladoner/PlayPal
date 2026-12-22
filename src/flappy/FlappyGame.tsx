@@ -1,4 +1,4 @@
-import { ArrowLeft, Pause, Play, RotateCcw, Settings } from 'lucide-react';
+import { ArrowLeft, Info, Pause, Play, RotateCcw, Settings, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ProfileButton } from '../components/ProfileButton';
 import type { UserProfile } from '../profile/profileStore';
@@ -14,6 +14,7 @@ import {
 import {
   canRestartFromGameOver,
   createInitialState,
+  createSeededRng,
   getWingFrameIndex,
   resetToReady,
   resolveBirdColor,
@@ -22,6 +23,7 @@ import {
   togglePause,
   triggerFlap,
 } from './flappyEngine';
+import { FlappyReplayView } from './FlappyReplayView';
 import {
   isClassicFair,
   loadFlappyPersistedData,
@@ -30,6 +32,7 @@ import {
   type FlappySettings,
 } from './flappySettings';
 import { FlappySettingsModal } from './FlappySettingsModal';
+import { FLAPPY_MIN_REPLAY_SCORE, recordFlappyRun, type SavedFlappyRun } from './flappyStats';
 import {
   FIXED_DT,
   MAX_FRAME_DT,
@@ -44,9 +47,19 @@ interface FlappyGameProps {
   profile: UserProfile | null;
   onBackHome: () => void;
   onOpenProfile: () => void;
+  replayRun?: SavedFlappyRun | null;
+  onExitReplay?: () => void;
 }
 
 const WORLD_ASPECT = WORLD_WIDTH / WORLD_HEIGHT;
+
+function makeRunSeed(): number {
+  return ((Date.now() ^ Math.floor(Math.random() * 0x100000000)) >>> 0) || 1;
+}
+
+function makeRunId(): string {
+  return `flappy-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
 
 function triggerHaptic(pattern: number | number[], enabled: boolean): void {
   if (!enabled || typeof navigator === 'undefined') return;
@@ -59,7 +72,38 @@ function triggerHaptic(pattern: number | number[], enabled: boolean): void {
   }
 }
 
-export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGameProps) {
+export function FlappyGame({
+  profile,
+  onBackHome,
+  onOpenProfile,
+  replayRun = null,
+  onExitReplay,
+}: FlappyGameProps) {
+  if (replayRun) {
+    return (
+      <FlappyReplayView
+        run={replayRun}
+        profile={profile}
+        onBackHome={onExitReplay ?? onBackHome}
+        onOpenProfile={onOpenProfile}
+      />
+    );
+  }
+
+  return (
+    <FlappyLiveGame
+      profile={profile}
+      onBackHome={onBackHome}
+      onOpenProfile={onOpenProfile}
+    />
+  );
+}
+
+function FlappyLiveGame({
+  profile,
+  onBackHome,
+  onOpenProfile,
+}: Omit<FlappyGameProps, 'replayRun' | 'onExitReplay'>) {
   const initialData = useRef(loadFlappyPersistedData()).current;
 
   const [settings, setSettings] = useState<FlappySettings>(initialData.settings);
@@ -68,6 +112,7 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
   const [bestCustomScore, setBestCustomScore] = useState<number>(initialData.bestCustomScore);
   const [isFairRun, setIsFairRun] = useState<boolean>(() => isClassicFair(initialData.settings));
   const [showPlayAgain, setShowPlayAgain] = useState<boolean>(false);
+  const [ignoredScoreNotice, setIgnoredScoreNotice] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({
     w: WORLD_WIDTH,
@@ -88,6 +133,15 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     }),
   );
 
+  // Deterministic replay recording state for the active live run
+  const runIdRef = useRef<string>(makeRunId());
+  const runRecordedRef = useRef<boolean>(false);
+  const runSeedRef = useRef<number>(makeRunSeed());
+  const runRngRef = useRef<() => number>(createSeededRng(runSeedRef.current));
+  const runTickRef = useRef<number>(0);
+  const flapTicksRef = useRef<number[]>([]);
+  const runSettingsSnapshotRef = useRef<FlappySettings>({ ...initialData.settings });
+
   const settingsRef = useRef<FlappySettings>(settings);
   settingsRef.current = settings;
   const settingsOpenRef = useRef<boolean>(settingsOpen);
@@ -99,6 +153,29 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
       bestScore: stateRef.current.bestScore,
       bestCustomScore: stateRef.current.bestCustomScore,
       settings: nextSettings ?? settingsRef.current,
+    });
+  }, []);
+
+  const commitFinishedRun = useCallback(() => {
+    if (runRecordedRef.current) return;
+    runRecordedRef.current = true;
+    const state = stateRef.current;
+    const snap = runSettingsSnapshotRef.current;
+    recordFlappyRun({
+      id: runIdRef.current,
+      score: state.score,
+      isFair: state.isFairRun,
+      medal: state.isFairRun ? state.medal : 'none',
+      durationMs: Math.round((runTickRef.current / 60) * 1000),
+      playedAt: Date.now(),
+      birdColor: state.birdColor,
+      skyTheme: snap.skyTheme,
+      weather: snap.weather,
+      pipeStyle: snap.pipeStyle,
+      settings: snap,
+      seed: runSeedRef.current,
+      flapTicks: [...flapTicksRef.current],
+      totalTicks: Math.max(1, runTickRef.current),
     });
   }, []);
 
@@ -127,7 +204,9 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
             setBestScore(stateRef.current.bestScore);
             setBestCustomScore(stateRef.current.bestCustomScore);
             setIsFairRun(stateRef.current.isFairRun);
+            setIgnoredScoreNotice(stateRef.current.score < FLAPPY_MIN_REPLAY_SCORE);
             persistAll();
+            commitFinishedRun();
             break;
           case 'die':
             window.setTimeout(() => audioRef.current?.play('die'), 110);
@@ -138,7 +217,7 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
         }
       }
     },
-    [persistAll],
+    [commitFinishedRun, persistAll],
   );
 
   const handleSettingsChange = useCallback(
@@ -159,8 +238,7 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
   );
 
   const handleResetToClassic = useCallback(() => {
-    const classic = resetSettingsToClassic();
-    handleSettingsChange(classic);
+    handleSettingsChange(resetSettingsToClassic());
   }, [handleSettingsChange]);
 
   const handleRestart = useCallback(() => {
@@ -169,8 +247,18 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     const nextColor = resolveBirdColor(currentSettings.birdColor);
     stateRef.current = resetToReady(stateRef.current, nextColor, events, currentSettings);
     resetEffectsTrail(effectsRef.current);
+
+    runIdRef.current = makeRunId();
+    runRecordedRef.current = false;
+    runSeedRef.current = makeRunSeed();
+    runRngRef.current = createSeededRng(runSeedRef.current);
+    runTickRef.current = 0;
+    flapTicksRef.current = [];
+    runSettingsSnapshotRef.current = { ...currentSettings };
+
     showPlayAgainRef.current = false;
     setShowPlayAgain(false);
+    setIgnoredScoreNotice(false);
     setPhase('ready');
     setIsFairRun(stateRef.current.isFairRun);
     handleEvents(events);
@@ -193,8 +281,21 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     const prevPhase = state.phase;
     if (triggerFlap(state, events, settingsRef.current)) {
       if (prevPhase === 'ready') {
+        runIdRef.current = makeRunId();
+        runRecordedRef.current = false;
+        runSeedRef.current = makeRunSeed();
+        runRngRef.current = createSeededRng(runSeedRef.current);
+        runTickRef.current = 0;
+        flapTicksRef.current = [0];
+        runSettingsSnapshotRef.current = { ...settingsRef.current };
+        setIgnoredScoreNotice(false);
         setPhase('playing');
         setIsFairRun(state.isFairRun);
+      } else {
+        const tick = runTickRef.current;
+        if (flapTicksRef.current[flapTicksRef.current.length - 1] !== tick) {
+          flapTicksRef.current.push(tick);
+        }
       }
       handleEvents(events);
     }
@@ -215,7 +316,6 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     setSettingsOpen(true);
   }, []);
 
-  // Measure available stage area and preserve exact 288:512 pixel aspect ratio
   useLayoutEffect(() => {
     const el = stageAreaRef.current;
     if (!el) return;
@@ -245,7 +345,6 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     };
   }, []);
 
-  // Crisp integer DPR-aware backing store
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -268,7 +367,6 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     );
   }, [stageSize]);
 
-  // Load audio & assets
   useEffect(() => {
     const audio = new FlappyAudio(settingsRef.current.muted);
     audioRef.current = audio;
@@ -283,7 +381,7 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     };
   }, []);
 
-  // Fixed-timestep 60 Hz RAF loop
+  // Fixed-timestep 60 Hz RAF loop using deterministic seeded PRNG during runs
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -302,7 +400,11 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
 
       const curSettings = settingsRef.current;
       while (accumulator >= FIXED_DT) {
-        const events = stepFlappyState(stateRef.current, FIXED_DT, Math.random, curSettings);
+        const wasPlaying = stateRef.current.phase === 'playing';
+        const events = stepFlappyState(stateRef.current, FIXED_DT, runRngRef.current, curSettings);
+        if (wasPlaying) {
+          runTickRef.current += 1;
+        }
         stepEffects(
           effectsRef.current,
           stateRef.current,
@@ -339,7 +441,6 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     return () => window.cancelAnimationFrame(rafId);
   }, [handleEvents]);
 
-  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -400,7 +501,6 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
 
   return (
     <div className="h-dvh w-full ludo-arena-bg flex flex-col items-center px-1.5 pt-2 pb-1.5 sm:px-4 sm:py-3 overflow-hidden select-none">
-      {/* Compact single header row */}
       <header className="w-full max-w-[640px] flex items-center justify-between gap-2 shrink-0 mb-1.5 sm:mb-2 px-0.5">
         <button
           type="button"
@@ -455,7 +555,6 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
         </div>
       </header>
 
-      {/* Maximized responsive canvas stage */}
       <main
         ref={stageAreaRef}
         className="w-full flex-1 min-h-0 flex items-center justify-center overflow-hidden"
@@ -486,7 +585,6 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
               style={{ imageRendering: 'pixelated' }}
             />
 
-            {/* Subtle CUSTOM badge in top-right HUD when playing a non-classic run */}
             {showCustomBadge && phase !== 'gameover' && (
               <div
                 data-testid="flappy-hud-custom-badge"
@@ -562,6 +660,29 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
                 </button>
               </div>
             )}
+
+            {phase === 'gameover' && showPlayAgain && ignoredScoreNotice && (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="flappy-ignored-score-popup"
+                onPointerDown={(e) => e.stopPropagation()}
+                className="absolute inset-x-3 bottom-3 flex items-start gap-2 rounded-xl bg-[#052654]/95 border border-amber-400/75 px-3 py-2 text-left text-[11px] leading-snug text-amber-100 shadow-[0_8px_20px_rgba(4,22,54,0.65)] ui-modal-card"
+              >
+                <Info className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                <span className="flex-1 min-w-0">
+                  Scores below {FLAPPY_MIN_REPLAY_SCORE} are ignored everywhere (stats, best score &amp; replays).
+                </span>
+                <button
+                  type="button"
+                  aria-label="Dismiss notice"
+                  onClick={() => setIgnoredScoreNotice(false)}
+                  className="w-5 h-5 rounded-md flex items-center justify-center text-blue-200 hover:bg-white/10 shrink-0 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </main>
@@ -569,6 +690,8 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
       {settingsOpen && (
         <FlappySettingsModal
           settings={settings}
+          bestScore={bestScore}
+          bestCustomScore={bestCustomScore}
           onChange={handleSettingsChange}
           onResetToClassic={handleResetToClassic}
           onClose={() => setSettingsOpen(false)}

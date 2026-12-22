@@ -89,15 +89,18 @@ test('pipe collision ends fair game, updates best score, and assigns medals', ()
   assert.equal(canRestartFromGameOver(state), false);
 });
 
-test('ground collision stops bird at ground level', () => {
+test('ground collision stops bird at ground level and ignores scores below 10 for bestScore', () => {
   const state = createInitialState({});
   triggerFlap(state);
+  state.score = 9;
   state.birdY = GROUND_Y - 2;
   state.birdVy = 200;
 
   const events = stepFlappyState(state, FIXED_DT);
   assert.equal(state.phase, 'gameover');
   assert.equal(state.hitGround, true);
+  assert.equal(state.bestScore, 0);
+  assert.equal(state.isNewBest, false);
   assert.ok(events.some((e) => e.type === 'hit'));
 });
 

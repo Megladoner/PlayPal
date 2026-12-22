@@ -150,7 +150,7 @@ function triggerGameOver(state: FlappyState, hitGround: boolean, events: FlappyE
 
   if (state.isFairRun) {
     state.medal = getMedalForScore(state.score);
-    if (state.score > state.bestScore) {
+    if (state.score >= 10 && state.score > state.bestScore) {
       state.bestScore = state.score;
       state.isNewBest = true;
     } else {
@@ -159,7 +159,7 @@ function triggerGameOver(state: FlappyState, hitGround: boolean, events: FlappyE
   } else {
     state.medal = 'none';
     state.isNewBest = false;
-    if (state.score > state.bestCustomScore) {
+    if (state.score >= 10 && state.score > state.bestCustomScore) {
       state.bestCustomScore = state.score;
     }
   }
@@ -183,6 +183,16 @@ export function syncSettingsIntoState(state: FlappyState, settings: FlappySettin
   }
 }
 
+export function createSeededRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 export function triggerFlap(
   state: FlappyState,
   events: FlappyEvent[] = [],
@@ -191,6 +201,7 @@ export function triggerFlap(
   const phys = getPhysicsConfig(settings);
   if (state.phase === 'ready') {
     state.phase = 'playing';
+    state.elapsed = 0;
     state.isFairRun = isClassicFair(settings);
     state.birdScale = phys.birdScale;
     state.birdVy = phys.flapVelocity;

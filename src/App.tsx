@@ -25,6 +25,7 @@ import { ProfileModal } from './components/ProfileModal';
 import { RoomLobby } from './components/RoomLobby';
 import { TitleHub } from './components/TitleHub';
 import { FlappyGame } from './flappy/FlappyGame';
+import type { SavedFlappyRun } from './flappy/flappyStats';
 import { COLOR_THEME, getTokenBoardPosition } from './game/boardGeometry';
 import {
   applyDiceRoll,
@@ -181,6 +182,7 @@ export default function App() {
   const [profile, setProfile] = useState<UserProfile | null>(() => loadProfile());
   const [profileMenuOpen, setProfileMenuOpen] = useState<boolean>(false);
   const [savedChessReview, setSavedChessReview] = useState<SavedChessGame | null>(null);
+  const [savedFlappyReplay, setSavedFlappyReplay] = useState<SavedFlappyRun | null>(null);
   const [pendingInviteRoom, setPendingInviteRoom] = useState<string | null>(() =>
     !loadProfile() && queryDefaults.roomFromUrl && queryDefaults.route !== '/chess'
       ? queryDefaults.roomFromUrl
@@ -336,6 +338,9 @@ export default function App() {
       if (clean !== '/chess') {
         setSavedChessReview(null);
       }
+      if (clean !== '/flappy') {
+        setSavedFlappyReplay(null);
+      }
       setRoute(clean);
     },
     [clearScheduledTimers],
@@ -357,6 +362,22 @@ export default function App() {
     [clearScheduledTimers],
   );
 
+  const handleOpenSavedFlappyRun = useCallback(
+    (run: SavedFlappyRun) => {
+      setProfileMenuOpen(false);
+      setSavedFlappyReplay(run);
+      if (typeof window !== 'undefined' && normalizeRoute(window.location.pathname) !== '/flappy') {
+        window.history.pushState(null, '', '/flappy');
+      }
+      clearScheduledTimers();
+      setChatOpen(false);
+      setRulesOpen(false);
+      setScreen('title');
+      setRoute('/flappy');
+    },
+    [clearScheduledTimers],
+  );
+
   // Sync browser Back/Forward navigation
   useEffect(() => {
     const onPopState = () => {
@@ -371,6 +392,9 @@ export default function App() {
       }
       if (nextRoute !== '/chess') {
         setSavedChessReview(null);
+      }
+      if (nextRoute !== '/flappy') {
+        setSavedFlappyReplay(null);
       }
       setRoute(nextRoute);
     };
@@ -1660,6 +1684,7 @@ export default function App() {
             onSave={handleUpdateProfile}
             onClose={() => setProfileMenuOpen(false)}
             onOpenSavedChessGame={handleOpenSavedChessGame}
+            onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
           />
         )}
       </>
@@ -1671,6 +1696,8 @@ export default function App() {
       <>
         <FlappyGame
           profile={profile}
+          replayRun={savedFlappyReplay}
+          onExitReplay={() => navigateTo('/')}
           onBackHome={() => navigateTo('/')}
           onOpenProfile={() => setProfileMenuOpen(true)}
         />
@@ -1681,6 +1708,7 @@ export default function App() {
             onSave={handleUpdateProfile}
             onClose={() => setProfileMenuOpen(false)}
             onOpenSavedChessGame={handleOpenSavedChessGame}
+            onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
           />
         )}
       </>
@@ -1702,6 +1730,7 @@ export default function App() {
             onSave={handleUpdateProfile}
             onClose={() => setProfileMenuOpen(false)}
             onOpenSavedChessGame={handleOpenSavedChessGame}
+            onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
           />
         )}
       </>
@@ -1741,6 +1770,7 @@ export default function App() {
             onSave={handleUpdateProfile}
             onClose={() => setProfileMenuOpen(false)}
             onOpenSavedChessGame={handleOpenSavedChessGame}
+            onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
           />
         )}
       </>
@@ -1768,6 +1798,7 @@ export default function App() {
             onSave={handleUpdateProfile}
             onClose={() => setProfileMenuOpen(false)}
             onOpenSavedChessGame={handleOpenSavedChessGame}
+            onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
           />
         )}
       </>
@@ -1810,6 +1841,7 @@ export default function App() {
             onSave={handleUpdateProfile}
             onClose={() => setProfileMenuOpen(false)}
             onOpenSavedChessGame={handleOpenSavedChessGame}
+            onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
           />
         )}
       </>

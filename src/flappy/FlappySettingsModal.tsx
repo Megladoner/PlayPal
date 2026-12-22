@@ -2,6 +2,8 @@ import {
   CloudLightning,
   CloudRain,
   CloudSnow,
+  ExternalLink,
+  Info,
   Moon,
   RotateCcw,
   ShieldCheck,
@@ -16,6 +18,7 @@ import {
 import { useState, type ReactNode } from 'react';
 import {
   applyPreset,
+  DEFAULT_SETTINGS,
   FLAPPY_PRESETS,
   GAME_SPEED_OPTIONS,
   getActivePresetId,
@@ -32,10 +35,12 @@ import {
 } from './flappySettings';
 import type { BirdColorChoice } from './flappyTypes';
 
-type SettingsTab = 'visuals' | 'gameplay' | 'fun';
+type SettingsTab = 'visuals' | 'gameplay' | 'fun' | 'about';
 
 interface FlappySettingsModalProps {
   settings: FlappySettings;
+  bestScore: number;
+  bestCustomScore: number;
   onChange: (next: FlappySettings) => void;
   onResetToClassic: () => void;
   onClose: () => void;
@@ -165,8 +170,20 @@ const SIZE_OPTIONS: Array<{ id: BirdSizeChoice; label: string }> = [
   { id: 'giant', label: 'Giant' },
 ];
 
+function countChangedSettings(settings: FlappySettings): number {
+  let changed = 0;
+  for (const key of Object.keys(DEFAULT_SETTINGS) as Array<keyof FlappySettings>) {
+    if (settings[key] !== DEFAULT_SETTINGS[key]) {
+      changed += 1;
+    }
+  }
+  return changed;
+}
+
 export function FlappySettingsModal({
   settings,
+  bestScore,
+  bestCustomScore,
   onChange,
   onResetToClassic,
   onClose,
@@ -174,6 +191,7 @@ export function FlappySettingsModal({
   const [tab, setTab] = useState<SettingsTab>('visuals');
   const fair = isClassicFair(settings);
   const activePreset = getActivePresetId(settings);
+  const changedCount = countChangedSettings(settings);
 
   const patch = (partial: Partial<FlappySettings>) => {
     onChange({ ...settings, ...partial });
@@ -211,17 +229,18 @@ export function FlappySettingsModal({
           </button>
         </div>
 
-        {/* Tabs */}
+        {/* 4 Tabs: Visuals / Gameplay / Fun / About */}
         <div
           role="tablist"
           aria-label="Settings categories"
-          className="grid grid-cols-3 gap-1 mx-4 mt-3 p-1 rounded-xl bg-[#052654] shrink-0"
+          className="grid grid-cols-4 gap-1 mx-3 sm:mx-4 mt-3 p-1 rounded-xl bg-[#052654] shrink-0"
         >
           {(
             [
-              { id: 'visuals', label: 'Visuals', icon: <Sun className="w-3.5 h-3.5" /> },
-              { id: 'gameplay', label: 'Gameplay', icon: <Sliders className="w-3.5 h-3.5" /> },
-              { id: 'fun', label: 'Fun', icon: <Sparkles className="w-3.5 h-3.5" /> },
+              { id: 'visuals', label: 'Visuals', icon: <Sun className="w-3.5 h-3.5 shrink-0" /> },
+              { id: 'gameplay', label: 'Gameplay', icon: <Sliders className="w-3.5 h-3.5 shrink-0" /> },
+              { id: 'fun', label: 'Fun', icon: <Sparkles className="w-3.5 h-3.5 shrink-0" /> },
+              { id: 'about', label: 'About', icon: <Info className="w-3.5 h-3.5 shrink-0" /> },
             ] as const
           ).map((item) => {
             const selected = tab === item.id;
@@ -233,7 +252,7 @@ export function FlappySettingsModal({
                 data-testid={`flappy-tab-${item.id}`}
                 aria-selected={selected}
                 onClick={() => setTab(item.id)}
-                className={`h-9 rounded-lg flex items-center justify-center gap-1 font-display text-xs font-semibold cursor-pointer transition-colors ${
+                className={`h-9 px-1 rounded-lg flex items-center justify-center gap-1 font-display text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                   selected ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-blue-100 hover:bg-white/10'
                 }`}
               >
@@ -512,9 +531,134 @@ export function FlappySettingsModal({
               </div>
             </>
           )}
+
+          {tab === 'about' && (
+            <div className="flex flex-col gap-3" data-testid="flappy-about-tab">
+              {/* Header card */}
+              <div className="rounded-2xl bg-[#052654] border border-amber-400/45 p-3.5 flex items-center gap-3">
+                <div className="w-12 h-12 rounded-xl bg-[#083875] border border-amber-300/50 flex items-center justify-center shrink-0">
+                  <img
+                    src="/flappy/yellowbird-midflap.png"
+                    alt="Flappy Bird"
+                    className="w-9 h-auto"
+                    style={{ imageRendering: 'pixelated' }}
+                  />
+                </div>
+                <div className="min-w-0">
+                  <div className="font-display text-base font-bold text-white leading-tight">
+                    Flappy Bird
+                  </div>
+                  <div className="text-xs text-blue-200/85 mt-0.5">Ported for PlayPal</div>
+                  <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/45 text-[10px] font-semibold text-amber-200">
+                    PlayPal Web Port
+                  </span>
+                </div>
+              </div>
+
+              {/* Original creator credit */}
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300/90 px-0.5">
+                  With Respect to the Original
+                </span>
+                <div className="rounded-xl bg-[#052654] border border-white/15 p-3 text-xs text-blue-100/90 leading-relaxed flex flex-col gap-1.5">
+                  <p>
+                    <strong className="text-white">Flappy Bird</strong> was created by{' '}
+                    <strong className="text-white">Dong Nguyen</strong> and{' '}
+                    <strong className="text-white">.GEARS Studios</strong> (2013). The original
+                    idea, design, characters, artwork, and sounds belong to its creator.
+                  </p>
+                  <p className="text-[11px] text-blue-200/75">
+                    This tribute port will be promptly removed if the original creator or rights
+                    holder requests it.
+                  </p>
+                </div>
+              </div>
+
+              {/* Based on */}
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300/90 px-0.5">
+                  Based On
+                </span>
+                <div className="rounded-xl bg-[#052654] border border-white/15 p-3 text-xs text-blue-100/90 leading-relaxed">
+                  Adapted from <strong className="text-white">Flappy Bird 64-bit Android</strong>{' '}
+                  (<span className="font-mono text-[11px] text-sky-200">FlappyRecreator/FlappyB64bitAndroid</span>)
+                  by <strong className="text-white">Breathe</strong> and contributors. PlayPal
+                  adapted its sprites, fonts, classic sound effects, Classic 1.3 physics reference,
+                  and customization ideas for the web.
+                </div>
+              </div>
+
+              {/* This Game */}
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300/90 px-0.5">
+                  This Game
+                </span>
+                <div className="rounded-xl bg-[#052654] border border-white/15 divide-y divide-white/10 overflow-hidden">
+                  <div className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-white">High score</div>
+                      <div className="text-[10px] text-blue-200/75">
+                        Best Classic score · earned by playing fairly
+                      </div>
+                    </div>
+                    <span className="font-display text-sm font-bold text-emerald-300 tabular-nums shrink-0">
+                      {bestScore}
+                    </span>
+                  </div>
+
+                  {bestCustomScore > 0 && (
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-white">Custom best</div>
+                        <div className="text-[10px] text-blue-200/75">
+                          Highest score with modifiers
+                        </div>
+                      </div>
+                      <span className="font-display text-sm font-bold text-amber-300 tabular-nums shrink-0">
+                        {bestCustomScore}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-white">Your setup</div>
+                      <div className="text-[10px] text-blue-200/75">
+                        Options changed from Classic defaults
+                      </div>
+                    </div>
+                    <span className="text-xs font-semibold text-blue-100 tabular-nums shrink-0">
+                      {changedCount === 0 ? 'Classic defaults' : `${changedCount} changed`}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Links */}
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300/90 px-0.5">
+                  Links
+                </span>
+                <a
+                  href="https://github.com/FlappyRecreator/FlappyB64bitAndroid"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/15 px-3 py-2.5 flex items-center justify-between gap-2 text-xs text-white transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">FlappyB64bitAndroid on GitHub</div>
+                    <div className="text-[10px] text-blue-200/75 truncate">
+                      github.com/FlappyRecreator/FlappyB64bitAndroid
+                    </div>
+                  </div>
+                  <ExternalLink className="w-4 h-4 text-amber-300 shrink-0" />
+                </a>
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* Bottom bar: Classic/Custom badge + Reset to Classic + Done */}
+        {/* Bottom bar */}
         <div className="px-4 py-3 border-t border-white/15 bg-[#052654]/70 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <span

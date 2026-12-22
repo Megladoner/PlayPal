@@ -158,6 +158,8 @@ export interface RoomSyncEnvelope {
     | 'lobby_settings'
     | 'lobby_error'
     | 'lobby_heartbeat'
+    | 'seat_token'
+    | 'error'
     | 'start_game'
     | 'dice_roll'
     | 'dice_land'

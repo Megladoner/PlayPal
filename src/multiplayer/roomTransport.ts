@@ -21,6 +21,8 @@ export interface RoomProbeResult {
 export interface RoomTransportOptions {
   roomCode: string;
   senderId: string;
+  seatToken?: string;
+  onSeatToken?: (token: string, peerId: string) => void;
   onMessage: (envelope: RoomSyncEnvelope) => void;
   onStatusChange?: (mode: TransportMode, connected: boolean) => void;
   onReconnect?: () => void;
@@ -77,6 +79,7 @@ export async function probeRoom(
   roomCode: string,
   timeoutMs = 800,
   peerId?: string,
+  seatToken?: string,
 ): Promise<RoomProbeResult> {
   const cleanCode = sanitizeRoomCode(roomCode);
   if (!cleanCode || typeof window === 'undefined') return { exists: false };
@@ -91,9 +94,14 @@ export async function probeRoom(
       const query = peerId ? `?peer=${encodeURIComponent(peerId)}` : '';
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), timeoutMs + 2500);
+      const headers: Record<string, string> = {};
+      if (seatToken) {
+        headers.Authorization = `Bearer ${seatToken}`;
+      }
       const res = await fetch(`${httpBase}/rooms/${encodeURIComponent(cleanCode)}/status${query}`, {
         signal: controller.signal,
         cache: 'no-store',
+        headers,
       });
       window.clearTimeout(timer);
       if (res.ok) {
@@ -190,12 +198,14 @@ export async function probeRoom(
 export class RoomTransport {
   private readonly roomCode: string;
   private readonly senderId: string;
+  private readonly onSeatToken?: (token: string, peerId: string) => void;
   private readonly onMessage: (envelope: RoomSyncEnvelope) => void;
   private readonly onStatusChange?: (mode: TransportMode, connected: boolean) => void;
   private readonly onReconnect?: () => void;
   private readonly getRoomInfo?: RoomTransportOptions['getRoomInfo'];
   private readonly useWebSocket: boolean;
 
+  private seatToken: string | null = null;
   private channel: BroadcastChannel | null = null;
   private socket: WebSocket | null = null;
   private mode: TransportMode = 'offline';
@@ -224,6 +234,8 @@ export class RoomTransport {
   constructor(options: RoomTransportOptions) {
     this.roomCode = sanitizeRoomCode(options.roomCode);
     this.senderId = options.senderId;
+    this.seatToken = options.seatToken ?? null;
+    this.onSeatToken = options.onSeatToken;
     this.onMessage = options.onMessage;
     this.onStatusChange = options.onStatusChange;
     this.onReconnect = options.onReconnect;
@@ -249,6 +261,14 @@ export class RoomTransport {
 
   public isConnected(): boolean {
     return this.connected;
+  }
+
+  public getSeatToken(): string | null {
+    return this.seatToken;
+  }
+
+  public setSeatToken(token: string | null): void {
+    this.seatToken = token;
   }
 
   public reconnectNowIfNeeded(): void {
@@ -390,7 +410,8 @@ export class RoomTransport {
     let ws: WebSocket;
     try {
       const cleanBase = wsBase.replace(/\/$/, '');
-      const wsUrl = `${cleanBase}/rooms/${encodeURIComponent(this.roomCode)}?peer=${encodeURIComponent(this.senderId)}`;
+      const tokenParam = this.seatToken ? `&token=${encodeURIComponent(this.seatToken)}` : '';
+      const wsUrl = `${cleanBase}/rooms/${encodeURIComponent(this.roomCode)}?peer=${encodeURIComponent(this.senderId)}${tokenParam}`;
       ws = new WebSocket(wsUrl);
       this.socket = ws;
     } catch {
@@ -433,6 +454,17 @@ export class RoomTransport {
         if (!parsed || parsed.roomCode !== this.roomCode) return;
         if (parsed.type === 'pong') {
           this.clearHeartbeatTimeout();
+          return;
+        }
+        if (parsed.type === 'seat_token' && parsed.senderId === 'server') {
+          const p = (parsed.payload ?? {}) as { seatToken?: unknown; peerId?: unknown };
+          if (typeof p.seatToken === 'string' && p.seatToken.trim()) {
+            this.seatToken = p.seatToken;
+            this.onSeatToken?.(
+              p.seatToken,
+              typeof p.peerId === 'string' && p.peerId ? p.peerId : this.senderId,
+            );
+          }
           return;
         }
         if (parsed.senderId === this.senderId) return;
@@ -498,11 +530,21 @@ export class RoomTransport {
 
   public send(type: RoomSyncEnvelope['type'], payload: unknown): void {
     if (this.closed) return;
+    let finalPayload = payload;
+    if (
+      type === 'join' &&
+      this.seatToken &&
+      payload &&
+      typeof payload === 'object' &&
+      !('seatToken' in (payload as Record<string, unknown>))
+    ) {
+      finalPayload = { ...(payload as Record<string, unknown>), seatToken: this.seatToken };
+    }
     const envelope: RoomSyncEnvelope = {
       roomCode: this.roomCode,
       senderId: this.senderId,
       type,
-      payload,
+      payload: finalPayload,
       sentAt: Date.now(),
     };
 

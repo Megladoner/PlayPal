@@ -197,6 +197,11 @@ export default function App() {
   }, [queryDefaults.roomFromUrl, queryDefaults.route, savedSession]);
   const [localPeerId] = useState<string>(() => getOrCreatePeerId());
   const peerIdRef = useRef<string>(localPeerId);
+  const seatTokenRef = useRef<string | null>(
+    autoRejoinRoomCode && savedSession?.roomCode === autoRejoinRoomCode
+      ? savedSession.seatToken ?? null
+      : null,
+  );
 
   const [profile, setProfile] = useState<UserProfile | null>(() => loadProfile());
   const [profileMenuOpen, setProfileMenuOpen] = useState<boolean>(false);
@@ -491,6 +496,7 @@ export default function App() {
 
   const redirectToHomeWithNotice = useCallback((message: string, clearSaved = true) => {
     if (clearSaved) {
+      seatTokenRef.current = null;
       clearRoomSession();
     }
     transportRef.current?.close();
@@ -531,6 +537,11 @@ export default function App() {
     const transport = new RoomTransport({
       roomCode,
       senderId: peerIdRef.current,
+      seatToken: seatTokenRef.current ?? undefined,
+      onSeatToken: (token) => {
+        seatTokenRef.current = token;
+        saveRoomSession({ peerId: peerIdRef.current, roomCode, seatToken: token });
+      },
       getRoomInfo: () => {
         const current = lobbyRef.current;
         return {
@@ -635,6 +646,10 @@ export default function App() {
           if (!err.targetPeerId || err.targetPeerId === peerIdRef.current) {
             redirectToHomeWithNotice(err.message || `Could not join room ${roomCode}.`, true);
           }
+          return;
+        }
+
+        if (envelope.type === 'error') {
           return;
         }
 
@@ -821,7 +836,13 @@ export default function App() {
       if (!code || !profileRef.current) return;
 
       setCheckingRoom(true);
-      const result = await probeRoom(code, 800, peerIdRef.current);
+      const saved = loadRoomSession();
+      const matchingToken =
+        saved?.roomCode === code
+          ? saved.seatToken ?? seatTokenRef.current ?? undefined
+          : undefined;
+      seatTokenRef.current = matchingToken ?? null;
+      const result = await probeRoom(code, 800, peerIdRef.current, matchingToken);
       setCheckingRoom(false);
 
       if (!result.exists) {
@@ -862,7 +883,11 @@ export default function App() {
         updatedAt: 0,
       };
 
-      saveRoomSession({ peerId: peerIdRef.current, roomCode: code });
+      saveRoomSession({
+        peerId: peerIdRef.current,
+        roomCode: code,
+        seatToken: seatTokenRef.current ?? undefined,
+      });
       isJoiningRef.current = true;
       setMode('room');
       setRoomCode(code);
@@ -899,6 +924,7 @@ export default function App() {
       const hostMember = makeRoomMember(peerIdRef.current, profile, playerName);
       const lobby = createRoomLobby(code, playerCount, hostMember, { fillWithBots: false });
 
+      seatTokenRef.current = null;
       saveRoomSession({ peerId: peerIdRef.current, roomCode: code });
       isJoiningRef.current = false;
       setMode('room');
@@ -926,6 +952,7 @@ export default function App() {
   const handleLeaveRoom = useCallback(() => {
     soundEngine.playButtonClick();
     clearScheduledTimers();
+    seatTokenRef.current = null;
     clearRoomSession();
     if (transportRef.current) {
       transportRef.current.send('leave', { peerId: peerIdRef.current });

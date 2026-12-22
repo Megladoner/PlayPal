@@ -13,6 +13,7 @@ export interface RoomSession {
   peerId: string;
   roomCode: string;
   savedAt: number;
+  seatToken?: string;
 }
 
 export interface StorageLike {
@@ -43,18 +44,22 @@ export function loadRoomSession(storage: StorageLike | null = getDefaultStorage(
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<RoomSession>;
     if (typeof parsed.peerId !== 'string' || !parsed.peerId.trim()) return null;
-    return {
+    const session: RoomSession = {
       peerId: parsed.peerId,
       roomCode: typeof parsed.roomCode === 'string' ? parsed.roomCode.toUpperCase() : '',
       savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : 0,
     };
+    if (typeof parsed.seatToken === 'string' && parsed.seatToken.trim()) {
+      session.seatToken = parsed.seatToken;
+    }
+    return session;
   } catch {
     return null;
   }
 }
 
 export function saveRoomSession(
-  session: { peerId: string; roomCode: string; savedAt?: number },
+  session: { peerId: string; roomCode: string; savedAt?: number; seatToken?: string },
   storage: StorageLike | null = getDefaultStorage(),
 ): RoomSession {
   const next: RoomSession = {
@@ -62,6 +67,9 @@ export function saveRoomSession(
     roomCode: session.roomCode.toUpperCase(),
     savedAt: session.savedAt ?? Date.now(),
   };
+  if (typeof session.seatToken === 'string' && session.seatToken.trim()) {
+    next.seatToken = session.seatToken;
+  }
   if (storage) {
     try {
       storage.setItem(SESSION_STORAGE_KEY, JSON.stringify(next));

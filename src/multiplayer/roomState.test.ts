@@ -335,3 +335,30 @@ test('returning member can rejoin mid-match, and expired seats convert to bots w
   assert.equal(formerGuest.ownerPeerId, undefined);
   assert.equal(formerGuest.connected, true);
 });
+
+test('persists and clears optional seatToken in room session storage', () => {
+  const map = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      map.set(key, value);
+    },
+    removeItem: (key: string) => {
+      map.delete(key);
+    },
+  };
+
+  saveRoomSession({ peerId: 'peer-a', roomCode: 'ab12cd', seatToken: 'tok_secret_123', savedAt: 1000 }, storage);
+  const loaded = loadRoomSession(storage);
+  assert.equal(loaded?.peerId, 'peer-a');
+  assert.equal(loaded?.roomCode, 'AB12CD');
+  assert.equal(loaded?.seatToken, 'tok_secret_123');
+
+  saveRoomSession({ peerId: 'peer-a', roomCode: 'ZX99YY', savedAt: 2000 }, storage);
+  const replaced = loadRoomSession(storage);
+  assert.equal(replaced?.roomCode, 'ZX99YY');
+  assert.equal(replaced?.seatToken, undefined);
+
+  clearRoomSession(storage);
+  assert.equal(loadRoomSession(storage), null);
+});

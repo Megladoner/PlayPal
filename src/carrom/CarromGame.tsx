@@ -358,6 +358,7 @@ export function CarromGame({
 
   const online = useOnlineCarromRoom({
     profile,
+    delegateFatalRedirect: Boolean(onRoomUnavailable),
     onShotEvent: handleOnlineShotEvent,
     onSnapshotSync: handleOnlineSnapshotSync,
     onFatalExit: handleOnlineFatalExit,
@@ -695,8 +696,8 @@ export function CarromGame({
   // Cancel any pending AI timers on unmount
   useEffect(() => cancelPendingAi, [cancelPendingAi]);
 
-  // Fatal online room error popup (auto-redirects home after 2.5s)
-  const fatalOverlay = online.fatalNotice ? (
+  // Fatal online room error popup (only for standalone usage when App.tsx isn't handling it)
+  const fatalOverlay = !onRoomUnavailable && online.fatalNotice ? (
     <div className="ui-modal-backdrop fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-[2px] flex items-center justify-center p-4">
       <div
         role="alertdialog"

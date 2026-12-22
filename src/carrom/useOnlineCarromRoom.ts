@@ -26,6 +26,7 @@ export interface ActiveOnlineRoomConfig {
 
 interface UseOnlineCarromRoomOptions {
   profile: UserProfile | null;
+  delegateFatalRedirect?: boolean;
   onShotEvent: (shot: CarromOnlineShotEvent, snapshot: CarromOnlineRoomSnapshot) => void;
   onSnapshotSync: (snapshot: CarromOnlineRoomSnapshot) => void;
   onFatalExit: (message: string) => void;
@@ -33,6 +34,7 @@ interface UseOnlineCarromRoomOptions {
 
 export function useOnlineCarromRoom({
   profile,
+  delegateFatalRedirect = false,
   onShotEvent,
   onSnapshotSync,
   onFatalExit,
@@ -52,10 +54,13 @@ export function useOnlineCarromRoom({
   const lastChatCountRef = useRef(0);
   const noticeTimerRef = useRef<number | null>(null);
   const fatalTimerRef = useRef<number | null>(null);
+  const fatalHandledRef = useRef(false);
 
+  const delegateFatalRef = useRef(delegateFatalRedirect);
   const onShotEventRef = useRef(onShotEvent);
   const onSnapshotSyncRef = useRef(onSnapshotSync);
   const onFatalExitRef = useRef(onFatalExit);
+  delegateFatalRef.current = delegateFatalRedirect;
   onShotEventRef.current = onShotEvent;
   onSnapshotSyncRef.current = onSnapshotSync;
   onFatalExitRef.current = onFatalExit;
@@ -93,8 +98,26 @@ export function useOnlineCarromRoom({
 
   const triggerFatalRedirect = useCallback(
     (message: string) => {
+      if (fatalHandledRef.current) return;
+      fatalHandledRef.current = true;
       clearFatalTimer();
       clearLastOnlineCarromRoom();
+
+      // When App.tsx handles the modal & redirect via onRoomUnavailable, delegate immediately
+      // without showing Carrom's own modal or running a second 2.5s timer.
+      if (delegateFatalRef.current) {
+        if (clientRef.current) {
+          clientRef.current.disconnect();
+          clientRef.current = null;
+        }
+        setFatalNotice(null);
+        setActiveRoom(null);
+        setSnapshot(null);
+        setConnectionStatus('closed');
+        onFatalExitRef.current(message);
+        return;
+      }
+
       setFatalNotice(message);
       fatalTimerRef.current = window.setTimeout(() => {
         fatalTimerRef.current = null;
@@ -110,6 +133,7 @@ export function useOnlineCarromRoom({
   const enterRoom = useCallback((config: ActiveOnlineRoomConfig) => {
     const cleanCode = sanitizeCarromRoomCode(config.roomCode);
     if (!cleanCode) return;
+    fatalHandledRef.current = false;
     setErrorMessage(null);
     setFatalNotice(null);
     setSnapshot(null);
@@ -122,6 +146,7 @@ export function useOnlineCarromRoom({
   }, []);
 
   const leaveRoom = useCallback(() => {
+    fatalHandledRef.current = false;
     clearNoticeTimer();
     clearFatalTimer();
     clearLastOnlineCarromRoom();

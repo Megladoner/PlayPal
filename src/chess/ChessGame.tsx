@@ -1591,6 +1591,19 @@ export function ChessGame({
   const isReviewingHistory = viewPly !== null && viewPly < historyLength;
   const activePly = isReviewingHistory ? viewPly : historyLength;
 
+  // Warn before accidentally refreshing/closing an active local/AI chess match
+  useEffect(() => {
+    const isActiveLocalMatch =
+      !isOnlineGame && !savedGame && Boolean(matchConfig) && historyLength > 0 && !isGameEnded;
+    if (!isActiveLocalMatch) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [historyLength, isGameEnded, isOnlineGame, matchConfig, savedGame]);
+
   const game = gameRef.current;
   const activeTurn = game.turn();
   const isPlayerTurn =
@@ -2412,41 +2425,42 @@ export function ChessGame({
   );
 
   return (
-    <div className="ui-fade-enter relative min-h-screen w-full ludo-arena-bg flex flex-col items-center justify-start lg:justify-center overflow-x-hidden px-3 lg:pl-24 lg:pr-6 xl:px-6 pt-2 pb-4 lg:py-4">
-      {/* Top-left corner back button */}
-      <button
-        type="button"
-        data-testid="chess-back-to-setup"
-        onClick={handleBackToSetupClick}
-        className="absolute top-2.5 left-2.5 sm:top-4 sm:left-4 z-20 h-9 px-2.5 sm:px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-      >
-        <ArrowLeft className="w-4 h-4 shrink-0" />
-        <span>{savedGame ? 'Home' : 'Setup'}</span>
-      </button>
+    <div className="ui-fade-enter chess-arena-landscape relative min-h-screen w-full ludo-arena-bg flex flex-col items-center justify-start lg:justify-center overflow-x-hidden px-3 lg:pl-24 lg:pr-6 xl:px-6 pt-2.5 pb-4 lg:py-4">
+      <div className="chess-grid-landscape w-full max-w-[min(100%,520px)] lg:max-w-[1280px] flex flex-col justify-start lg:grid lg:grid-cols-[auto_340px] xl:grid-cols-[auto_380px] lg:grid-rows-[1fr_repeat(5,auto)_1fr] lg:items-center lg:justify-center gap-2 sm:gap-2.5 lg:gap-x-8 lg:gap-y-2.5">
+        {/* Top controls: non-overlapping flex bar on mobile/landscape, corner-pinned on desktop */}
+        <nav className="chess-nav-landscape w-full flex items-center justify-between gap-2 z-30 lg:contents">
+          <button
+            type="button"
+            data-testid="chess-back-to-setup"
+            onClick={handleBackToSetupClick}
+            className="lg:absolute lg:top-4 lg:left-4 z-20 h-9 px-2.5 sm:px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+          >
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            <span>{savedGame ? 'Home' : 'Setup'}</span>
+          </button>
 
-      {/* Top-right board theme + mute controls */}
-      <div className="absolute top-2.5 right-2.5 sm:top-4 sm:right-4 z-30 flex items-center gap-1.5">
-        <BoardThemeMenuButton value={boardThemeId} onChange={handleBoardThemeChange} />
+          <div className="lg:absolute lg:top-4 lg:right-4 z-30 flex items-center gap-1.5 shrink-0">
+            <BoardThemeMenuButton value={boardThemeId} onChange={handleBoardThemeChange} />
 
-        <button
-          type="button"
-          data-testid="chess-mute-button"
-          aria-label={muted ? 'Unmute sound' : 'Mute sound'}
-          onClick={handleToggleMute}
-          className="w-9 h-9 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white flex items-center justify-center shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-        >
-          {muted ? (
-            <VolumeX className="w-4 h-4 text-rose-300" />
-          ) : (
-            <Volume2 className="w-4 h-4 text-emerald-300" />
-          )}
-        </button>
-      </div>
+            <button
+              type="button"
+              data-testid="chess-mute-button"
+              aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+              onClick={handleToggleMute}
+              className="w-9 h-9 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white flex items-center justify-center shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+            >
+              {muted ? (
+                <VolumeX className="w-4 h-4 text-rose-300" />
+              ) : (
+                <Volume2 className="w-4 h-4 text-emerald-300" />
+              )}
+            </button>
+          </div>
+        </nav>
 
-      <div className="w-full max-w-[min(100%,520px)] lg:max-w-[1280px] flex flex-col justify-start lg:grid lg:grid-cols-[auto_340px] xl:grid-cols-[auto_380px] lg:grid-rows-[1fr_repeat(5,auto)_1fr] lg:items-center lg:justify-center gap-2 sm:gap-2.5 lg:gap-x-8 lg:gap-y-2.5">
         {/* Header: compact on mobile so board + both cards + clocks fit at 360x740 */}
-        <header className="w-full flex flex-col items-center gap-1.5 pt-0.5 lg:pt-0 lg:col-start-2 lg:row-start-2">
-          <div className="h-9 lg:h-auto flex items-center justify-center">
+        <header className="chess-header-landscape w-full flex flex-col items-center gap-1.5 pt-0.5 lg:pt-0 lg:col-start-2 lg:row-start-2">
+          <div className="chess-brand-landscape h-8 lg:h-auto flex items-center justify-center">
             <button
               type="button"
               onClick={handleBackToSetupClick}
@@ -2611,12 +2625,12 @@ export function ChessGame({
         </header>
 
         {/* Top Player Card */}
-        <div className="w-full lg:col-start-2 lg:row-start-3">
+        <div className="chess-top-card-landscape w-full lg:col-start-2 lg:row-start-3">
           {renderCard(topColor)}
         </div>
 
         {/* Chessboard (+ Evaluation Bar during review) */}
-        <main className="w-full lg:col-start-1 lg:row-start-1 lg:row-end-8 flex items-center justify-center">
+        <main className="chess-board-col-landscape w-full lg:col-start-1 lg:row-start-1 lg:row-end-8 flex items-center justify-center">
           <div
             className={`w-full flex items-stretch justify-center ${
               reviewMode ? 'gap-1.5 sm:gap-2 lg:w-auto' : 'lg:w-auto'
@@ -2626,7 +2640,7 @@ export function ChessGame({
             <div
               data-testid="chess-board-container"
               data-board-theme={boardTheme.id}
-              className={`relative aspect-square rounded-xl ${boardTheme.frameClassName} ${
+              className={`chess-board-landscape relative aspect-square rounded-xl ${boardTheme.frameClassName} ${
                 reviewMode
                   ? 'flex-1 min-w-0 lg:flex-none lg:w-[min(calc(100vh-56px),calc(100vw-516px),800px)]'
                   : 'w-full lg:w-[min(calc(100vh-56px),calc(100vw-480px),800px)]'
@@ -2697,12 +2711,12 @@ export function ChessGame({
         </main>
 
         {/* Bottom Player Card */}
-        <div className="w-full lg:col-start-2 lg:row-start-4">
+        <div className="chess-bottom-card-landscape w-full lg:col-start-2 lg:row-start-4">
           {renderCard(bottomColor)}
         </div>
 
         {reviewMode ? (
-          <div className="w-full lg:col-start-2 lg:row-start-5 lg:row-end-7">
+          <div className="chess-movelist-landscape w-full lg:col-start-2 lg:row-start-5 lg:row-end-7">
             <ReviewPanel
               whiteName={whiteName}
               blackName={blackName}
@@ -2724,7 +2738,7 @@ export function ChessGame({
         ) : (
           <>
             {/* Action Buttons */}
-            <div className="w-full flex flex-col gap-1.5 lg:col-start-2 lg:row-start-5">
+            <div className="chess-actions-landscape w-full flex flex-col gap-1.5 lg:col-start-2 lg:row-start-5">
               {isOnlineGame ? (
                 <>
                   <div className="grid grid-cols-2 gap-1.5">
@@ -2854,7 +2868,7 @@ export function ChessGame({
             </div>
 
             {/* Inline Chat (below board & clocks on 360px mobile) + Move List */}
-            <div className="w-full flex flex-col gap-2 lg:col-start-2 lg:row-start-6">
+            <div className="chess-movelist-landscape w-full flex flex-col gap-2 lg:col-start-2 lg:row-start-6">
               {isOnlineGame && (
                 <ChessChatPanel
                   open={chatOpen}

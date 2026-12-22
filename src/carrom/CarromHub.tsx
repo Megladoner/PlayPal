@@ -141,37 +141,38 @@ export function CarromHub({
   };
 
   return (
-    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col justify-center items-center px-4 pt-14 pb-6 sm:py-6 sm:px-6 lg:px-10 overflow-x-hidden">
-      {/* Top-left corner back button */}
-      <button
-        type="button"
-        data-testid="carrom-hub-back-home"
-        onClick={onBackHome}
-        className="absolute top-3 left-3 sm:top-5 sm:left-5 z-20 h-10 sm:h-11 px-3.5 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-      >
-        <ArrowLeft className="w-4 h-4 shrink-0" />
-        <span>Home</span>
-      </button>
+    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center px-4 py-3 sm:py-5 sm:px-6 lg:px-10 overflow-x-hidden">
+      {/* Top non-overlapping header row */}
+      <nav className="w-full max-w-[1360px] flex items-center justify-between gap-2 shrink-0 z-20 mb-2 sm:mb-3">
+        <button
+          type="button"
+          data-testid="carrom-hub-back-home"
+          onClick={onBackHome}
+          className="h-10 sm:h-11 px-3 sm:px-3.5 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+        >
+          <ArrowLeft className="w-4 h-4 shrink-0" />
+          <span>Home</span>
+        </button>
 
-      {/* Top-right corner profile button */}
-      {onOpenProfile && profile && (
-        <div className="absolute top-3 right-3 sm:top-5 sm:right-5 z-20">
-          <ProfileButton profile={profile} onClick={onOpenProfile} />
-        </div>
-      )}
+        {onOpenProfile && profile && (
+          <div className="min-w-0 flex justify-end">
+            <ProfileButton profile={profile} onClick={onOpenProfile} />
+          </div>
+        )}
+      </nav>
 
-      <div className="w-full max-w-[540px] flex flex-col items-center gap-5 sm:gap-6 ui-screen-enter">
+      <div className="w-full flex-1 max-w-[540px] flex flex-col justify-center items-center gap-3 sm:gap-5 ui-screen-enter">
         {/* Centered Top Brand Header */}
-        <header className="w-full flex flex-col items-center gap-1">
+        <header className="w-full flex flex-col items-center gap-0.5 sm:gap-1">
           <button
             type="button"
             onClick={onBackHome}
             aria-label="Back to PlayPal home"
-            className="cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 transition-opacity hover:opacity-90"
+            className="cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 transition-opacity hover:opacity-90 scale-[0.78] sm:scale-100 origin-center"
           >
             <PlayPalLogo size="md" />
           </button>
-          <span className="font-display text-sm font-semibold tracking-wide text-amber-300">
+          <span className="font-display text-xs sm:text-sm font-semibold tracking-wide text-amber-300">
             Carrom
           </span>
         </header>

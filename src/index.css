@@ -833,3 +833,147 @@
     transform: translateY(-4%) rotate(264deg) scale(0.88);
   }
 }
+
+/* Short landscape phone layouts (e.g., 844x390, 667x375): fit board + cards beside each other without scrolling */
+@media (max-height: 520px) and (orientation: landscape) {
+  .ludo-arena-landscape {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .ludo-main-landscape {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding-top: 0.25rem;
+    padding-bottom: 0.375rem;
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+
+  .ludo-columns-landscape {
+    height: 100%;
+    align-items: stretch;
+    justify-content: center;
+    gap: 0.75rem;
+  }
+
+  .ludo-mobile-row-landscape {
+    display: none;
+  }
+
+  .ludo-side-col-landscape {
+    display: flex;
+    width: clamp(148px, 24vw, 204px);
+    padding-top: 0.125rem;
+    padding-bottom: 0.125rem;
+    gap: 0.375rem;
+  }
+
+  .ludo-side-col-landscape .player-card-frame {
+    padding: 0.45rem 0.5rem;
+  }
+
+  .ludo-side-col-landscape .player-card-frame > div:first-child {
+    margin-bottom: 0.25rem;
+  }
+
+  .ludo-side-col-landscape .player-card-frame > div:last-child {
+    margin-top: 0.3rem;
+  }
+
+  .ludo-side-col-landscape [class*="mb-1 px-1"] {
+    display: none;
+  }
+
+  .ludo-board-col-landscape {
+    flex: 0 0 auto;
+    width: min(calc(100dvh - 68px), calc(100vw - 356px), 440px);
+    max-width: none;
+  }
+
+  .ludo-footer-landscape {
+    display: none;
+  }
+
+  .chess-arena-landscape {
+    height: 100dvh;
+    min-height: 0;
+    padding: 0.375rem 0.75rem;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  .chess-grid-landscape {
+    max-width: 100%;
+    height: 100%;
+    display: grid;
+    grid-template-columns: auto minmax(230px, 320px);
+    grid-template-rows: auto auto auto auto auto minmax(0, 1fr);
+    column-gap: 0.875rem;
+    row-gap: 0.35rem;
+    align-items: start;
+    align-content: center;
+    justify-content: center;
+  }
+
+  .chess-nav-landscape {
+    grid-column: 2;
+    grid-row: 1;
+    width: 100%;
+    max-width: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .chess-nav-landscape > * {
+    position: static;
+  }
+
+  .chess-board-col-landscape {
+    grid-column: 1;
+    grid-row: 1 / 7;
+    align-self: center;
+    width: auto;
+  }
+
+  .chess-board-landscape {
+    width: min(calc(100dvh - 18px), calc(100vw - 290px), 470px);
+    flex: 0 0 auto;
+  }
+
+  .chess-header-landscape {
+    grid-column: 2;
+    grid-row: 2;
+    padding-top: 0;
+  }
+
+  .chess-brand-landscape {
+    display: none;
+  }
+
+  .chess-top-card-landscape {
+    grid-column: 2;
+    grid-row: 3;
+  }
+
+  .chess-bottom-card-landscape {
+    grid-column: 2;
+    grid-row: 4;
+  }
+
+  .chess-actions-landscape {
+    grid-column: 2;
+    grid-row: 5;
+  }
+
+  .chess-movelist-landscape {
+    grid-column: 2;
+    grid-row: 6;
+    max-height: 100%;
+    overflow: hidden;
+  }
+}
+

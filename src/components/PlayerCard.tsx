@@ -1,4 +1,4 @@
-import { Bot, Coins, Crown, Globe2 } from 'lucide-react';
+import { Bot, Crown, Globe2 } from 'lucide-react';
 import { COLOR_THEME } from '../game/boardGeometry';
 import type { PlayerConfig } from '../game/types';
 import { Dice3D } from './Dice3D';
@@ -114,13 +114,10 @@ export function PlayerCard({
         </div>
       )}
 
-      {/* Coin / progress header row above card (desktop only for clean screenshot parity) */}
+      {/* Progress header row above card (desktop only) */}
       {!compact && (
-        <div className={`flex items-center gap-1.5 mb-1 px-1 text-xs font-bold text-white/95 tabular-nums ${isRight ? 'justify-end' : 'justify-start'}`}>
-          <Coins className="w-3.5 h-3.5 text-amber-300" />
-          <span>{player.coins.toLocaleString()}</span>
-          <span className="text-white/50">·</span>
-          <span className="text-white/80 font-medium">{finishedCount}/4 home</span>
+        <div className={`flex items-center gap-1.5 mb-1 px-1 text-xs font-medium text-white/85 tabular-nums ${isRight ? 'justify-end' : 'justify-start'}`}>
+          <span>{finishedCount}/4 home</span>
         </div>
       )}
 

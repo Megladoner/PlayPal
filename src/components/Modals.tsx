@@ -1,4 +1,5 @@
 import { Crown, Home, Play, RotateCcw, Trophy, X } from 'lucide-react';
+import { useState } from 'react';
 import { COLOR_THEME } from '../game/boardGeometry';
 import { getFinalStandings } from '../game/ludoEngine';
 import type { LudoGameState } from '../game/types';
@@ -7,9 +8,17 @@ interface PauseModalProps {
   onResume: () => void;
   onRestart: () => void;
   onExitToTitle: () => void;
+  confirmExitOnLeave?: boolean;
 }
 
-export function PauseModal({ onResume, onRestart, onExitToTitle }: PauseModalProps) {
+export function PauseModal({
+  onResume,
+  onRestart,
+  onExitToTitle,
+  confirmExitOnLeave = false,
+}: PauseModalProps) {
+  const [confirmingExit, setConfirmingExit] = useState(false);
+
   return (
     <div
       className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65"
@@ -18,39 +27,78 @@ export function PauseModal({ onResume, onRestart, onExitToTitle }: PauseModalPro
       aria-labelledby="pause-title"
     >
       <div className="ui-modal-card player-card-frame w-full max-w-[360px] rounded-2xl p-6 text-center flex flex-col gap-5">
-        <div>
-          <h2 id="pause-title" className="font-display text-3xl font-bold text-white">
-            Paused
-          </h2>
-          <p className="text-sm text-blue-100/85 mt-1">Take a breather — your board is saved.</p>
-        </div>
+        {confirmingExit ? (
+          <>
+            <div>
+              <h2 id="pause-title" className="font-display text-2xl font-bold text-white">
+                Leave current match?
+              </h2>
+              <p className="text-sm text-blue-100/85 mt-1">
+                Your current board progress will be lost.
+              </p>
+            </div>
 
-        <div className="flex flex-col gap-2.5">
-          <button
-            type="button"
-            onClick={onResume}
-            className="h-11 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-display font-bold text-base flex items-center justify-center gap-2 transition-colors cursor-pointer"
-          >
-            <Play className="w-4 h-4 fill-current" />
-            <span>Resume Match</span>
-          </button>
-          <button
-            type="button"
-            onClick={onRestart}
-            className="h-11 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-semibold text-base flex items-center justify-center gap-2 transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-4 h-4" />
-            <span>Restart Game</span>
-          </button>
-          <button
-            type="button"
-            onClick={onExitToTitle}
-            className="h-11 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
-          >
-            <Home className="w-4 h-4" />
-            <span>Back to Lobby</span>
-          </button>
-        </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirmingExit(false)}
+                className="h-11 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/20 text-white font-semibold text-sm transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="ludo-confirm-leave-btn"
+                onClick={onExitToTitle}
+                className="h-11 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-sm transition-colors cursor-pointer"
+              >
+                Leave
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div>
+              <h2 id="pause-title" className="font-display text-3xl font-bold text-white">
+                Paused
+              </h2>
+              <p className="text-sm text-blue-100/85 mt-1">Take a breather — your board is saved.</p>
+            </div>
+
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={onResume}
+                className="h-11 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-display font-bold text-base flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                <span>Resume Match</span>
+              </button>
+              <button
+                type="button"
+                onClick={onRestart}
+                className="h-11 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-semibold text-base flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Restart Game</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirmExitOnLeave) {
+                    setConfirmingExit(true);
+                  } else {
+                    onExitToTitle();
+                  }
+                }}
+                className="h-11 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Home className="w-4 h-4" />
+                <span>Back to Lobby</span>
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

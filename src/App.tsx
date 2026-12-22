@@ -1556,6 +1556,26 @@ export default function App() {
     });
   }, []);
 
+  const isLudoMatchActive =
+    isLudoRoute &&
+    mode !== 'room' &&
+    (screen === 'playing' || screen === 'paused') &&
+    gameState.turnPhase !== 'finished' &&
+    (gameState.turnNumber > 1 ||
+      Object.values(gameState.stats).some((s) => s.totalRolls > 0) ||
+      gameState.tokens.some((t) => t.progress >= 0));
+
+  // Warn before accidentally refreshing/closing an active local/AI Ludo match
+  useEffect(() => {
+    if (!isLudoMatchActive) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isLudoMatchActive]);
+
   // Global keyboard shortcuts (Enter/Space on Title, Space to roll, P/Esc pause, M mute)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1906,7 +1926,7 @@ export default function App() {
 
   return (
     <div
-      className={`ui-fade-enter min-h-screen w-full ludo-arena-bg flex flex-col justify-between overflow-x-hidden transition-[padding] duration-200 ${
+      className={`ui-fade-enter ludo-arena-landscape min-h-screen w-full ludo-arena-bg flex flex-col justify-between overflow-x-hidden transition-[padding] duration-200 ${
         isChatOpen ? 'lg:pr-[340px]' : ''
       }`}
     >
@@ -1999,22 +2019,22 @@ export default function App() {
       )}
 
       {/* Main Arena: Desktop 3-column (left cards | square board | right cards), Mobile vertical (top 2 | board | bottom 2) */}
-      <main className="flex-1 w-full max-w-[1360px] mx-auto px-3 sm:px-6 py-2 sm:py-3 flex flex-col justify-center items-center">
+      <main className="ludo-main-landscape flex-1 w-full max-w-[1360px] mx-auto px-3 sm:px-6 py-2 sm:py-3 flex flex-col justify-center items-center">
         {/* Mobile Top Row (Blue + Red) */}
-        <div className="w-full flex lg:hidden items-end justify-between gap-2.5 mb-3">
+        <div className="ludo-mobile-row-landscape w-full flex lg:hidden items-end justify-between gap-2.5 mb-3">
           <div className="flex-1 flex justify-start">{renderCornerCard('blue', 'left', true)}</div>
           <div className="flex-1 flex justify-end">{renderCornerCard('red', 'right', true)}</div>
         </div>
 
         {/* Desktop 3-Column Frame */}
         <div
-          className={`w-full flex items-stretch justify-center ${
+          className={`ludo-columns-landscape w-full flex items-stretch justify-center ${
             isChatOpen ? 'gap-3 lg:gap-4' : 'gap-4 lg:gap-8'
           }`}
         >
           {/* Left Side Cards (Blue top-left, Yellow bottom-left) */}
           <div
-            className={`hidden lg:flex flex-col justify-between items-start py-2 shrink-0 min-w-0 transition-all duration-200 ${
+            className={`ludo-side-col-landscape hidden lg:flex flex-col justify-between items-start py-2 shrink-0 min-w-0 transition-all duration-200 ${
               isChatOpen ? 'w-[205px] xl:w-[235px]' : 'w-[235px] xl:w-[250px]'
             }`}
           >
@@ -2023,7 +2043,7 @@ export default function App() {
           </div>
 
           {/* Center 15×15 Ludo Board */}
-          <div className="flex-1 min-w-0 max-w-[min(92vw,74vh,640px)] flex items-center justify-center">
+          <div className="ludo-board-col-landscape flex-1 min-w-0 max-w-[min(92vw,74vh,640px)] flex items-center justify-center">
             <LudoBoard
               tokens={gameState.tokens}
               movableTokenIds={activePlayer.isBot || !isMyHumanTurn ? [] : gameState.movableTokenIds}
@@ -2038,7 +2058,7 @@ export default function App() {
 
           {/* Right Side Cards (Red top-right, Green bottom-right) */}
           <div
-            className={`hidden lg:flex flex-col justify-between items-end py-2 shrink-0 min-w-0 transition-all duration-200 ${
+            className={`ludo-side-col-landscape hidden lg:flex flex-col justify-between items-end py-2 shrink-0 min-w-0 transition-all duration-200 ${
               isChatOpen ? 'w-[205px] xl:w-[235px]' : 'w-[235px] xl:w-[250px]'
             }`}
           >
@@ -2048,14 +2068,14 @@ export default function App() {
         </div>
 
         {/* Mobile Bottom Row (Yellow + Green) */}
-        <div className="w-full flex lg:hidden items-start justify-between gap-2.5 mt-3">
+        <div className="ludo-mobile-row-landscape w-full flex lg:hidden items-start justify-between gap-2.5 mt-3">
           <div className="flex-1 flex justify-start">{renderCornerCard('yellow', 'left', true)}</div>
           <div className="flex-1 flex justify-end">{renderCornerCard('green', 'right', true)}</div>
         </div>
       </main>
 
       {/* Subtle bottom safe margin hint */}
-      <footer className="w-full px-4 pb-2.5 pt-1 text-center text-[11px] text-blue-100/80 flex items-center justify-center gap-x-2 gap-y-0.5 flex-wrap">
+      <footer className="ludo-footer-landscape w-full px-4 pb-2.5 pt-1 text-center text-[11px] text-blue-100/80 flex items-center justify-center gap-x-2 gap-y-0.5 flex-wrap">
         <span className="whitespace-nowrap">
           {mode === 'room' && roomCode
             ? `Room ${roomCode}`
@@ -2100,6 +2120,7 @@ export default function App() {
       {rulesOpen && <RulesModal onClose={() => setRulesOpen(false)} />}
       {screen === 'paused' && (
         <PauseModal
+          confirmExitOnLeave={isLudoMatchActive}
           onResume={() => setScreen('playing')}
           onRestart={() => startNewMatch()}
           onExitToTitle={() => {

@@ -96,16 +96,16 @@ export function RoomLobby({
           <PlayPalLogo size="md" />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <button
             type="button"
             onClick={onOpenChat}
             data-testid="lobby-chat-button"
             aria-label="Open room chat"
-            className="relative h-10 px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-amber-400/75 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="relative h-10 px-2.5 sm:px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-amber-400/75 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <MessageSquare className="w-4 h-4 text-amber-300" />
-            <span>Chat</span>
+            <MessageSquare className="w-4 h-4 text-amber-300 shrink-0" />
+            <span className="hidden sm:inline">Chat</span>
             {unreadChat > 0 && (
               <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
                 {unreadChat}

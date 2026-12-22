@@ -15,10 +15,10 @@ function GameCardArt({ gameId }: { gameId: string }) {
   if (gameId === 'ludo') {
     return (
       <div
-        className="w-24 h-24 rounded-3xl bg-[#052654] border-2 border-amber-300/60 flex items-center justify-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_8px_20px_rgba(0,0,0,0.3)] transition-transform duration-200 group-hover:scale-105"
+        className="w-16 h-16 sm:w-24 sm:h-24 rounded-2xl sm:rounded-3xl bg-[#052654] border-2 border-amber-300/60 flex items-center justify-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_8px_20px_rgba(0,0,0,0.3)] transition-transform duration-200 group-hover:scale-105"
         aria-hidden="true"
       >
-        <Dices className="w-12 h-12 text-amber-300" />
+        <Dices className="w-9 h-9 sm:w-12 sm:h-12 text-amber-300" />
       </div>
     );
   }
@@ -27,7 +27,7 @@ function GameCardArt({ gameId }: { gameId: string }) {
     const renderKnight = defaultPieces.wN;
     return (
       <div
-        className="w-24 h-24 rounded-3xl bg-[#052654] border-2 border-amber-300/60 flex items-center justify-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_8px_20px_rgba(0,0,0,0.3)] transition-transform duration-200 group-hover:scale-105 p-3"
+        className="w-16 h-16 sm:w-24 sm:h-24 rounded-2xl sm:rounded-3xl bg-[#052654] border-2 border-amber-300/60 flex items-center justify-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_8px_20px_rgba(0,0,0,0.3)] transition-transform duration-200 group-hover:scale-105 p-2 sm:p-3"
         aria-hidden="true"
       >
         {renderKnight?.({ svgStyle: { width: '100%', height: '100%' } })}
@@ -38,13 +38,13 @@ function GameCardArt({ gameId }: { gameId: string }) {
   if (gameId === 'flappy') {
     return (
       <div
-        className="w-24 h-24 rounded-3xl bg-[#052654] border-2 border-amber-300/60 flex items-center justify-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_8px_20px_rgba(0,0,0,0.3)] transition-transform duration-200 group-hover:scale-105 overflow-hidden"
+        className="w-16 h-16 sm:w-24 sm:h-24 rounded-2xl sm:rounded-3xl bg-[#052654] border-2 border-amber-300/60 flex items-center justify-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_8px_20px_rgba(0,0,0,0.3)] transition-transform duration-200 group-hover:scale-105 overflow-hidden"
         aria-hidden="true"
       >
         <img
           src="/flappy/yellowbird-midflap.png"
           alt=""
-          className="w-14 h-auto select-none"
+          className="w-10 sm:w-14 h-auto select-none"
           style={{ imageRendering: 'pixelated' }}
         />
       </div>
@@ -54,7 +54,7 @@ function GameCardArt({ gameId }: { gameId: string }) {
   if (gameId === 'carrom') {
     return (
       <div
-        className="w-24 h-24 rounded-3xl bg-[#052654] border-2 border-amber-300/60 flex items-center justify-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_8px_20px_rgba(0,0,0,0.3)] transition-transform duration-200 group-hover:scale-105 p-2.5"
+        className="w-16 h-16 sm:w-24 sm:h-24 rounded-2xl sm:rounded-3xl bg-[#052654] border-2 border-amber-300/60 flex items-center justify-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_8px_20px_rgba(0,0,0,0.3)] transition-transform duration-200 group-hover:scale-105 p-1.5 sm:p-2.5"
         aria-hidden="true"
       >
         <svg
@@ -242,26 +242,30 @@ export function LandingPage({ profile, onOpenProfile, onOpenGame }: LandingPageP
   const isQuad = activeGames.length === 4;
 
   return (
-    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center justify-center px-4 py-10 sm:px-6">
+    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center px-3.5 py-4 sm:px-6 sm:py-6">
       {profile && (
-        <div className="absolute top-4 right-4 sm:top-6 sm:right-6 z-20">
+        <div className="w-full flex items-center justify-end shrink-0 z-20 mb-2 sm:mb-0">
           <ProfileButton profile={profile} onClick={onOpenProfile} />
         </div>
       )}
 
-      <div className="w-full max-w-[960px] flex flex-col items-center gap-10 sm:gap-12">
+      <div className="w-full flex-1 max-w-[960px] flex flex-col items-center justify-center gap-6 sm:gap-10 pb-4 sm:pb-8">
         <header className="w-full flex items-center justify-center ui-screen-enter">
-          <PlayPalLogo size="lg" />
+          <div className="scale-[0.82] sm:scale-100 origin-center">
+            <PlayPalLogo size="lg" />
+          </div>
         </header>
 
         <main
           aria-label="Active games"
-          className={`w-full grid gap-6 mx-auto ${
+          className={`w-full grid mx-auto ${
             isSingle
-              ? 'grid-cols-1 max-w-[320px] sm:max-w-[340px]'
-              : isDouble || isQuad
-                ? 'grid-cols-1 sm:grid-cols-2 max-w-[340px] sm:max-w-[700px]'
-                : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 max-w-[340px] sm:max-w-[700px] lg:max-w-[960px]'
+              ? 'gap-6 grid-cols-1 max-w-[320px] sm:max-w-[340px]'
+              : isQuad
+                ? 'gap-3 sm:gap-6 grid-cols-2 max-w-[440px] sm:max-w-[700px]'
+                : isDouble
+                  ? 'gap-4 sm:gap-6 grid-cols-1 sm:grid-cols-2 max-w-[340px] sm:max-w-[700px]'
+                  : 'gap-4 sm:gap-6 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 max-w-[340px] sm:max-w-[700px] lg:max-w-[960px]'
           }`}
         >
           {activeGames.map((game, idx) => (
@@ -271,25 +275,25 @@ export function LandingPage({ profile, onOpenProfile, onOpenGame }: LandingPageP
               data-testid={`game-card-${game.id}`}
               onClick={() => onOpenGame(game.route)}
               style={{ '--enter-delay': `${idx * 70}ms` } as React.CSSProperties}
-              className="ui-card-enter group player-card-frame rounded-3xl p-5 sm:p-6 flex flex-col items-center gap-5 text-center transition-all duration-200 hover:-translate-y-1 hover:shadow-[0_14px_32px_rgba(4,22,54,0.6),0_0_0_2px_rgba(253,224,71,0.9)] active:translate-y-0 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300/80 cursor-pointer"
+              className="ui-card-enter group player-card-frame rounded-2xl sm:rounded-3xl p-3 sm:p-6 flex flex-col items-center gap-3 sm:gap-5 text-center transition-all duration-200 hover:-translate-y-1 hover:shadow-[0_14px_32px_rgba(4,22,54,0.6),0_0_0_2px_rgba(253,224,71,0.9)] active:translate-y-0 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300/80 cursor-pointer min-w-0"
             >
               <GameCardArt gameId={game.id} />
 
-              <div className="w-full flex items-center justify-between gap-3 pt-1">
+              <div className="w-full flex items-center justify-between gap-2 sm:gap-3 pt-0.5 sm:pt-1 min-w-0">
                 <div className="text-left min-w-0">
-                  <div className="font-display text-2xl font-bold text-white leading-tight truncate">
+                  <div className="font-display text-base sm:text-2xl font-bold text-white leading-tight truncate">
                     {game.title}
                   </div>
-                  <div className="text-xs font-medium text-blue-100/85 mt-0.5">
+                  <div className="text-[11px] sm:text-xs font-medium text-blue-100/85 mt-0.5 truncate">
                     {game.players}
                   </div>
                 </div>
 
                 <span
-                  className="w-11 h-11 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 text-slate-950 flex items-center justify-center shadow-[0_4px_14px_rgba(16,185,129,0.45)] border border-emerald-200/80 shrink-0 transition-transform duration-200 group-hover:scale-105"
+                  className="w-8 h-8 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 text-slate-950 flex items-center justify-center shadow-[0_4px_14px_rgba(16,185,129,0.45)] border border-emerald-200/80 shrink-0 transition-transform duration-200 group-hover:scale-105"
                   aria-hidden="true"
                 >
-                  <Play className="w-5 h-5 fill-current ml-0.5" />
+                  <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current ml-0.5" />
                 </span>
               </div>
             </button>

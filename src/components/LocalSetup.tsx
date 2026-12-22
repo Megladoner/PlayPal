@@ -25,21 +25,23 @@ export function LocalSetup({
   return (
     <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center px-4 py-5 sm:px-6 lg:px-10">
       {/* Top Bar */}
-      <div className="w-full max-w-[920px] flex items-center justify-between gap-3 mb-5 ui-screen-enter">
+      <div className="w-full max-w-[920px] flex items-center justify-between gap-2 sm:gap-3 mb-5 ui-screen-enter">
         <button
           type="button"
           onClick={onBack}
-          className="h-10 px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          className="h-10 px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
-          <ArrowLeft className="w-4 h-4" />
+          <ArrowLeft className="w-4 h-4 shrink-0" />
           <span>Back</span>
         </button>
 
-        <div className="hidden sm:block">
+        <div className="hidden sm:block shrink-0">
           <PlayPalLogo size="md" />
         </div>
 
-        <ProfileButton profile={profile} onClick={onOpenProfile} />
+        <div className="min-w-0 flex justify-end">
+          <ProfileButton profile={profile} onClick={onOpenProfile} />
+        </div>
       </div>
 
       {/* Main Card */}

@@ -791,6 +791,19 @@ export function CarromGame({
   // Cancel any pending AI timers on unmount
   useEffect(() => cancelPendingAi, [cancelPendingAi]);
 
+  // Warn before accidentally refreshing/closing an active local/AI Carrom match
+  useEffect(() => {
+    const isActiveLocalMatch =
+      !isOnlineSession && screen === 'playing' && shotCount > 0 && turnPhase !== 'gameover';
+    if (!isActiveLocalMatch) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isOnlineSession, screen, shotCount, turnPhase]);
+
   // Fatal online room error popup (only for standalone usage when App.tsx isn't handling it)
   const fatalOverlay = !onRoomUnavailable && online.fatalNotice ? (
     <div className="ui-modal-backdrop fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-[2px] flex items-center justify-center p-4">

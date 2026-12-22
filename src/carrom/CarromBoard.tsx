@@ -32,6 +32,8 @@ interface CarromBoardProps {
   flipped: boolean;
   sizePx: number;
   renderVersion: number;
+  isInputDisabled?: boolean;
+  aiAimPreview?: { angleRad: number; power: number } | null;
   onSlideStriker: (targetX: number) => void;
   onShoot: (dirX: number, dirY: number, power: number) => void;
 }
@@ -494,6 +496,8 @@ export function CarromBoard({
   flipped,
   sizePx,
   renderVersion,
+  isInputDisabled = false,
+  aiAimPreview = null,
   onSlideStriker,
   onShoot,
 }: CarromBoardProps) {
@@ -507,6 +511,7 @@ export function CarromBoard({
     currentTurn,
     turnPhase,
     flipped,
+    isInputDisabled,
     onSlideStriker,
     onShoot,
   });
@@ -515,6 +520,7 @@ export function CarromBoard({
     currentTurn,
     turnPhase,
     flipped,
+    isInputDisabled,
     onSlideStriker,
     onShoot,
   };
@@ -536,8 +542,13 @@ export function CarromBoard({
     (pointerId: number, clientX: number, clientY: number) => {
       const drag = dragRef.current;
       if (!drag || drag.pointerId !== pointerId) return;
-      const { currentTurn: turn, turnPhase: phase, onSlideStriker: slide } = latestRef.current;
-      if (phase !== 'aiming') return;
+      const {
+        currentTurn: turn,
+        turnPhase: phase,
+        isInputDisabled: disabled,
+        onSlideStriker: slide,
+      } = latestRef.current;
+      if (phase !== 'aiming' || disabled) return;
 
       const pt = clientToBoard(clientX, clientY);
       drag.curX = pt.x;
@@ -593,8 +604,13 @@ export function CarromBoard({
       if (!drag || drag.pointerId !== pointerId) return;
       dragRef.current = null;
 
-      const { pieces: curPieces, turnPhase: phase, onShoot: shoot } = latestRef.current;
-      if (!cancel && drag.mode === 'aim' && phase === 'aiming') {
+      const {
+        pieces: curPieces,
+        turnPhase: phase,
+        isInputDisabled: disabled,
+        onShoot: shoot,
+      } = latestRef.current;
+      if (!cancel && !disabled && drag.mode === 'aim' && phase === 'aiming') {
         const striker = curPieces.find((p) => p.kind === 'striker');
         if (striker) {
           const pullX = striker.x - drag.curX;
@@ -696,12 +712,32 @@ export function CarromBoard({
     const striker = pieces.find((p) => p.kind === 'striker') ?? null;
     const drag = dragRef.current;
 
-    // Draw aiming helper underneath striker when pulling back
-    if (drag && drag.mode === 'aim' && striker && turnPhase === 'aiming') {
+    // Resolve active slingshot vector from either user drag or AI aim preview
+    let activeAim: { ux: number; uy: number; pullDist: number; power: number } | null = null;
+    if (drag && drag.mode === 'aim' && striker && turnPhase === 'aiming' && !isInputDisabled) {
       const pullX = striker.x - drag.curX;
       const pullY = striker.y - drag.curY;
       const pullDist = Math.hypot(pullX, pullY);
       const power = Math.min(1, pullDist / DRAG_MAX_DISTANCE);
+      activeAim = {
+        ux: pullDist > 1e-4 ? pullX / pullDist : 0,
+        uy: pullDist > 1e-4 ? pullY / pullDist : -1,
+        pullDist,
+        power,
+      };
+    } else if (aiAimPreview && striker && turnPhase === 'aiming') {
+      const clampedPower = Math.max(0, Math.min(1, aiAimPreview.power));
+      activeAim = {
+        ux: Math.cos(aiAimPreview.angleRad),
+        uy: Math.sin(aiAimPreview.angleRad),
+        pullDist: clampedPower * DRAG_MAX_DISTANCE,
+        power: clampedPower,
+      };
+    }
+
+    // Draw aiming helper underneath striker when dragging back or previewing AI shot
+    if (activeAim && striker && turnPhase === 'aiming') {
+      const { ux, uy, pullDist, power } = activeAim;
 
       const powerColor =
         power < MIN_SHOT_POWER
@@ -722,9 +758,9 @@ export function CarromBoard({
       ctx.stroke();
 
       // Rear pull cord
-      const clampScale = pullDist > DRAG_MAX_DISTANCE ? DRAG_MAX_DISTANCE / pullDist : 1;
-      const rearX = striker.x - pullX * clampScale;
-      const rearY = striker.y - pullY * clampScale;
+      const rearDist = Math.min(pullDist, DRAG_MAX_DISTANCE);
+      const rearX = striker.x - ux * rearDist;
+      const rearY = striker.y - uy * rearDist;
       ctx.beginPath();
       ctx.moveTo(striker.x, striker.y);
       ctx.lineTo(rearX, rearY);
@@ -745,8 +781,6 @@ export function CarromBoard({
 
       // Forward directional aim arrow
       if (power >= MIN_SHOT_POWER) {
-        const ux = pullX / pullDist;
-        const uy = pullY / pullDist;
         const arrowLen = 62 + power * 210;
         const tipX = striker.x + ux * arrowLen;
         const tipY = striker.y + uy * arrowLen;
@@ -779,7 +813,7 @@ export function CarromBoard({
         ctx.stroke();
       }
       ctx.restore();
-    } else if (striker && turnPhase === 'aiming') {
+    } else if (striker && turnPhase === 'aiming' && !isInputDisabled) {
       // Subtle ring around striker — brighter solid glow while held or sliding
       const isHeld = Boolean(drag);
       ctx.save();
@@ -824,10 +858,21 @@ export function CarromBoard({
     }
 
     ctx.restore();
-  }, [currentTurn, dragTick, flipped, pieces, pocketingAnims, renderVersion, sizePx, turnPhase]);
+  }, [
+    aiAimPreview,
+    currentTurn,
+    dragTick,
+    flipped,
+    isInputDisabled,
+    pieces,
+    pocketingAnims,
+    renderVersion,
+    sizePx,
+    turnPhase,
+  ]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (turnPhase !== 'aiming') return;
+    if (turnPhase !== 'aiming' || isInputDisabled) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const striker = pieces.find((p) => p.kind === 'striker');
     if (!striker) return;
@@ -897,7 +942,9 @@ export function CarromBoard({
         height: sizePx,
         touchAction: 'none',
       }}
-      className="block rounded-[18px] shadow-[0_14px_34px_rgba(4,16,38,0.62)] cursor-grab active:cursor-grabbing select-none shrink-0"
+      className={`block rounded-[18px] shadow-[0_14px_34px_rgba(4,16,38,0.62)] select-none shrink-0 ${
+        isInputDisabled ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+      }`}
     />
   );
 }

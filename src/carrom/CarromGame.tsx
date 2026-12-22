@@ -12,6 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { ProfileButton } from '../components/ProfileButton';
 import type { UserProfile } from '../profile/profileStore';
 import { carromAudio } from './carromAudio';
+import { chooseCarromAiShot } from './carromAI';
 import { CarromBoard } from './CarromBoard';
 import { CarromHub } from './CarromHub';
 import {
@@ -30,9 +31,12 @@ import {
   COINS_PER_PLAYER,
   FIXED_DT,
   POCKETS,
+  type CarromAiDifficulty,
   type CarromConfig,
+  type CarromGameMode,
   type CarromGameState,
   type CarromMatchMode,
+  type CarromSideChoice,
   type CarromTurnPhase,
   type PlayerSide,
   type PocketingAnimation,
@@ -46,6 +50,9 @@ interface CarromGameProps {
 
 const MAX_FRAME_DT = 0.05;
 const POCKET_ANIM_DURATION_SEC = 0.24;
+const AI_THINK_DELAY_MS = 180;
+const AI_SLIDE_DURATION_MS = 350;
+const AI_AIM_PREVIEW_MS = 450;
 
 function PlayerStrip({
   name,
@@ -53,6 +60,7 @@ function PlayerStrip({
   remaining,
   score,
   isActive,
+  isThinking = false,
   hasQueen,
   queenPending,
 }: {
@@ -61,6 +69,7 @@ function PlayerStrip({
   remaining: number;
   score: number;
   isActive: boolean;
+  isThinking?: boolean;
   hasQueen: boolean;
   queenPending: boolean;
 }) {
@@ -104,10 +113,19 @@ function PlayerStrip({
         <span className="font-display text-sm font-bold text-amber-300">
           {score} {score === 1 ? 'pt' : 'pts'}
         </span>
-        {isActive && (
-          <span className="hidden sm:inline text-[11px] font-semibold text-emerald-300">
-            Turn
+        {isThinking ? (
+          <span
+            data-testid={`carrom-thinking-${side}`}
+            className="text-[11px] font-semibold text-amber-300 animate-pulse"
+          >
+            Thinking...
           </span>
+        ) : (
+          isActive && (
+            <span className="hidden sm:inline text-[11px] font-semibold text-emerald-300">
+              Turn
+            </span>
+          )
         )}
       </div>
     </div>
@@ -116,9 +134,12 @@ function PlayerStrip({
 
 export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGameProps) {
   const [screen, setScreen] = useState<'hub' | 'playing'>('hub');
+  const [gameMode, setGameMode] = useState<CarromGameMode>('local');
   const [whiteName, setWhiteName] = useState(profile?.name?.trim().slice(0, 18) || 'Player 1');
   const [blackName, setBlackName] = useState('Player 2');
   const [matchMode, setMatchMode] = useState<CarromMatchMode>('classic');
+  const [aiDifficulty, setAiDifficulty] = useState<CarromAiDifficulty>('club');
+  const [sideChoice, setSideChoice] = useState<CarromSideChoice>('white');
   const [flipped, setFlipped] = useState(false);
   const [muted, setMuted] = useState(() => carromAudio.isMuted());
   const [confirmAction, setConfirmAction] = useState<'setup' | 'new_game' | 'home' | null>(null);
@@ -126,53 +147,91 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
 
   const defaultConfig: CarromConfig = {
     mode: matchMode,
+    gameMode,
+    aiSide: null,
+    aiDifficulty,
     whiteName,
     blackName,
   };
   const gameRef = useRef<CarromGameState>(createNewCarromGame(defaultConfig));
   const pocketAnimsRef = useRef<PocketingAnimation[]>([]);
+  const aiRunTokenRef = useRef(0);
+  const aiTimeoutRef = useRef<number | null>(null);
+  const aiRafRef = useRef<number | null>(null);
 
   const [renderVersion, setRenderVersion] = useState(0);
   const [turnPhase, setTurnPhase] = useState<CarromTurnPhase>('aiming');
   const [currentTurn, setCurrentTurn] = useState<PlayerSide>('white');
+  const [shotCount, setShotCount] = useState(0);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [statusTone, setStatusTone] = useState<CarromGameState['statusTone']>('neutral');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiAimPreview, setAiAimPreview] = useState<{ angleRad: number; power: number } | null>(null);
 
   const stageRef = useRef<HTMLElement | null>(null);
+
+  const cancelPendingAi = useCallback(() => {
+    aiRunTokenRef.current += 1;
+    if (aiTimeoutRef.current !== null) {
+      window.clearTimeout(aiTimeoutRef.current);
+      aiTimeoutRef.current = null;
+    }
+    if (aiRafRef.current !== null) {
+      window.cancelAnimationFrame(aiRafRef.current);
+      aiRafRef.current = null;
+    }
+    setAiBusy(false);
+    setAiAimPreview(null);
+  }, []);
 
   // Sync HUD React state from the mutable physics ref cleanly
   const syncHudFromState = useCallback(() => {
     const g = gameRef.current;
     setTurnPhase(g.turnPhase);
     setCurrentTurn(g.currentTurn);
+    setShotCount(g.shotCount);
     setStatusMessage(g.statusMessage);
     setStatusTone(g.statusTone);
     setRenderVersion((v) => v + 1);
   }, []);
 
   const startMatch = useCallback(
-    (config: CarromConfig) => {
+    (config: CarromConfig, chosenSide: CarromSideChoice) => {
+      cancelPendingAi();
       carromAudio.unlock();
-      setWhiteName(config.whiteName);
-      setBlackName(config.blackName);
+      const mode: CarromGameMode = config.gameMode ?? 'local';
+      setGameMode(mode);
       setMatchMode(config.mode);
+      setSideChoice(chosenSide);
+      if (config.aiDifficulty) {
+        setAiDifficulty(config.aiDifficulty);
+      }
+      if (mode === 'computer') {
+        const humanName = config.aiSide === 'white' ? config.blackName : config.whiteName;
+        setWhiteName(humanName);
+      } else {
+        setWhiteName(config.whiteName);
+        setBlackName(config.blackName);
+      }
       gameRef.current = createNewCarromGame(config);
       pocketAnimsRef.current = [];
-      setFlipped(false);
+      // Orient the board so the human player shoots from the bottom against the computer
+      setFlipped(mode === 'computer' && config.aiSide === 'white');
       setConfirmAction(null);
       setScreen('playing');
       syncHudFromState();
     },
-    [syncHudFromState],
+    [cancelPendingAi, syncHudFromState],
   );
 
   const handleRestartMatch = useCallback(() => {
+    cancelPendingAi();
     carromAudio.unlock();
     gameRef.current = createNewCarromGame(gameRef.current.config);
     pocketAnimsRef.current = [];
     setConfirmAction(null);
     syncHudFromState();
-  }, [syncHudFromState]);
+  }, [cancelPendingAi, syncHudFromState]);
 
   const handleToggleMute = useCallback(() => {
     const nextMuted = carromAudio.toggleMute();
@@ -324,15 +383,114 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
     return () => window.cancelAnimationFrame(rafId);
   }, [screen, syncHudFromState]);
 
+  // Animated AI turn choreography: compute off-frame -> smooth slide -> aim preview -> fire
+  useEffect(() => {
+    if (screen !== 'playing' || turnPhase !== 'aiming') return;
+    const g = gameRef.current;
+    const isAi =
+      g.config.gameMode === 'computer' &&
+      g.config.aiSide === g.currentTurn &&
+      g.turnPhase === 'aiming';
+    if (!isAi) return;
+
+    const token = ++aiRunTokenRef.current;
+    setAiBusy(true);
+    setAiAimPreview(null);
+
+    aiTimeoutRef.current = window.setTimeout(() => {
+      aiTimeoutRef.current = null;
+      if (aiRunTokenRef.current !== token) return;
+      const live = gameRef.current;
+      if (live.turnPhase !== 'aiming' || live.config.aiSide !== live.currentTurn) return;
+
+      const difficulty: CarromAiDifficulty = live.config.aiDifficulty ?? 'club';
+      const seed = (Date.now() & 0xffff) ^ (live.shotCount * 7919 + 1337);
+      const plan = chooseCarromAiShot(live, { difficulty, seed });
+
+      if (aiRunTokenRef.current !== token) return;
+      const by = getBaselineY(live.currentTurn);
+      const startX = live.strikerX;
+      const targetX = findNearestValidStrikerX(live.pieces, plan.strikerX, by);
+      const slideStart = performance.now();
+
+      // Phase 1: Smoothly slide the striker across the baseline (~350ms)
+      const stepSlide = (now: number) => {
+        if (aiRunTokenRef.current !== token) return;
+        const t = Math.min(1, (now - slideStart) / AI_SLIDE_DURATION_MS);
+        const eased = 1 - (1 - t) ** 3;
+        const curX = startX + (targetX - startX) * eased;
+        const curStriker = live.pieces.find((p) => p.kind === 'striker');
+        if (curStriker) {
+          curStriker.x = curX;
+          curStriker.y = by;
+          live.strikerX = curX;
+        }
+        setRenderVersion((v) => v + 1);
+
+        if (t < 1) {
+          aiRafRef.current = window.requestAnimationFrame(stepSlide);
+          return;
+        }
+
+        // Snap cleanly to final legal unobstructed position
+        if (curStriker) {
+          curStriker.x = targetX;
+          curStriker.y = by;
+          live.strikerX = targetX;
+        }
+
+        // Phase 2: Reveal aim arrow & ramp power (~450ms) before shooting
+        const aimStart = performance.now();
+        const stepAim = (aimNow: number) => {
+          if (aiRunTokenRef.current !== token) return;
+          const aimT = Math.min(1, (aimNow - aimStart) / AI_AIM_PREVIEW_MS);
+          const ramp = Math.min(1, aimT / 0.48);
+          setAiAimPreview({
+            angleRad: plan.angleRad,
+            power: plan.power * (0.2 + 0.8 * (1 - (1 - ramp) ** 2)),
+          });
+
+          if (aimT < 1) {
+            aiRafRef.current = window.requestAnimationFrame(stepAim);
+            return;
+          }
+
+          // Phase 3: Fire!
+          aiRafRef.current = null;
+          setAiAimPreview(null);
+          setAiBusy(false);
+          handleShoot(Math.cos(plan.angleRad), Math.sin(plan.angleRad), plan.power);
+        };
+
+        aiRafRef.current = window.requestAnimationFrame(stepAim);
+      };
+
+      aiRafRef.current = window.requestAnimationFrame(stepSlide);
+    }, AI_THINK_DELAY_MS);
+
+    return () => {
+      cancelPendingAi();
+    };
+  }, [cancelPendingAi, currentTurn, handleShoot, screen, shotCount, turnPhase]);
+
+  // Cancel any pending AI timers on unmount
+  useEffect(() => cancelPendingAi, [cancelPendingAi]);
+
   if (screen === 'hub') {
     return (
       <CarromHub
         profile={profile}
+        initialGameMode={gameMode}
         initialWhiteName={whiteName}
         initialBlackName={blackName}
         initialMode={matchMode}
+        initialAiDifficulty={aiDifficulty}
+        initialSideChoice={sideChoice}
         onStartGame={startMatch}
-        onBackHome={onBackHome}
+        onBackHome={() => {
+          cancelPendingAi();
+          onBackHome();
+        }}
         onOpenProfile={onOpenProfile}
       />
     );
@@ -344,6 +502,10 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
   const blackLeft = getRemainingCoins(g, 'black');
   const topSide: PlayerSide = flipped ? 'white' : 'black';
   const bottomSide: PlayerSide = flipped ? 'black' : 'white';
+  const isAiTurnActive =
+    g.config.gameMode === 'computer' &&
+    g.config.aiSide === currentTurn &&
+    turnPhase !== 'gameover';
   const hasProgress = g.shotCount > 0 && turnPhase !== 'gameover';
 
   const requestExit = (action: 'setup' | 'new_game' | 'home') => {
@@ -351,17 +513,29 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
       setConfirmAction(action);
       return;
     }
-    if (action === 'setup') setScreen('hub');
-    else if (action === 'home') onBackHome();
-    else handleRestartMatch();
+    if (action === 'setup') {
+      cancelPendingAi();
+      setScreen('hub');
+    } else if (action === 'home') {
+      cancelPendingAi();
+      onBackHome();
+    } else {
+      handleRestartMatch();
+    }
   };
 
   const executeConfirm = () => {
     const action = confirmAction;
     setConfirmAction(null);
-    if (action === 'setup') setScreen('hub');
-    else if (action === 'home') onBackHome();
-    else if (action === 'new_game') handleRestartMatch();
+    if (action === 'setup') {
+      cancelPendingAi();
+      setScreen('hub');
+    } else if (action === 'home') {
+      cancelPendingAi();
+      onBackHome();
+    } else if (action === 'new_game') {
+      handleRestartMatch();
+    }
   };
 
   const bannerToneClass =
@@ -443,6 +617,7 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
         remaining={topSide === 'white' ? whiteLeft : blackLeft}
         score={topSide === 'white' ? scores.whiteTotal : scores.blackTotal}
         isActive={turnPhase !== 'gameover' && currentTurn === topSide}
+        isThinking={aiBusy && currentTurn === topSide && isAiTurnActive}
         hasQueen={g.queenOwner === topSide}
         queenPending={g.queenPendingFor === topSide}
       />
@@ -460,6 +635,8 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
           flipped={flipped}
           sizePx={boardSizePx}
           renderVersion={renderVersion}
+          isInputDisabled={isAiTurnActive}
+          aiAimPreview={aiAimPreview}
           onSlideStriker={handleSlideStriker}
           onShoot={handleShoot}
         />
@@ -474,7 +651,7 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
           </div>
         )}
 
-        {!statusMessage && g.shotCount === 0 && turnPhase === 'aiming' && (
+        {!statusMessage && g.shotCount === 0 && turnPhase === 'aiming' && !isAiTurnActive && (
           <div
             className="pointer-events-none absolute bottom-2 inset-x-3 mx-auto w-fit max-w-[92%] px-3 py-1 rounded-full bg-[#052654]/88 border border-white/20 text-[11px] font-medium text-blue-100 text-center shadow-md"
           >
@@ -490,6 +667,7 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
         remaining={bottomSide === 'white' ? whiteLeft : blackLeft}
         score={bottomSide === 'white' ? scores.whiteTotal : scores.blackTotal}
         isActive={turnPhase !== 'gameover' && currentTurn === bottomSide}
+        isThinking={aiBusy && currentTurn === bottomSide && isAiTurnActive}
         hasQueen={g.queenOwner === bottomSide}
         queenPending={g.queenPendingFor === bottomSide}
       />

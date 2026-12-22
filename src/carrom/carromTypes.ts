@@ -76,10 +76,30 @@ export interface CarromPlayerInfo {
   side: PlayerSide;
 }
 
+export type CarromGameMode = 'local' | 'computer';
+export type CarromAiDifficulty = 'rookie' | 'casual' | 'club' | 'master';
+export type CarromSideChoice = 'white' | 'black' | 'random';
+
+export interface CarromAiLevelInfo {
+  id: CarromAiDifficulty;
+  label: string;
+  description: string;
+}
+
+export const CARROM_AI_LEVELS: ReadonlyArray<CarromAiLevelInfo> = [
+  { id: 'rookie', label: 'Rookie', description: 'Relaxed shots with noticeable scatter' },
+  { id: 'casual', label: 'Casual', description: 'Direct pots with light aim variance' },
+  { id: 'club', label: 'Club', description: 'Ghost-ball sweeps & multi-power planning' },
+  { id: 'master', label: 'Master', description: 'Deep bank shots & Queen-cover priority' },
+];
+
 export interface CarromConfig {
   mode: CarromMatchMode;
   whiteName: string;
   blackName: string;
+  gameMode?: CarromGameMode;
+  aiSide?: PlayerSide | null;
+  aiDifficulty?: CarromAiDifficulty;
 }
 
 export interface PottedCounts {

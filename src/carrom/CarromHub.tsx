@@ -1,0 +1,260 @@
+import { ArrowLeft, Bot, Link2, Play, Trophy, Users } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { PlayPalLogo } from '../components/PlayPalLogo';
+import { ProfileButton } from '../components/ProfileButton';
+import { SlidingPillGroup } from '../components/SlidingPill';
+import type { UserProfile } from '../profile/profileStore';
+import type { CarromConfig, CarromMatchMode } from './carromTypes';
+
+interface CarromHubProps {
+  profile: UserProfile | null;
+  initialWhiteName: string;
+  initialBlackName: string;
+  initialMode: CarromMatchMode;
+  onStartGame: (config: CarromConfig) => void;
+  onBackHome: () => void;
+  onOpenProfile?: () => void;
+}
+
+export function CarromHub({
+  profile,
+  initialWhiteName,
+  initialBlackName,
+  initialMode,
+  onStartGame,
+  onBackHome,
+  onOpenProfile,
+}: CarromHubProps) {
+  const [whiteName, setWhiteName] = useState(initialWhiteName);
+  const [blackName, setBlackName] = useState(initialBlackName);
+  const [matchMode, setMatchMode] = useState<CarromMatchMode>(initialMode);
+
+  const handleStart = (e: FormEvent) => {
+    e.preventDefault();
+    const resolvedWhite =
+      whiteName.trim().slice(0, 18) || profile?.name.trim().slice(0, 18) || 'Player 1';
+    const resolvedBlack = blackName.trim().slice(0, 18) || 'Player 2';
+    onStartGame({
+      mode: matchMode,
+      whiteName: resolvedWhite,
+      blackName: resolvedBlack,
+    });
+  };
+
+  return (
+    <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col justify-center items-center px-4 pt-14 pb-6 sm:py-6 sm:px-6 lg:px-10 overflow-x-hidden">
+      {/* Top-left corner back button */}
+      <button
+        type="button"
+        data-testid="carrom-hub-back-home"
+        onClick={onBackHome}
+        className="absolute top-3 left-3 sm:top-5 sm:left-5 z-20 h-10 sm:h-11 px-3.5 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+      >
+        <ArrowLeft className="w-4 h-4 shrink-0" />
+        <span>Home</span>
+      </button>
+
+      {/* Top-right corner profile button */}
+      {onOpenProfile && profile && (
+        <div className="absolute top-3 right-3 sm:top-5 sm:right-5 z-20">
+          <ProfileButton profile={profile} onClick={onOpenProfile} />
+        </div>
+      )}
+
+      <div className="w-full max-w-[540px] flex flex-col items-center gap-5 sm:gap-6 ui-screen-enter">
+        {/* Centered Top Brand Header */}
+        <header className="w-full flex flex-col items-center gap-1">
+          <button
+            type="button"
+            onClick={onBackHome}
+            aria-label="Back to PlayPal home"
+            className="cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 transition-opacity hover:opacity-90"
+          >
+            <PlayPalLogo size="md" />
+          </button>
+          <span className="font-display text-sm font-semibold tracking-wide text-amber-300">
+            Carrom
+          </span>
+        </header>
+
+        {/* Centered Match Setup */}
+        <form onSubmit={handleStart} className="flex flex-col gap-4 w-full">
+          <div className="player-card-frame rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
+            {/* Mode Tabs: Local active, Vs Computer & Online disabled/Soon */}
+            <SlidingPillGroup
+              activeKey="local"
+              pillClassName="bg-amber-400 shadow-sm"
+              className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#052654]"
+              role="tablist"
+              ariaLabel="Carrom game mode"
+            >
+              <button
+                type="button"
+                role="tab"
+                data-testid="carrom-tab-local"
+                aria-selected="true"
+                className="relative z-10 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[44px] sm:h-10 px-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-950 whitespace-nowrap cursor-default"
+              >
+                <Users className="w-4 h-4 shrink-0" />
+                <span>Local</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                data-testid="carrom-tab-computer"
+                aria-selected="false"
+                disabled
+                className="relative z-10 flex flex-col items-center justify-center min-h-[44px] sm:h-10 px-1.5 rounded-lg text-[11px] sm:text-xs font-semibold text-blue-200/45 whitespace-nowrap cursor-not-allowed leading-tight"
+              >
+                <span className="inline-flex items-center gap-1">
+                  <Bot className="w-3.5 h-3.5 shrink-0" />
+                  <span>Vs Computer</span>
+                </span>
+                <span className="text-[9px] font-medium text-amber-200/55">Soon</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                data-testid="carrom-tab-online"
+                aria-selected="false"
+                disabled
+                className="relative z-10 flex flex-col items-center justify-center min-h-[44px] sm:h-10 px-1.5 rounded-lg text-[11px] sm:text-xs font-semibold text-blue-200/45 whitespace-nowrap cursor-not-allowed leading-tight"
+              >
+                <span className="inline-flex items-center gap-1">
+                  <Link2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Online</span>
+                </span>
+                <span className="text-[9px] font-medium text-amber-200/55">Soon</span>
+              </button>
+            </SlidingPillGroup>
+
+            {/* Player Names Row */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 ui-panel-enter">
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="carrom-white-name-input"
+                  className="text-xs font-medium text-blue-100 inline-flex items-center gap-1.5"
+                >
+                  <span
+                    className="inline-block w-3 h-3 rounded-full bg-[#f6ecd2] border border-amber-900/50 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>Your name (White)</span>
+                </label>
+                <input
+                  id="carrom-white-name-input"
+                  data-testid="carrom-white-name-input"
+                  type="text"
+                  value={whiteName}
+                  onChange={(e) => setWhiteName(e.target.value)}
+                  placeholder={profile?.name || 'Player 1'}
+                  maxLength={18}
+                  className="h-10 rounded-xl bg-[#052654] border border-white/25 px-3 text-sm font-medium text-white placeholder:text-blue-200/50 focus:outline-none focus:ring-2 focus:ring-amber-300"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="carrom-black-name-input"
+                  className="text-xs font-medium text-blue-100 inline-flex items-center gap-1.5"
+                >
+                  <span
+                    className="inline-block w-3 h-3 rounded-full bg-[#2a211b] border border-amber-200/45 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>Opponent name (Black)</span>
+                </label>
+                <input
+                  id="carrom-black-name-input"
+                  data-testid="carrom-black-name-input"
+                  type="text"
+                  value={blackName}
+                  onChange={(e) => setBlackName(e.target.value)}
+                  placeholder="Player 2"
+                  maxLength={18}
+                  className="h-10 rounded-xl bg-[#052654] border border-white/25 px-3 text-sm font-medium text-white placeholder:text-blue-200/50 focus:outline-none focus:ring-2 focus:ring-amber-300"
+                />
+              </div>
+            </div>
+
+            {/* Match Mode Toggle */}
+            <div className="flex flex-col gap-1.5 ui-panel-enter">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-100">
+                <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                <span>Match mode</span>
+              </span>
+              <SlidingPillGroup
+                activeKey={matchMode}
+                pillClassName="bg-amber-400 shadow-sm"
+                className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#052654]"
+                role="radiogroup"
+                ariaLabel="Carrom match mode"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={matchMode === 'classic'}
+                  data-testid="carrom-mode-classic"
+                  onClick={() => setMatchMode('classic')}
+                  className={`relative z-10 min-h-[42px] px-2 rounded-lg text-xs sm:text-sm font-semibold flex flex-col items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                    matchMode === 'classic'
+                      ? 'text-slate-950'
+                      : 'text-blue-100 hover:bg-white/10'
+                  }`}
+                >
+                  <span>Classic Points</span>
+                  <span
+                    className={`text-[10px] font-medium ${
+                      matchMode === 'classic' ? 'text-slate-900/75' : 'text-blue-200/65'
+                    }`}
+                  >
+                    +3 pt Queen bonus
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={matchMode === 'first-to-clear'}
+                  data-testid="carrom-mode-clear"
+                  onClick={() => setMatchMode('first-to-clear')}
+                  className={`relative z-10 min-h-[42px] px-2 rounded-lg text-xs sm:text-sm font-semibold flex flex-col items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                    matchMode === 'first-to-clear'
+                      ? 'text-slate-950'
+                      : 'text-blue-100 hover:bg-white/10'
+                  }`}
+                >
+                  <span>First to Clear</span>
+                  <span
+                    className={`text-[10px] font-medium ${
+                      matchMode === 'first-to-clear' ? 'text-slate-900/75' : 'text-blue-200/65'
+                    }`}
+                  >
+                    Pot all 9 coins first
+                  </span>
+                </button>
+              </SlidingPillGroup>
+            </div>
+
+            {/* Quick rules note */}
+            <div className="rounded-xl bg-[#052654]/85 border border-white/10 px-3 py-2.5 text-[11px] text-blue-100/85 leading-relaxed">
+              Slide along the baseline, pull the striker back to aim &amp; charge, then release.
+              Valid pots keep your turn; cover the red Queen on your next shot.
+            </div>
+
+            {/* Primary CTA */}
+            <button
+              type="submit"
+              data-testid="carrom-play-button"
+              className="w-full h-12 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 active:scale-[0.99] text-slate-950 font-display font-bold text-lg flex items-center justify-center gap-2 shadow-[0_6px_18px_rgba(16,185,129,0.4)] border-2 border-emerald-200/80 transition-all cursor-pointer"
+            >
+              <Play className="w-5 h-5 fill-current" />
+              <span>Play Carrom</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

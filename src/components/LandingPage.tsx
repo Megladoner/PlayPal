@@ -51,6 +51,187 @@ function GameCardArt({ gameId }: { gameId: string }) {
     );
   }
 
+  if (gameId === 'carrom') {
+    return (
+      <div
+        className="w-24 h-24 rounded-3xl bg-[#052654] border-2 border-amber-300/60 flex items-center justify-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_8px_20px_rgba(0,0,0,0.3)] transition-transform duration-200 group-hover:scale-105 p-2.5"
+        aria-hidden="true"
+      >
+        <svg
+          viewBox="0 0 80 80"
+          className="w-full h-full drop-shadow-[0_4px_6px_rgba(0,0,0,0.45)]"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <defs>
+            <linearGradient id="carrom-black-side" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#120d0a" />
+              <stop offset="35%" stopColor="#463830" />
+              <stop offset="70%" stopColor="#261e19" />
+              <stop offset="100%" stopColor="#0d0907" />
+            </linearGradient>
+            <radialGradient id="carrom-black-top" cx="38%" cy="32%" r="70%">
+              <stop offset="0%" stopColor="#5e5047" />
+              <stop offset="55%" stopColor="#2b221e" />
+              <stop offset="100%" stopColor="#120d0a" />
+            </radialGradient>
+            <linearGradient id="carrom-white-side" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#9c8052" />
+              <stop offset="32%" stopColor="#e8d3ab" />
+              <stop offset="72%" stopColor="#c4a672" />
+              <stop offset="100%" stopColor="#7c623b" />
+            </linearGradient>
+            <radialGradient id="carrom-white-top" cx="38%" cy="32%" r="70%">
+              <stop offset="0%" stopColor="#fffdf5" />
+              <stop offset="58%" stopColor="#f0deba" />
+              <stop offset="100%" stopColor="#c9ad78" />
+            </radialGradient>
+            <linearGradient id="carrom-queen-side" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#690a15" />
+              <stop offset="35%" stopColor="#e02e42" />
+              <stop offset="72%" stopColor="#a81627" />
+              <stop offset="100%" stopColor="#4d060e" />
+            </linearGradient>
+            <radialGradient id="carrom-queen-top" cx="36%" cy="30%" r="72%">
+              <stop offset="0%" stopColor="#ff747a" />
+              <stop offset="50%" stopColor="#c91d30" />
+              <stop offset="100%" stopColor="#7a0b19" />
+            </radialGradient>
+          </defs>
+
+          {/* Soft ground contact shadow */}
+          <ellipse cx="40" cy="67" rx="26" ry="7.5" fill="rgba(0,0,0,0.38)" />
+
+          {/* Bottom Coin: Black */}
+          <g transform="translate(-2, 0)">
+            <path
+              d="M17 55.5 V62.5 A23 9 0 0 0 63 62.5 V55.5 Z"
+              fill="url(#carrom-black-side)"
+              stroke="#0a0705"
+              strokeWidth="1.2"
+            />
+            <ellipse
+              cx="40"
+              cy="55.5"
+              rx="23"
+              ry="9"
+              fill="url(#carrom-black-top)"
+              stroke="#0a0705"
+              strokeWidth="1.2"
+            />
+            <ellipse
+              cx="40"
+              cy="55.5"
+              rx="16.5"
+              ry="6.2"
+              stroke="rgba(240,220,192,0.28)"
+              strokeWidth="1"
+            />
+          </g>
+
+          {/* Second Coin: Ivory White */}
+          <g transform="translate(3, -1)">
+            <path
+              d="M17 44.5 V51.5 A23 9 0 0 0 63 51.5 V44.5 Z"
+              fill="url(#carrom-white-side)"
+              stroke="#7a5e37"
+              strokeWidth="1.2"
+            />
+            <ellipse
+              cx="40"
+              cy="44.5"
+              rx="23"
+              ry="9"
+              fill="url(#carrom-white-top)"
+              stroke="#8b6f47"
+              strokeWidth="1.2"
+            />
+            <ellipse
+              cx="40"
+              cy="44.5"
+              rx="16.5"
+              ry="6.2"
+              stroke="rgba(139,111,71,0.5)"
+              strokeWidth="1"
+            />
+          </g>
+
+          {/* Third Coin: Black */}
+          <g transform="translate(-2, -1)">
+            <path
+              d="M17 33.5 V40.5 A23 9 0 0 0 63 40.5 V33.5 Z"
+              fill="url(#carrom-black-side)"
+              stroke="#0a0705"
+              strokeWidth="1.2"
+            />
+            <ellipse
+              cx="40"
+              cy="33.5"
+              rx="23"
+              ry="9"
+              fill="url(#carrom-black-top)"
+              stroke="#0a0705"
+              strokeWidth="1.2"
+            />
+            <ellipse
+              cx="40"
+              cy="33.5"
+              rx="16.5"
+              ry="6.2"
+              stroke="rgba(240,220,192,0.32)"
+              strokeWidth="1"
+            />
+          </g>
+
+          {/* Top Hero Coin: Red Queen */}
+          <g transform="translate(2, -1)">
+            <path
+              d="M17 22 V29 A23 9 0 0 0 63 29 V22 Z"
+              fill="url(#carrom-queen-side)"
+              stroke="#4a060e"
+              strokeWidth="1.2"
+            />
+            <ellipse
+              cx="40"
+              cy="22"
+              rx="23"
+              ry="9"
+              fill="url(#carrom-queen-top)"
+              stroke="#4a060e"
+              strokeWidth="1.2"
+            />
+            <ellipse
+              cx="40"
+              cy="22"
+              rx="16.5"
+              ry="6.2"
+              stroke="rgba(253,224,71,0.85)"
+              strokeWidth="1.25"
+            />
+            <ellipse
+              cx="40"
+              cy="22"
+              rx="9.5"
+              ry="3.6"
+              stroke="rgba(253,224,71,0.68)"
+              strokeWidth="1.1"
+            />
+            <ellipse cx="40" cy="22" rx="3.4" ry="1.4" fill="#fde68a" />
+            {/* Crisp top-left specular sheen */}
+            <ellipse
+              cx="30"
+              cy="17.8"
+              rx="6.2"
+              ry="2"
+              transform="rotate(-12 30 17.8)"
+              fill="rgba(255,255,255,0.36)"
+            />
+          </g>
+        </svg>
+      </div>
+    );
+  }
+
   return null;
 }
 
@@ -58,6 +239,7 @@ export function LandingPage({ profile, onOpenProfile, onOpenGame }: LandingPageP
   const activeGames: ArcadeGameTile[] = ARCADE_GAMES.filter((g) => g.status === 'live');
   const isSingle = activeGames.length === 1;
   const isDouble = activeGames.length === 2;
+  const isQuad = activeGames.length === 4;
 
   return (
     <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center justify-center px-4 py-10 sm:px-6">
@@ -77,7 +259,7 @@ export function LandingPage({ profile, onOpenProfile, onOpenGame }: LandingPageP
           className={`w-full grid gap-6 mx-auto ${
             isSingle
               ? 'grid-cols-1 max-w-[320px] sm:max-w-[340px]'
-              : isDouble
+              : isDouble || isQuad
                 ? 'grid-cols-1 sm:grid-cols-2 max-w-[340px] sm:max-w-[700px]'
                 : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 max-w-[340px] sm:max-w-[700px] lg:max-w-[960px]'
           }`}

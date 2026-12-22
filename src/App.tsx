@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
+import { CarromGame } from './carrom/CarromGame';
 import { ChessGame } from './chess/ChessGame';
 import type { SavedChessGame } from './chess/chessStats';
 import {
@@ -1698,6 +1699,28 @@ export default function App() {
           profile={profile}
           replayRun={savedFlappyReplay}
           onExitReplay={() => navigateTo('/')}
+          onBackHome={() => navigateTo('/')}
+          onOpenProfile={() => setProfileMenuOpen(true)}
+        />
+        {profileMenuOpen && (
+          <ProfileModal
+            mode="manage"
+            profile={profile}
+            onSave={handleUpdateProfile}
+            onClose={() => setProfileMenuOpen(false)}
+            onOpenSavedChessGame={handleOpenSavedChessGame}
+            onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
+          />
+        )}
+      </>
+    );
+  }
+
+  if (route === '/carrom') {
+    return (
+      <>
+        <CarromGame
+          profile={profile}
           onBackHome={() => navigateTo('/')}
           onOpenProfile={() => setProfileMenuOpen(true)}
         />

@@ -196,6 +196,15 @@ export const ARCADE_GAMES: ArcadeGameTile[] = [
     description: 'Classic arcade flight with crisp pixel art, day & night skies, medals & high scores.',
   },
   {
+    id: 'carrom',
+    title: 'Carrom',
+    route: '/carrom',
+    players: '2 Players',
+    status: 'live',
+    accent: '#d97706',
+    description: 'Local 2-player Carrom with crisp physics, Queen cover rule, striker fouls & board flip.',
+  },
+  {
     id: 'snakes',
     title: 'Snakes & Ladders',
     route: '/snakes',

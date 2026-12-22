@@ -1,0 +1,138 @@
+export type PieceKind = 'white' | 'black' | 'queen' | 'striker';
+export type PlayerSide = 'white' | 'black';
+export type CarromMatchMode = 'classic' | 'first-to-clear';
+export type CarromTurnPhase = 'aiming' | 'moving' | 'gameover';
+
+export const BOARD_SIZE = 600;
+export const BOARD_CENTER = BOARD_SIZE / 2;
+export const FRAME_THICKNESS = 44;
+export const PLAY_MIN = FRAME_THICKNESS;
+export const PLAY_MAX = BOARD_SIZE - FRAME_THICKNESS;
+export const PLAY_SIZE = PLAY_MAX - PLAY_MIN; // 512
+
+export const COIN_RADIUS = 13.5;
+export const STRIKER_RADIUS = 18.5;
+export const POCKET_RADIUS = 24;
+
+export const COIN_MASS = 1.0;
+export const STRIKER_MASS = 2.6;
+
+export const COINS_PER_PLAYER = 9;
+export const QUEEN_BONUS_POINTS = 3;
+
+// Pocket centers sit right inside the 4 inner corners
+const POCKET_OFFSET = POCKET_RADIUS - 3.5;
+export const POCKETS: ReadonlyArray<{ x: number; y: number }> = [
+  { x: PLAY_MIN + POCKET_OFFSET, y: PLAY_MIN + POCKET_OFFSET },
+  { x: PLAY_MAX - POCKET_OFFSET, y: PLAY_MIN + POCKET_OFFSET },
+  { x: PLAY_MIN + POCKET_OFFSET, y: PLAY_MAX - POCKET_OFFSET },
+  { x: PLAY_MAX - POCKET_OFFSET, y: PLAY_MAX - POCKET_OFFSET },
+];
+
+// Baselines for White (bottom) and Black (top), matching left/right decorative baselines
+export const BASELINE_INSET = 82;
+export const BASELINE_WHITE_Y = PLAY_MAX - BASELINE_INSET; // 474
+export const BASELINE_BLACK_Y = PLAY_MIN + BASELINE_INSET; // 126
+export const BASELINE_MIN_X = PLAY_MIN + 120; // 164
+export const BASELINE_MAX_X = PLAY_MAX - 120; // 436
+export const BASELINE_END_RADIUS = 13.5;
+
+// Physics constants (pure logical units per second)
+export const FIXED_DT = 1 / 60;
+export const PHYSICS_SUBSTEPS = 8;
+export const MAX_SHOT_SPEED = 1160;
+export const MIN_SHOT_POWER = 0.08;
+export const DRAG_MAX_DISTANCE = 115;
+export const COIN_RESTITUTION = 0.88;
+export const WALL_RESTITUTION = 0.82;
+export const FRICTION_DECEL = 350;
+export const LINEAR_DAMPING = 0.55; // per second exponential bleed
+export const STOP_SPEED_THRESHOLD = 4.5;
+
+export interface CarromPiece {
+  id: string;
+  kind: PieceKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  mass: number;
+}
+
+export interface PocketingAnimation {
+  id: string;
+  kind: PieceKind;
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  radius: number;
+  progress: number; // 0..1
+}
+
+export interface CarromPlayerInfo {
+  name: string;
+  side: PlayerSide;
+}
+
+export interface CarromConfig {
+  mode: CarromMatchMode;
+  whiteName: string;
+  blackName: string;
+}
+
+export interface PottedCounts {
+  white: number;
+  black: number;
+}
+
+export interface CarromScoreBreakdown {
+  whiteCoins: number;
+  blackCoins: number;
+  whiteQueenBonus: number;
+  blackQueenBonus: number;
+  whiteTotal: number;
+  blackTotal: number;
+}
+
+export interface CarromMatchResult {
+  winner: PlayerSide | 'draw';
+  reason: string;
+  scores: CarromScoreBreakdown;
+}
+
+export interface CarromShotSummary {
+  pottedKinds: PieceKind[];
+  strikerPotted: boolean;
+  queenPotted: boolean;
+  ownPottedCount: number;
+  opponentPottedCount: number;
+  keepsTurn: boolean;
+  foul: boolean;
+  queenCoveredBy: PlayerSide | null;
+  queenReturned: boolean;
+  penaltyReturned: PlayerSide | null;
+  message: string;
+}
+
+export interface CarromGameState {
+  config: CarromConfig;
+  pieces: CarromPiece[];
+  currentTurn: PlayerSide;
+  turnPhase: CarromTurnPhase;
+  strikerX: number;
+  shotCount: number;
+  pottedThisShot: PieceKind[];
+  pottedCounts: PottedCounts;
+  queenOwner: PlayerSide | null;
+  queenPendingFor: PlayerSide | null;
+  statusMessage: string | null;
+  statusTone: 'neutral' | 'good' | 'queen' | 'foul';
+  result: CarromMatchResult | null;
+}
+
+export type CarromPhysicsEvent =
+  | { type: 'coin_hit'; intensity: number; x: number; y: number }
+  | { type: 'wall_hit'; intensity: number; x: number; y: number }
+  | { type: 'pocket'; pieceId: string; kind: PieceKind; pocketIndex: number; x: number; y: number };

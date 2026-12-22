@@ -1,0 +1,903 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { getBaselineY } from './carromPhysics';
+import {
+  BASELINE_BLACK_Y,
+  BASELINE_END_RADIUS,
+  BASELINE_INSET,
+  BASELINE_MAX_X,
+  BASELINE_MIN_X,
+  BASELINE_WHITE_Y,
+  BOARD_CENTER,
+  BOARD_SIZE,
+  DRAG_MAX_DISTANCE,
+  FRAME_THICKNESS,
+  MIN_SHOT_POWER,
+  PLAY_MAX,
+  PLAY_MIN,
+  PLAY_SIZE,
+  POCKET_RADIUS,
+  POCKETS,
+  type CarromPiece,
+  type CarromTurnPhase,
+  type PieceKind,
+  type PlayerSide,
+  type PocketingAnimation,
+} from './carromTypes';
+
+interface CarromBoardProps {
+  pieces: ReadonlyArray<CarromPiece>;
+  pocketingAnims: ReadonlyArray<PocketingAnimation>;
+  currentTurn: PlayerSide;
+  turnPhase: CarromTurnPhase;
+  flipped: boolean;
+  sizePx: number;
+  renderVersion: number;
+  onSlideStriker: (targetX: number) => void;
+  onShoot: (dirX: number, dirY: number, power: number) => void;
+}
+
+interface DragState {
+  pointerId: number;
+  mode: 'decide' | 'slide' | 'aim';
+  grabbedStriker: boolean;
+  startX: number;
+  startY: number;
+  curX: number;
+  curY: number;
+  anchorX: number;
+}
+
+const BOARD_SURFACE_VERSION = 2;
+let cachedBoardSurface: HTMLCanvasElement | null = null;
+let cachedBoardVersion = 0;
+
+/**
+ * Draws a single Carrom baseline centered at (cx, cy) rotated by `angleRad`,
+ * with double parallel rails and two distinct crimson end-circles capping the ends.
+ */
+function drawBaseline(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  halfLength: number,
+  angleRad: number,
+): void {
+  const halfGap = BASELINE_END_RADIUS - 0.5;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angleRad);
+
+  // Subtle recessed track tint between rails
+  ctx.fillStyle = 'rgba(130, 74, 34, 0.08)';
+  ctx.fillRect(-halfLength, -halfGap, halfLength * 2, halfGap * 2);
+
+  // Double horizontal rails
+  ctx.strokeStyle = '#332218';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-halfLength, -halfGap);
+  ctx.lineTo(halfLength, -halfGap);
+  ctx.moveTo(-halfLength, halfGap);
+  ctx.lineTo(halfLength, halfGap);
+  ctx.stroke();
+
+  // Inner faint center guideline
+  ctx.strokeStyle = 'rgba(130, 74, 34, 0.28)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(-halfLength + BASELINE_END_RADIUS + 4, 0);
+  ctx.lineTo(halfLength - BASELINE_END_RADIUS - 4, 0);
+  ctx.stroke();
+
+  // Center alignment notch pointing inward toward board center (local -y)
+  ctx.strokeStyle = 'rgba(51, 34, 24, 0.5)';
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.moveTo(0, -halfGap - 2);
+  ctx.lineTo(0, -halfGap - 7);
+  ctx.stroke();
+
+  // Two distinct crimson end circles
+  for (const ex of [-halfLength, halfLength]) {
+    ctx.beginPath();
+    ctx.arc(ex, 0, BASELINE_END_RADIUS, 0, Math.PI * 2);
+    ctx.fillStyle = '#c83232';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#2b1b12';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(ex, 0, BASELINE_END_RADIUS * 0.62, 0, Math.PI * 2);
+    ctx.strokeStyle = '#f5e1c0';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(ex, 0, 2, 0, Math.PI * 2);
+    ctx.fillStyle = '#2b1b12';
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawCornerGuideArrow(
+  ctx: CanvasRenderingContext2D,
+  pocketX: number,
+  pocketY: number,
+): void {
+  const dx = pocketX - BOARD_CENTER;
+  const dy = pocketY - BOARD_CENTER;
+  const len = Math.hypot(dx, dy);
+  const ux = dx / len;
+  const uy = dy / len;
+
+  const startDist = 112;
+  const endDist = len - POCKET_RADIUS - 32;
+  const sx = BOARD_CENTER + ux * startDist;
+  const sy = BOARD_CENTER + uy * startDist;
+  const ex = BOARD_CENTER + ux * endDist;
+  const ey = BOARD_CENTER + uy * endDist;
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(56, 36, 22, 0.58)';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(ex, ey);
+  ctx.stroke();
+
+  // Small arrowhead pointing toward corner pocket
+  const angle = Math.atan2(uy, ux);
+  ctx.beginPath();
+  ctx.moveTo(ex, ey);
+  ctx.lineTo(ex - Math.cos(angle - 0.45) * 10, ey - Math.sin(angle - 0.45) * 10);
+  ctx.moveTo(ex, ey);
+  ctx.lineTo(ex - Math.cos(angle + 0.45) * 10, ey - Math.sin(angle + 0.45) * 10);
+  ctx.stroke();
+
+  // Decorative curved arc crossing the shaft (classic Carrom motif)
+  const arcCx = BOARD_CENTER + ux * (startDist + 26);
+  const arcCy = BOARD_CENTER + uy * (startDist + 26);
+  ctx.beginPath();
+  ctx.arc(arcCx, arcCy, 24, angle + Math.PI - 0.85, angle + Math.PI + 0.85);
+  ctx.strokeStyle = 'rgba(180, 48, 42, 0.62)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function getBoardSurfaceCanvas(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (cachedBoardSurface && cachedBoardVersion === BOARD_SURFACE_VERSION) {
+    return cachedBoardSurface;
+  }
+
+  const off = document.createElement('canvas');
+  const scale = 2;
+  off.width = BOARD_SIZE * scale;
+  off.height = BOARD_SIZE * scale;
+  const ctx = off.getContext('2d');
+  if (!ctx) return null;
+  ctx.scale(scale, scale);
+
+  // Outer polished rosewood / walnut frame
+  const frameGrad = ctx.createLinearGradient(0, 0, BOARD_SIZE, BOARD_SIZE);
+  frameGrad.addColorStop(0, '#5a3018');
+  frameGrad.addColorStop(0.5, '#3f200f');
+  frameGrad.addColorStop(1, '#2d160a');
+  ctx.fillStyle = frameGrad;
+  ctx.beginPath();
+  ctx.roundRect(0, 0, BOARD_SIZE, BOARD_SIZE, 28);
+  ctx.fill();
+
+  // Frame inner bevel highlight
+  ctx.strokeStyle = 'rgba(244, 196, 118, 0.35)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(3, 3, BOARD_SIZE - 6, BOARD_SIZE - 6, 25);
+  ctx.stroke();
+
+  // Subtle brass corner accent pins on the outer wood frame
+  const brassPins = [
+    [18, 18],
+    [BOARD_SIZE - 18, 18],
+    [18, BOARD_SIZE - 18],
+    [BOARD_SIZE - 18, BOARD_SIZE - 18],
+  ];
+  for (const [px, py] of brassPins) {
+    const pg = ctx.createRadialGradient(px - 2, py - 2, 1, px, py, 7);
+    pg.addColorStop(0, '#fde68a');
+    pg.addColorStop(0.6, '#d97706');
+    pg.addColorStop(1, '#78350f');
+    ctx.beginPath();
+    ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = pg;
+    ctx.fill();
+  }
+
+  // Playing surface: warm polished birch/maple plywood
+  const playGrad = ctx.createRadialGradient(
+    BOARD_CENTER - 40,
+    BOARD_CENTER - 40,
+    30,
+    BOARD_CENTER,
+    BOARD_CENTER,
+    PLAY_SIZE * 0.72,
+  );
+  playGrad.addColorStop(0, '#f5e2bd');
+  playGrad.addColorStop(0.55, '#e8cfa0');
+  playGrad.addColorStop(1, '#d3b27b');
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(PLAY_MIN, PLAY_MIN, PLAY_SIZE, PLAY_SIZE, 16);
+  ctx.clip();
+  ctx.fillStyle = playGrad;
+  ctx.fillRect(PLAY_MIN, PLAY_MIN, PLAY_SIZE, PLAY_SIZE);
+
+  // Subtle procedural horizontal wood grain lines
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 64; i += 1) {
+    const gy = PLAY_MIN + (i / 64) * PLAY_SIZE;
+    const alpha = 0.03 + ((i * 19) % 5) * 0.008;
+    ctx.strokeStyle = `rgba(116, 70, 32, ${alpha.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.moveTo(PLAY_MIN, gy);
+    ctx.bezierCurveTo(
+      PLAY_MIN + PLAY_SIZE * 0.33,
+      gy + Math.sin(i * 0.9) * 3,
+      PLAY_MIN + PLAY_SIZE * 0.66,
+      gy - Math.cos(i * 0.7) * 3,
+      PLAY_MAX,
+      gy,
+    );
+    ctx.stroke();
+  }
+
+  // Inner edge shadow cast by raised wooden rails
+  const edgeShadow = ctx.createLinearGradient(0, PLAY_MIN, 0, PLAY_MIN + 14);
+  edgeShadow.addColorStop(0, 'rgba(30, 14, 4, 0.36)');
+  edgeShadow.addColorStop(1, 'rgba(30, 14, 4, 0)');
+  ctx.fillStyle = edgeShadow;
+  ctx.fillRect(PLAY_MIN, PLAY_MIN, PLAY_SIZE, 14);
+
+  const leftShadow = ctx.createLinearGradient(PLAY_MIN, 0, PLAY_MIN + 14, 0);
+  leftShadow.addColorStop(0, 'rgba(30, 14, 4, 0.32)');
+  leftShadow.addColorStop(1, 'rgba(30, 14, 4, 0)');
+  ctx.fillStyle = leftShadow;
+  ctx.fillRect(PLAY_MIN, PLAY_MIN, 14, PLAY_SIZE);
+
+  // Corner diagonal guide arrows (pass cleanly between each corner's pair of red circles)
+  for (const pocket of POCKETS) {
+    drawCornerGuideArrow(ctx, pocket.x, pocket.y);
+  }
+
+  // Center rings & 8-point compass star motif
+  ctx.beginPath();
+  ctx.arc(BOARD_CENTER, BOARD_CENTER, 76, 0, Math.PI * 2);
+  ctx.strokeStyle = '#382416';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(BOARD_CENTER, BOARD_CENTER, 69, 0, Math.PI * 2);
+  ctx.strokeStyle = '#b9382e';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // 8-point star petals
+  for (let i = 0; i < 8; i += 1) {
+    const angle = (Math.PI / 4) * i - Math.PI / 2;
+    const isMajor = i % 2 === 0;
+    const tipR = isMajor ? 66 : 48;
+    const wingR = isMajor ? 18 : 13;
+
+    ctx.beginPath();
+    ctx.moveTo(BOARD_CENTER, BOARD_CENTER);
+    ctx.lineTo(
+      BOARD_CENTER + Math.cos(angle - 0.24) * wingR,
+      BOARD_CENTER + Math.sin(angle - 0.24) * wingR,
+    );
+    ctx.lineTo(BOARD_CENTER + Math.cos(angle) * tipR, BOARD_CENTER + Math.sin(angle) * tipR);
+    ctx.closePath();
+    ctx.fillStyle = isMajor ? '#332218' : '#b9382e';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(BOARD_CENTER, BOARD_CENTER);
+    ctx.lineTo(
+      BOARD_CENTER + Math.cos(angle + 0.24) * wingR,
+      BOARD_CENTER + Math.sin(angle + 0.24) * wingR,
+    );
+    ctx.lineTo(BOARD_CENTER + Math.cos(angle) * tipR, BOARD_CENTER + Math.sin(angle) * tipR);
+    ctx.closePath();
+    ctx.fillStyle = isMajor ? '#f3ddb1' : '#e08d6c';
+    ctx.fill();
+  }
+
+  // Center red dot ring matching Queen size
+  ctx.beginPath();
+  ctx.arc(BOARD_CENTER, BOARD_CENTER, 16, 0, Math.PI * 2);
+  ctx.fillStyle = '#c83232';
+  ctx.fill();
+  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = '#332218';
+  ctx.stroke();
+
+  // All 4 symmetric baselines -> 8 cleanly separated red circles (24.7px gap at each corner)
+  const halfLen = (BASELINE_MAX_X - BASELINE_MIN_X) / 2;
+  drawBaseline(ctx, BOARD_CENTER, BASELINE_WHITE_Y, halfLen, 0); // Bottom (White)
+  drawBaseline(ctx, BOARD_CENTER, BASELINE_BLACK_Y, halfLen, Math.PI); // Top (Black)
+  drawBaseline(ctx, PLAY_MIN + BASELINE_INSET, BOARD_CENTER, halfLen, Math.PI / 2); // Left
+  drawBaseline(ctx, PLAY_MAX - BASELINE_INSET, BOARD_CENTER, halfLen, -Math.PI / 2); // Right
+
+  // 4 deep dark felt-lined corner pockets
+  for (const pocket of POCKETS) {
+    const rimGrad = ctx.createRadialGradient(
+      pocket.x,
+      pocket.y,
+      POCKET_RADIUS * 0.55,
+      pocket.x,
+      pocket.y,
+      POCKET_RADIUS + 4,
+    );
+    rimGrad.addColorStop(0, '#070403');
+    rimGrad.addColorStop(0.76, '#140c08');
+    rimGrad.addColorStop(1, 'rgba(56, 30, 12, 0.85)');
+
+    ctx.beginPath();
+    ctx.arc(pocket.x, pocket.y, POCKET_RADIUS + 2, 0, Math.PI * 2);
+    ctx.fillStyle = rimGrad;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(pocket.x, pocket.y, POCKET_RADIUS * 0.86, 0, Math.PI * 2);
+    ctx.fillStyle = '#050404';
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  // Inner wood rail bevel border around playfield
+  ctx.strokeStyle = 'rgba(24, 10, 3, 0.8)';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.roundRect(PLAY_MIN, PLAY_MIN, PLAY_SIZE, PLAY_SIZE, 16);
+  ctx.stroke();
+
+  void FRAME_THICKNESS;
+
+  cachedBoardSurface = off;
+  cachedBoardVersion = BOARD_SURFACE_VERSION;
+  return off;
+}
+
+function drawPiece(
+  ctx: CanvasRenderingContext2D,
+  kind: PieceKind,
+  x: number,
+  y: number,
+  r: number,
+  alpha = 1,
+): void {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // Soft contact drop shadow
+  ctx.beginPath();
+  ctx.arc(x + 1.8, y + 2.8, r * 0.99, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(28, 14, 4, 0.34)';
+  ctx.fill();
+
+  const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.32, r * 0.1, x, y, r);
+  if (kind === 'white') {
+    grad.addColorStop(0, '#fffdf5');
+    grad.addColorStop(0.58, '#f1e1bc');
+    grad.addColorStop(1, '#c7ad7b');
+  } else if (kind === 'black') {
+    grad.addColorStop(0, '#5a4e47');
+    grad.addColorStop(0.42, '#2d2420');
+    grad.addColorStop(1, '#120d0a');
+  } else if (kind === 'queen') {
+    grad.addColorStop(0, '#ff6b72');
+    grad.addColorStop(0.48, '#c91d30');
+    grad.addColorStop(1, '#7a0b19');
+  } else {
+    // Shiny pearl & gold striker
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.48, '#e8f4fa');
+    grad.addColorStop(0.8, '#b8d4e8');
+    grad.addColorStop(1, '#7ea0bd');
+  }
+
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Outer rim bevel stroke
+  ctx.lineWidth = kind === 'striker' ? 2.4 : 1.5;
+  ctx.strokeStyle =
+    kind === 'white'
+      ? '#8b6f47'
+      : kind === 'black'
+        ? '#090605'
+        : kind === 'queen'
+          ? '#4a060e'
+          : '#d49a2a';
+  ctx.stroke();
+
+  // Concentric lathe grooves
+  if (kind === 'striker') {
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.72, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(212, 154, 42, 0.85)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Subtle 8-point engraved star on striker
+    ctx.strokeStyle = 'rgba(13, 56, 117, 0.55)';
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < 4; i += 1) {
+      const a = (Math.PI / 4) * i;
+      ctx.beginPath();
+      ctx.moveTo(x - Math.cos(a) * r * 0.45, y - Math.sin(a) * r * 0.45);
+      ctx.lineTo(x + Math.cos(a) * r * 0.45, y + Math.sin(a) * r * 0.45);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#0b4ca0';
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.72, 0, Math.PI * 2);
+    ctx.strokeStyle =
+      kind === 'white'
+        ? 'rgba(139, 111, 71, 0.55)'
+        : kind === 'black'
+          ? 'rgba(235, 220, 200, 0.25)'
+          : 'rgba(253, 224, 71, 0.78)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.4, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (kind === 'queen') {
+      ctx.beginPath();
+      ctx.arc(x, y, r * 0.16, 0, Math.PI * 2);
+      ctx.fillStyle = '#fde68a';
+      ctx.fill();
+    }
+  }
+
+  // Top-left specular highlight glint
+  ctx.beginPath();
+  ctx.ellipse(x - r * 0.28, y - r * 0.3, r * 0.26, r * 0.14, -Math.PI / 4, 0, Math.PI * 2);
+  ctx.fillStyle =
+    kind === 'black' ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.42)';
+  ctx.fill();
+
+  ctx.restore();
+}
+
+export function CarromBoard({
+  pieces,
+  pocketingAnims,
+  currentTurn,
+  turnPhase,
+  flipped,
+  sizePx,
+  renderVersion,
+  onSlideStriker,
+  onShoot,
+}: CarromBoardProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+  const [dragTick, setDragTick] = useState(0);
+
+  // Latest props ref so window pointer listeners never read stale state during a drag
+  const latestRef = useRef({
+    pieces,
+    currentTurn,
+    turnPhase,
+    flipped,
+    onSlideStriker,
+    onShoot,
+  });
+  latestRef.current = {
+    pieces,
+    currentTurn,
+    turnPhase,
+    flipped,
+    onSlideStriker,
+    onShoot,
+  };
+
+  const clientToBoard = useCallback((clientX: number, clientY: number): { x: number; y: number } => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: BOARD_CENTER, y: BOARD_CENTER };
+    const rect = canvas.getBoundingClientRect();
+    const rawX = ((clientX - rect.left) / Math.max(1, rect.width)) * BOARD_SIZE;
+    const rawY = ((clientY - rect.top) / Math.max(1, rect.height)) * BOARD_SIZE;
+    if (latestRef.current.flipped) {
+      return { x: BOARD_SIZE - rawX, y: BOARD_SIZE - rawY };
+    }
+    return { x: rawX, y: rawY };
+  }, []);
+
+  // Process pointer movement for slide vs slingshot aim
+  const processDragMove = useCallback(
+    (pointerId: number, clientX: number, clientY: number) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== pointerId) return;
+      const { currentTurn: turn, turnPhase: phase, onSlideStriker: slide } = latestRef.current;
+      if (phase !== 'aiming') return;
+
+      const pt = clientToBoard(clientX, clientY);
+      drag.curX = pt.x;
+      drag.curY = pt.y;
+
+      const by = getBaselineY(turn);
+      const backSign = turn === 'white' ? 1 : -1;
+      const backPull = (pt.y - by) * backSign;
+      const dxFromStart = pt.x - drag.startX;
+      const dyFromStart = pt.y - drag.startY;
+      const dyBack = dyFromStart * backSign;
+      const moveDist = Math.hypot(dxFromStart, dyFromStart);
+
+      if (drag.mode === 'decide') {
+        if (moveDist < 7) {
+          setDragTick((v) => v + 1);
+          return;
+        }
+        // Decide purely from actual swipe direction relative to where the finger landed
+        const pullingBack = dyBack >= 6 && dyBack >= Math.abs(dxFromStart) * 0.75;
+        if (pullingBack) {
+          drag.mode = 'aim';
+          setDragTick((v) => v + 1);
+        } else {
+          drag.mode = 'slide';
+          slide(drag.anchorX + dxFromStart);
+          setDragTick((v) => v + 1);
+        }
+        return;
+      }
+
+      if (drag.mode === 'slide') {
+        // Seamless single-gesture handoff: pull clearly behind baseline AND downward from start
+        if (backPull >= 36 && dyBack >= 20) {
+          drag.mode = 'aim';
+          setDragTick((v) => v + 1);
+          return;
+        }
+        const targetX = drag.grabbedStriker ? drag.anchorX + dxFromStart : pt.x;
+        slide(targetX);
+        setDragTick((v) => v + 1);
+        return;
+      }
+
+      setDragTick((v) => v + 1);
+    },
+    [clientToBoard],
+  );
+
+  const finishDrag = useCallback(
+    (pointerId: number, cancel: boolean) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== pointerId) return;
+      dragRef.current = null;
+
+      const { pieces: curPieces, turnPhase: phase, onShoot: shoot } = latestRef.current;
+      if (!cancel && drag.mode === 'aim' && phase === 'aiming') {
+        const striker = curPieces.find((p) => p.kind === 'striker');
+        if (striker) {
+          const pullX = striker.x - drag.curX;
+          const pullY = striker.y - drag.curY;
+          const pullDist = Math.hypot(pullX, pullY);
+          const power = Math.min(1, pullDist / DRAG_MAX_DISTANCE);
+          if (power >= MIN_SHOT_POWER && pullDist > 1e-4) {
+            shoot(pullX / pullDist, pullY / pullDist, power);
+          }
+        }
+      }
+      setDragTick((v) => v + 1);
+    },
+    [],
+  );
+
+  // Global window pointer listeners guarantee drags keep working even if pulled off the canvas edge
+  useEffect(() => {
+    const onWinMove = (e: PointerEvent) => {
+      if (!dragRef.current || dragRef.current.pointerId !== e.pointerId) return;
+      if (e.cancelable) e.preventDefault();
+      processDragMove(e.pointerId, e.clientX, e.clientY);
+    };
+    const onWinUp = (e: PointerEvent) => {
+      if (!dragRef.current || dragRef.current.pointerId !== e.pointerId) return;
+      finishDrag(e.pointerId, false);
+    };
+    const onWinCancel = (e: PointerEvent) => {
+      if (!dragRef.current || dragRef.current.pointerId !== e.pointerId) return;
+      finishDrag(e.pointerId, true);
+    };
+
+    window.addEventListener('pointermove', onWinMove, { passive: false });
+    window.addEventListener('pointerup', onWinUp);
+    window.addEventListener('pointercancel', onWinCancel);
+    return () => {
+      window.removeEventListener('pointermove', onWinMove);
+      window.removeEventListener('pointerup', onWinUp);
+      window.removeEventListener('pointercancel', onWinCancel);
+    };
+  }, [finishDrag, processDragMove]);
+
+  // Render crisp high-DPI board, coins, pocketing drops, and slingshot aim helper
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const backingPx = Math.max(BOARD_SIZE, Math.round(sizePx * dpr));
+    if (canvas.width !== backingPx || canvas.height !== backingPx) {
+      canvas.width = backingPx;
+      canvas.height = backingPx;
+    }
+
+    const scale = backingPx / BOARD_SIZE;
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.clearRect(0, 0, BOARD_SIZE, BOARD_SIZE);
+
+    ctx.save();
+    if (flipped) {
+      ctx.translate(BOARD_SIZE, BOARD_SIZE);
+      ctx.rotate(Math.PI);
+    }
+
+    const boardSurface = getBoardSurfaceCanvas();
+    if (boardSurface) {
+      ctx.drawImage(boardSurface, 0, 0, BOARD_SIZE, BOARD_SIZE);
+    }
+
+    // Highlight active shooter's baseline cleanly without touching side baseline circles
+    if (turnPhase === 'aiming') {
+      const by = getBaselineY(currentTurn);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(16, 185, 129, 0.78)';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.roundRect(
+        BASELINE_MIN_X - BASELINE_END_RADIUS - 3,
+        by - BASELINE_END_RADIUS - 4,
+        BASELINE_MAX_X - BASELINE_MIN_X + (BASELINE_END_RADIUS + 3) * 2,
+        (BASELINE_END_RADIUS + 4) * 2,
+        BASELINE_END_RADIUS + 4,
+      );
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Pocketing drop animations (rendered under active coins)
+    for (const anim of pocketingAnims) {
+      const eased = 1 - (1 - anim.progress) ** 2;
+      const ax = anim.startX + (anim.targetX - anim.startX) * eased;
+      const ay = anim.startY + (anim.targetY - anim.startY) * eased;
+      const ar = Math.max(2, anim.radius * (1 - eased * 0.72));
+      drawPiece(ctx, anim.kind, ax, ay, ar, Math.max(0, 1 - eased * 0.9));
+    }
+
+    const striker = pieces.find((p) => p.kind === 'striker') ?? null;
+    const drag = dragRef.current;
+
+    // Draw aiming helper underneath striker when pulling back
+    if (drag && drag.mode === 'aim' && striker && turnPhase === 'aiming') {
+      const pullX = striker.x - drag.curX;
+      const pullY = striker.y - drag.curY;
+      const pullDist = Math.hypot(pullX, pullY);
+      const power = Math.min(1, pullDist / DRAG_MAX_DISTANCE);
+
+      const powerColor =
+        power < MIN_SHOT_POWER
+          ? 'rgba(148, 163, 184, 0.85)'
+          : power < 0.45
+            ? '#10b981'
+            : power < 0.78
+              ? '#f59e0b'
+              : '#ef4444';
+
+      ctx.save();
+      // Slingshot power ring around striker
+      ctx.beginPath();
+      ctx.arc(striker.x, striker.y, striker.radius + 9 + power * 18, 0, Math.PI * 2);
+      ctx.strokeStyle = powerColor;
+      ctx.lineWidth = 3.2;
+      ctx.globalAlpha = 0.86;
+      ctx.stroke();
+
+      // Rear pull cord
+      const clampScale = pullDist > DRAG_MAX_DISTANCE ? DRAG_MAX_DISTANCE / pullDist : 1;
+      const rearX = striker.x - pullX * clampScale;
+      const rearY = striker.y - pullY * clampScale;
+      ctx.beginPath();
+      ctx.moveTo(striker.x, striker.y);
+      ctx.lineTo(rearX, rearY);
+      ctx.strokeStyle = powerColor;
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Small rear handle puck
+      ctx.beginPath();
+      ctx.arc(rearX, rearY, 6.5, 0, Math.PI * 2);
+      ctx.fillStyle = powerColor;
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Forward directional aim arrow
+      if (power >= MIN_SHOT_POWER) {
+        const ux = pullX / pullDist;
+        const uy = pullY / pullDist;
+        const arrowLen = 62 + power * 210;
+        const tipX = striker.x + ux * arrowLen;
+        const tipY = striker.y + uy * arrowLen;
+
+        ctx.beginPath();
+        ctx.moveTo(striker.x + ux * (striker.radius + 6), striker.y + uy * (striker.radius + 6));
+        ctx.lineTo(tipX, tipY);
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.58)';
+        ctx.lineWidth = 5.5;
+        ctx.lineCap = 'round';
+        ctx.setLineDash([8, 7]);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#fffbeb';
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Crisp forward arrowhead
+        const angle = Math.atan2(uy, ux);
+        ctx.beginPath();
+        ctx.moveTo(tipX + Math.cos(angle) * 4, tipY + Math.sin(angle) * 4);
+        ctx.lineTo(tipX - Math.cos(angle - 0.5) * 13, tipY - Math.sin(angle - 0.5) * 13);
+        ctx.lineTo(tipX - Math.cos(angle + 0.5) * 13, tipY - Math.sin(angle + 0.5) * 13);
+        ctx.closePath();
+        ctx.fillStyle = powerColor;
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (striker && turnPhase === 'aiming') {
+      // Subtle ring around striker — brighter solid glow while held or sliding
+      const isHeld = Boolean(drag);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(striker.x, striker.y, striker.radius + (isHeld ? 8 : 6), 0, Math.PI * 2);
+      ctx.strokeStyle = isHeld ? '#10b981' : 'rgba(16, 185, 129, 0.72)';
+      ctx.lineWidth = isHeld ? 3.2 : 2.4;
+      if (!isHeld) {
+        ctx.setLineDash([5, 5]);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      // Left / right slide chevrons while sliding horizontally so the player sees it moving
+      if (drag && drag.mode === 'slide') {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(16, 185, 129, 0.9)';
+        ctx.lineWidth = 2.2;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        const r = striker.radius + 14;
+        ctx.beginPath();
+        ctx.moveTo(striker.x - r, striker.y - 5);
+        ctx.lineTo(striker.x - r - 6, striker.y);
+        ctx.lineTo(striker.x - r, striker.y + 5);
+        ctx.moveTo(striker.x + r, striker.y - 5);
+        ctx.lineTo(striker.x + r + 6, striker.y);
+        ctx.lineTo(striker.x + r, striker.y + 5);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Draw coins first, then striker on top
+    for (const p of pieces) {
+      if (p.kind !== 'striker') {
+        drawPiece(ctx, p.kind, p.x, p.y, p.radius);
+      }
+    }
+    if (striker) {
+      drawPiece(ctx, 'striker', striker.x, striker.y, striker.radius);
+    }
+
+    ctx.restore();
+  }, [currentTurn, dragTick, flipped, pieces, pocketingAnims, renderVersion, sizePx, turnPhase]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (turnPhase !== 'aiming') return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const striker = pieces.find((p) => p.kind === 'striker');
+    if (!striker) return;
+
+    const pt = clientToBoard(e.clientX, e.clientY);
+    const by = getBaselineY(currentTurn);
+    const distToStriker = Math.hypot(pt.x - striker.x, pt.y - striker.y);
+
+    // Priority 1: grabbed directly on/around the striker -> decide slide vs slingshot aim by swipe direction
+    if (distToStriker <= 46) {
+      if (e.cancelable) e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Fallback window listeners handle devices/WebViews where pointer capture throws
+      }
+      dragRef.current = {
+        pointerId: e.pointerId,
+        mode: 'decide',
+        grabbedStriker: true,
+        startX: pt.x,
+        startY: pt.y,
+        curX: pt.x,
+        curY: pt.y,
+        anchorX: striker.x,
+      };
+      setDragTick((v) => v + 1);
+      return;
+    }
+
+    // Priority 2: tap/swipe anywhere along the active baseline band -> slide striker immediately
+    if (
+      Math.abs(pt.y - by) <= 36 &&
+      pt.x >= BASELINE_MIN_X - 32 &&
+      pt.x <= BASELINE_MAX_X + 32
+    ) {
+      if (e.cancelable) e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Fallback window listeners handle devices/WebViews where pointer capture throws
+      }
+      onSlideStriker(pt.x);
+      dragRef.current = {
+        pointerId: e.pointerId,
+        mode: 'slide',
+        grabbedStriker: false,
+        startX: pt.x,
+        startY: pt.y,
+        curX: pt.x,
+        curY: pt.y,
+        anchorX: pt.x,
+      };
+      setDragTick((v) => v + 1);
+    }
+  };
+
+  return (
+    <canvas
+      ref={canvasRef}
+      data-testid="carrom-board-canvas"
+      role="img"
+      aria-label="Carrom board"
+      onPointerDown={handlePointerDown}
+      style={{
+        width: sizePx,
+        height: sizePx,
+        touchAction: 'none',
+      }}
+      className="block rounded-[18px] shadow-[0_14px_34px_rgba(4,16,38,0.62)] cursor-grab active:cursor-grabbing select-none shrink-0"
+    />
+  );
+}

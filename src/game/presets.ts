@@ -2,12 +2,6 @@ import type { GameMode, PlayerColor, PlayerConfig } from './types';
 
 export const CLOCKWISE_COLORS: PlayerColor[] = ['blue', 'red', 'green', 'yellow'];
 
-export const SEAT_ORDER_BY_COUNT: Record<2 | 3 | 4, PlayerColor[]> = {
-  2: ['blue', 'green'],
-  3: ['blue', 'red', 'green'],
-  4: ['blue', 'red', 'green', 'yellow'],
-};
-
 const OPPOSITE_COLOR: Record<PlayerColor, PlayerColor> = {
   blue: 'green',
   green: 'blue',

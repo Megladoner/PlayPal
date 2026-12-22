@@ -6,16 +6,14 @@ import {
   VolumeX,
   WifiOff,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
-import { CarromGame } from './carrom/CarromGame';
 import {
   getCarromRoomCodeFromUrl,
   hasSavedCarromSeatToken,
   probeCarromRoom,
   sanitizeCarromRoomCode,
 } from './carrom/onlineProtocol';
-import { ChessGame } from './chess/ChessGame';
 import type { SavedChessGame } from './chess/chessStats';
 import {
   hasSavedSeatToken,
@@ -31,8 +29,17 @@ import { PlayerCard } from './components/PlayerCard';
 import { ProfileModal } from './components/ProfileModal';
 import { RoomLobby } from './components/RoomLobby';
 import { TitleHub } from './components/TitleHub';
-import { FlappyGame } from './flappy/FlappyGame';
 import type { SavedFlappyRun } from './flappy/flappyStats';
+
+const CarromGame = lazy(() =>
+  import('./carrom/CarromGame').then((m) => ({ default: m.CarromGame })),
+);
+const ChessGame = lazy(() =>
+  import('./chess/ChessGame').then((m) => ({ default: m.ChessGame })),
+);
+const FlappyGame = lazy(() =>
+  import('./flappy/FlappyGame').then((m) => ({ default: m.FlappyGame })),
+);
 import { COLOR_THEME, getTokenBoardPosition } from './game/boardGeometry';
 import {
   applyDiceRoll,
@@ -504,8 +511,6 @@ export default function App() {
     }, 2500);
   }, []);
 
-  const showRoomNoticeAndReset = redirectToHomeWithNotice;
-
   // Room Transport lifecycle — stays active in room_lobby, playing, paused, and gameover!
   // Closing or unmounting NEVER sends 'leave'; only the explicit Leave button sends 'leave'.
   useEffect(() => {
@@ -628,7 +633,7 @@ export default function App() {
             message?: string;
           };
           if (!err.targetPeerId || err.targetPeerId === peerIdRef.current) {
-            showRoomNoticeAndReset(err.message || `Could not join room ${roomCode}.`, true);
+            redirectToHomeWithNotice(err.message || `Could not join room ${roomCode}.`, true);
           }
           return;
         }
@@ -744,7 +749,7 @@ export default function App() {
         }
       }
     }
-  }, [clearScheduledTimers, mode, playerCount, roomCode, screen, showRoomNoticeAndReset, showSpeechBubble]);
+  }, [clearScheduledTimers, mode, playerCount, redirectToHomeWithNotice, roomCode, screen, showSpeechBubble]);
 
   // Clean up transport only when leaving room mode or returning to title/landing (never sends 'leave')
   useEffect(() => {
@@ -1726,27 +1731,33 @@ export default function App() {
     );
   }
 
+  const profileModal = profileMenuOpen ? (
+    <ProfileModal
+      mode="manage"
+      profile={profile}
+      onSave={handleUpdateProfile}
+      onClose={() => setProfileMenuOpen(false)}
+      onOpenSavedChessGame={handleOpenSavedChessGame}
+      onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
+    />
+  ) : null;
+
+  const gameRouteFallback = <div className="min-h-dvh w-full ludo-arena-bg" />;
+
   if (route === '/chess') {
     return (
       <>
-        <ChessGame
-          profile={profile}
-          savedGame={savedChessReview}
-          onExitSavedReview={() => navigateTo('/')}
-          onBackHome={() => navigateTo('/')}
-          onOpenProfile={() => setProfileMenuOpen(true)}
-          onRoomUnavailable={(message) => redirectToHomeWithNotice(message, false)}
-        />
-        {profileMenuOpen && (
-          <ProfileModal
-            mode="manage"
+        <Suspense fallback={gameRouteFallback}>
+          <ChessGame
             profile={profile}
-            onSave={handleUpdateProfile}
-            onClose={() => setProfileMenuOpen(false)}
-            onOpenSavedChessGame={handleOpenSavedChessGame}
-            onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
+            savedGame={savedChessReview}
+            onExitSavedReview={() => navigateTo('/')}
+            onBackHome={() => navigateTo('/')}
+            onOpenProfile={() => setProfileMenuOpen(true)}
+            onRoomUnavailable={(message) => redirectToHomeWithNotice(message, false)}
           />
-        )}
+        </Suspense>
+        {profileModal}
       </>
     );
   }
@@ -1754,23 +1765,16 @@ export default function App() {
   if (route === '/flappy') {
     return (
       <>
-        <FlappyGame
-          profile={profile}
-          replayRun={savedFlappyReplay}
-          onExitReplay={() => navigateTo('/')}
-          onBackHome={() => navigateTo('/')}
-          onOpenProfile={() => setProfileMenuOpen(true)}
-        />
-        {profileMenuOpen && (
-          <ProfileModal
-            mode="manage"
+        <Suspense fallback={gameRouteFallback}>
+          <FlappyGame
             profile={profile}
-            onSave={handleUpdateProfile}
-            onClose={() => setProfileMenuOpen(false)}
-            onOpenSavedChessGame={handleOpenSavedChessGame}
-            onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
+            replayRun={savedFlappyReplay}
+            onExitReplay={() => navigateTo('/')}
+            onBackHome={() => navigateTo('/')}
+            onOpenProfile={() => setProfileMenuOpen(true)}
           />
-        )}
+        </Suspense>
+        {profileModal}
       </>
     );
   }
@@ -1779,30 +1783,23 @@ export default function App() {
     const inviteCode = activeCarromInvite ?? getCarromRoomCodeFromUrl();
     return (
       <>
-        <CarromGame
-          profile={profile}
-          initialOnlineRoomCode={inviteCode || undefined}
-          initialOnlineMode="join"
-          onRoomUnavailable={(message) => {
-            setActiveCarromInvite(null);
-            redirectToHomeWithNotice(message, false);
-          }}
-          onBackHome={() => {
-            setActiveCarromInvite(null);
-            navigateTo('/');
-          }}
-          onOpenProfile={() => setProfileMenuOpen(true)}
-        />
-        {profileMenuOpen && (
-          <ProfileModal
-            mode="manage"
+        <Suspense fallback={gameRouteFallback}>
+          <CarromGame
             profile={profile}
-            onSave={handleUpdateProfile}
-            onClose={() => setProfileMenuOpen(false)}
-            onOpenSavedChessGame={handleOpenSavedChessGame}
-            onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
+            initialOnlineRoomCode={inviteCode || undefined}
+            initialOnlineMode="join"
+            onRoomUnavailable={(message) => {
+              setActiveCarromInvite(null);
+              redirectToHomeWithNotice(message, false);
+            }}
+            onBackHome={() => {
+              setActiveCarromInvite(null);
+              navigateTo('/');
+            }}
+            onOpenProfile={() => setProfileMenuOpen(true)}
           />
-        )}
+        </Suspense>
+        {profileModal}
       </>
     );
   }
@@ -1815,16 +1812,7 @@ export default function App() {
           onOpenProfile={() => setProfileMenuOpen(true)}
           onOpenGame={navigateTo}
         />
-        {profileMenuOpen && (
-          <ProfileModal
-            mode="manage"
-            profile={profile}
-            onSave={handleUpdateProfile}
-            onClose={() => setProfileMenuOpen(false)}
-            onOpenSavedChessGame={handleOpenSavedChessGame}
-            onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
-          />
-        )}
+        {profileModal}
       </>
     );
   }
@@ -1855,16 +1843,7 @@ export default function App() {
           roomCode={roomCode}
           transportMode={transportMode}
         />
-        {profileMenuOpen && (
-          <ProfileModal
-            mode="manage"
-            profile={profile}
-            onSave={handleUpdateProfile}
-            onClose={() => setProfileMenuOpen(false)}
-            onOpenSavedChessGame={handleOpenSavedChessGame}
-            onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
-          />
-        )}
+        {profileModal}
       </>
     );
   }
@@ -1883,16 +1862,7 @@ export default function App() {
           }}
           onOpenProfile={() => setProfileMenuOpen(true)}
         />
-        {profileMenuOpen && (
-          <ProfileModal
-            mode="manage"
-            profile={profile}
-            onSave={handleUpdateProfile}
-            onClose={() => setProfileMenuOpen(false)}
-            onOpenSavedChessGame={handleOpenSavedChessGame}
-            onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
-          />
-        )}
+        {profileModal}
       </>
     );
   }
@@ -1926,16 +1896,7 @@ export default function App() {
           profile={profile}
           onOpenProfile={() => setProfileMenuOpen(true)}
         />
-        {profileMenuOpen && (
-          <ProfileModal
-            mode="manage"
-            profile={profile}
-            onSave={handleUpdateProfile}
-            onClose={() => setProfileMenuOpen(false)}
-            onOpenSavedChessGame={handleOpenSavedChessGame}
-            onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
-          />
-        )}
+        {profileModal}
       </>
     );
   }

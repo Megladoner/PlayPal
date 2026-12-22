@@ -580,13 +580,6 @@ export function CarromHub({
               <CarromThemePicker value={themeId} onChange={onChangeTheme} />
             )}
 
-            {/* Quick rules note */}
-            <div className="rounded-xl bg-[#052654]/85 border border-white/10 px-3 py-2.5 text-[11px] text-blue-100/85 leading-relaxed">
-              {gameMode === 'online'
-                ? 'Share the room link for 2 players + up to 3 spectators with live chat and host seat swap.'
-                : 'Swipe the striker sideways to slide, pull back to aim & charge, then release. Valid pots keep your turn; cover the red Queen on your next shot.'}
-            </div>
-
             {/* Primary CTA */}
             <button
               type="submit"

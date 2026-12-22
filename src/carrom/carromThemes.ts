@@ -109,10 +109,6 @@ export function sanitizeCarromThemeId(raw: unknown): CarromBoardThemeId {
   return 'classic';
 }
 
-export function getCarromBoardTheme(id: CarromBoardThemeId): CarromBoardThemeDefinition {
-  return CARROM_BOARD_THEMES.find((t) => t.id === id) ?? CARROM_BOARD_THEMES[0];
-}
-
 export function loadCarromTheme(): CarromBoardThemeId {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {

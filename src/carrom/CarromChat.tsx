@@ -13,41 +13,6 @@ interface CarromChatPanelProps {
   showSideDot?: boolean;
 }
 
-export function CarromChatToggleButton({
-  open,
-  unreadCount,
-  onClick,
-}: {
-  open: boolean;
-  unreadCount: number;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      data-testid="carrom-chat-toggle"
-      onClick={onClick}
-      aria-expanded={open}
-      className={`relative h-9 px-2.5 sm:px-3 rounded-full border font-semibold text-xs flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-        open
-          ? 'bg-amber-400 border-amber-200 text-slate-950'
-          : 'bg-[#083875]/92 hover:bg-[#0b4ca0] border-white/25 text-white'
-      }`}
-    >
-      <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-      <span className="hidden sm:inline">Chat</span>
-      {!open && unreadCount > 0 && (
-        <span
-          data-testid="carrom-chat-unread"
-          className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center tabular-nums leading-none shadow"
-        >
-          {unreadCount > 99 ? '99+' : unreadCount}
-        </span>
-      )}
-    </button>
-  );
-}
-
 /**
  * Docked inline chat panel usable by both players and spectators.
  */

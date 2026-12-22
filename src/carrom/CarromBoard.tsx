@@ -10,7 +10,6 @@ import {
   BOARD_CENTER,
   BOARD_SIZE,
   DRAG_MAX_DISTANCE,
-  FRAME_THICKNESS,
   MIN_SHOT_POWER,
   PLAY_MAX,
   PLAY_MIN,
@@ -180,9 +179,11 @@ function drawCornerGuideArrow(
   ctx.restore();
 }
 
-function getBoardSurfaceCanvas(palette: CarromThemePalette): HTMLCanvasElement | null {
+function getBoardSurfaceCanvas(
+  palette: CarromThemePalette,
+  cacheKey: string,
+): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  const cacheKey = `${BOARD_SURFACE_VERSION}:${JSON.stringify(palette)}`;
   const existing = cachedBoardSurfaces.get(cacheKey);
   if (existing) {
     return existing;
@@ -395,8 +396,6 @@ function getBoardSurfaceCanvas(palette: CarromThemePalette): HTMLCanvasElement |
   ctx.roundRect(PLAY_MIN, PLAY_MIN, PLAY_SIZE, PLAY_SIZE, 16);
   ctx.stroke();
 
-  void FRAME_THICKNESS;
-
   cachedBoardSurfaces.set(cacheKey, off);
   if (cachedBoardSurfaces.size > 6) {
     const oldestKey = cachedBoardSurfaces.keys().next().value;
@@ -535,11 +534,14 @@ export function CarromBoard({
   const dragRef = useRef<DragState | null>(null);
   const [dragTick, setDragTick] = useState(0);
   const paletteRef = useRef<CarromThemePalette>(DEFAULT_CARROM_PALETTE);
+  const paletteCacheKeyRef = useRef<string>(`${BOARD_SURFACE_VERSION}:default`);
   const [themeTick, setThemeTick] = useState(0);
 
   // Re-read computed CSS custom properties whenever the active data-carrom-theme changes
   useEffect(() => {
-    paletteRef.current = readCarromThemePaletteFromElement(wrapperRef.current);
+    const nextPalette = readCarromThemePaletteFromElement(wrapperRef.current);
+    paletteRef.current = nextPalette;
+    paletteCacheKeyRef.current = `${BOARD_SURFACE_VERSION}:${JSON.stringify(nextPalette)}`;
     setThemeTick((v) => v + 1);
   }, [themeId]);
 
@@ -715,7 +717,7 @@ export function CarromBoard({
       ctx.rotate(Math.PI);
     }
 
-    const boardSurface = getBoardSurfaceCanvas(paletteRef.current);
+    const boardSurface = getBoardSurfaceCanvas(paletteRef.current, paletteCacheKeyRef.current);
     if (boardSurface) {
       ctx.drawImage(boardSurface, 0, 0, BOARD_SIZE, BOARD_SIZE);
     }

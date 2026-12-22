@@ -82,10 +82,6 @@ export function getActivePlayer(state: LudoGameState): PlayerConfig {
   return state.players[state.activePlayerIndex];
 }
 
-export function getPlayerTokens(state: LudoGameState, color: PlayerColor): TokenState[] {
-  return state.tokens.filter((t) => t.color === color);
-}
-
 export function getFinishedCount(state: LudoGameState, color: PlayerColor): number {
   return state.tokens.filter((t) => t.color === color && t.progress === MAX_PROGRESS).length;
 }

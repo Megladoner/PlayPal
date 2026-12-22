@@ -2,13 +2,9 @@ import {
   ArrowLeft,
   Crown,
   Eye,
-  Flag,
-  FlipVertical2,
   Home,
   RotateCcw,
   Trophy,
-  Volume2,
-  VolumeX,
   WifiOff,
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -18,8 +14,9 @@ import type { UserProfile } from '../profile/profileStore';
 import { carromAudio } from './carromAudio';
 import { chooseCarromAiShot } from './carromAI';
 import { CarromBoard } from './CarromBoard';
-import { CarromChatPanel, CarromChatToggleButton } from './CarromChat';
+import { CarromChatPanel } from './CarromChat';
 import { CarromHub } from './CarromHub';
+import { CarromSettingsTray } from './CarromSettingsTray';
 import {
   createStrikerPiece,
   findNearestValidStrikerX,
@@ -34,7 +31,6 @@ import {
   resolveShotOutcome,
 } from './carromRules';
 import { recordCarromGame } from './carromStats';
-import { CarromThemeMenuButton } from './CarromThemePicker';
 import {
   loadCarromTheme,
   saveCarromTheme,
@@ -1008,66 +1004,21 @@ export function CarromGame({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            data-testid="carrom-flip-btn"
-            title="Flip board"
-            aria-label="Flip board"
-            onClick={() => setFlipped((prev) => !prev)}
-            className={`h-9 w-9 rounded-full border flex items-center justify-center shadow-md transition-colors cursor-pointer ${
-              flipped
-                ? 'bg-amber-400 border-amber-200 text-slate-950'
-                : 'bg-[#083875]/92 hover:bg-[#0b4ca0] border-white/25 text-white'
-            }`}
-          >
-            <FlipVertical2 className="w-4 h-4" />
-          </button>
-
-          <CarromThemeMenuButton value={boardTheme} onChange={handleChangeTheme} />
-
-          <button
-            type="button"
-            data-testid="carrom-mute-btn"
-            title={muted ? 'Unmute sound' : 'Mute sound'}
-            aria-label={muted ? 'Unmute sound' : 'Mute sound'}
-            onClick={handleToggleMute}
-            className="h-9 w-9 rounded-full bg-[#083875]/92 hover:bg-[#0b4ca0] border border-white/25 text-white flex items-center justify-center shadow-md transition-colors cursor-pointer"
-          >
-            {muted ? <VolumeX className="w-4 h-4 text-amber-300" /> : <Volume2 className="w-4 h-4" />}
-          </button>
-
-          {isOnlineSession ? (
-            <>
-              <CarromChatToggleButton
-                open={online.chatOpen}
-                unreadCount={online.unreadChat}
-                onClick={() => online.setChatOpen((o) => !o)}
-              />
-              {!isOnlineSpectator && turnPhase !== 'gameover' && (
-                <button
-                  type="button"
-                  data-testid="carrom-resign-btn"
-                  title="Resign match"
-                  aria-label="Resign match"
-                  onClick={() => requestExit('resign')}
-                  className="h-9 w-9 rounded-full bg-rose-950/85 hover:bg-rose-900 border border-rose-400/50 text-rose-200 flex items-center justify-center shadow-md transition-colors cursor-pointer"
-                >
-                  <Flag className="w-4 h-4" />
-                </button>
-              )}
-            </>
-          ) : (
-            <button
-              type="button"
-              data-testid="carrom-new-game-btn"
-              title="New game"
-              aria-label="New game"
-              onClick={() => requestExit('new_game')}
-              className="h-9 w-9 rounded-full bg-[#083875]/92 hover:bg-[#0b4ca0] border border-white/25 text-white flex items-center justify-center shadow-md transition-colors cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4" />
-            </button>
-          )}
+          <CarromSettingsTray
+            boardTheme={boardTheme}
+            flipped={flipped}
+            muted={muted}
+            isOnlineSession={isOnlineSession}
+            canResign={!isOnlineSpectator && turnPhase !== 'gameover'}
+            chatOpen={online.chatOpen}
+            unreadChat={online.unreadChat}
+            onChangeTheme={handleChangeTheme}
+            onToggleFlip={() => setFlipped((prev) => !prev)}
+            onToggleMute={handleToggleMute}
+            onToggleChat={() => online.setChatOpen((o) => !o)}
+            onNewGame={() => requestExit('new_game')}
+            onResign={() => requestExit('resign')}
+          />
 
           {profile && (
             <div className="hidden sm:block max-w-[160px] [&>button]:max-w-full [&>button]:h-9 [&>button]:pl-1 [&>button]:pr-2.5">

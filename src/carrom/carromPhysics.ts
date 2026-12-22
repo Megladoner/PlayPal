@@ -461,14 +461,6 @@ export function stepCarromPhysics(
   return { settled, events };
 }
 
-export function getTotalKineticEnergy(pieces: ReadonlyArray<CarromPiece>): number {
-  let energy = 0;
-  for (const p of pieces) {
-    energy += 0.5 * p.mass * (p.vx * p.vx + p.vy * p.vy);
-  }
-  return energy;
-}
-
 export function getTotalMomentum(pieces: ReadonlyArray<CarromPiece>): { px: number; py: number } {
   let px = 0;
   let py = 0;

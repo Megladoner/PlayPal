@@ -55,10 +55,6 @@ export function sanitizeRoomCode(raw: string): string {
     .slice(0, 8);
 }
 
-export function isWebSocketServerConfigured(): boolean {
-  return Boolean(import.meta.env.VITE_WS_URL);
-}
-
 export function buildInviteUrl(roomCode: string, maxPlayers?: 2 | 3 | 4): string {
   if (typeof window === 'undefined') return '';
   const url = new URL(window.location.href);
@@ -189,11 +185,6 @@ export async function probeRoom(
     };
     ch.postMessage(ping);
   });
-}
-
-export async function checkRoomExists(roomCode: string, timeoutMs = 800): Promise<boolean> {
-  const result = await probeRoom(roomCode, timeoutMs);
-  return result.exists;
 }
 
 export class RoomTransport {

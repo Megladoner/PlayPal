@@ -516,7 +516,7 @@ function FlappyLiveGame({
   const activeBestLabel = isFairRun ? bestScore : bestCustomScore;
 
   return (
-    <div className="h-dvh w-full ludo-arena-bg flex flex-col items-center px-1.5 pt-2 pb-1.5 sm:px-4 sm:py-3 overflow-hidden select-none">
+    <div className="ui-screen-enter h-dvh w-full ludo-arena-bg flex flex-col items-center px-1.5 pt-2 pb-1.5 sm:px-4 sm:py-3 overflow-hidden select-none">
       <header className="w-full max-w-[640px] flex items-center justify-between gap-2 shrink-0 mb-1.5 sm:mb-2 px-0.5">
         <button
           type="button"
@@ -630,36 +630,38 @@ function FlappyLiveGame({
             )}
 
             {phase === 'paused' && !settingsOpen && (
-              <div className="absolute inset-0 bg-[#052654]/62 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3 p-4">
-                <div
-                  className="font-display font-bold text-amber-300 drop-shadow-[0_3px_0_rgba(5,38,84,0.9)]"
-                  style={{ fontSize: `${Math.max(26, Math.round(stageSize.w * 0.095))}px` }}
-                >
-                  Paused
-                </div>
-                <div className="flex flex-col gap-2 w-44">
-                  <button
-                    type="button"
-                    onClick={handleTogglePause}
-                    className="h-11 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 text-slate-950 font-display font-bold flex items-center justify-center gap-2 border border-emerald-200 shadow-md cursor-pointer active:scale-[0.98]"
+              <div className="ui-fade-enter absolute inset-0 bg-[#052654]/62 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3 p-4">
+                <div className="ui-modal-card flex flex-col items-center gap-3">
+                  <div
+                    className="font-display font-bold text-amber-300 drop-shadow-[0_3px_0_rgba(5,38,84,0.9)]"
+                    style={{ fontSize: `${Math.max(26, Math.round(stageSize.w * 0.095))}px` }}
                   >
-                    <Play className="w-4 h-4 fill-current" />
-                    <span>Resume</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRestart}
-                    className="h-10 rounded-xl bg-[#0b4ca0] hover:bg-[#115fc2] text-white font-display font-semibold flex items-center justify-center gap-2 border border-amber-300/60 shadow cursor-pointer active:scale-[0.98]"
-                  >
-                    <RotateCcw className="w-4 h-4" />
-                    <span>Restart</span>
-                  </button>
+                    Paused
+                  </div>
+                  <div className="flex flex-col gap-2 w-44">
+                    <button
+                      type="button"
+                      onClick={handleTogglePause}
+                      className="h-11 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 text-slate-950 font-display font-bold flex items-center justify-center gap-2 border border-emerald-200 shadow-md cursor-pointer active:scale-[0.98]"
+                    >
+                      <Play className="w-4 h-4 fill-current" />
+                      <span>Resume</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRestart}
+                      className="h-10 rounded-xl bg-[#0b4ca0] hover:bg-[#115fc2] text-white font-display font-semibold flex items-center justify-center gap-2 border border-amber-300/60 shadow cursor-pointer active:scale-[0.98]"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      <span>Restart</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
 
             {phase === 'gameover' && showPlayAgain && (
-              <div className="absolute inset-x-0 top-[62.5%] flex justify-center px-4">
+              <div className="ui-panel-enter absolute inset-x-0 top-[62.5%] flex justify-center px-4">
                 <button
                   type="button"
                   data-testid="flappy-play-again-btn"

@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { SlidingPillGroup } from '../components/SlidingPill';
 import {
   applyPreset,
   DEFAULT_SETTINGS,
@@ -36,6 +37,7 @@ import {
 import type { BirdColorChoice } from './flappyTypes';
 
 type SettingsTab = 'visuals' | 'gameplay' | 'fun' | 'about';
+const TAB_ORDER: SettingsTab[] = ['visuals', 'gameplay', 'fun', 'about'];
 
 interface FlappySettingsModalProps {
   settings: FlappySettings;
@@ -83,12 +85,16 @@ function ToggleRow({
         {hint && <div className="text-[11px] text-blue-200/70 leading-tight mt-0.5">{hint}</div>}
       </div>
       <span
-        className={`w-10 h-6 rounded-full p-0.5 flex items-center shrink-0 transition-colors ${
-          checked ? 'bg-emerald-500 justify-end' : 'bg-white/20 justify-start'
+        className={`relative w-10 h-6 rounded-full p-0.5 flex items-center shrink-0 transition-colors duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          checked ? 'bg-emerald-500' : 'bg-white/20'
         }`}
         aria-hidden="true"
       >
-        <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
+        <span
+          className={`w-5 h-5 rounded-full bg-white shadow-sm block transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
+            checked ? 'translate-x-4' : 'translate-x-0'
+          }`}
+        />
       </span>
     </button>
   );
@@ -108,10 +114,8 @@ function PillButton({
       type="button"
       aria-pressed={active}
       onClick={onClick}
-      className={`h-9 px-2 rounded-xl flex items-center justify-center gap-1 font-display text-xs font-semibold transition-all cursor-pointer border-2 whitespace-nowrap ${
-        active
-          ? 'bg-amber-400 border-amber-200 text-slate-950 shadow-sm'
-          : 'bg-[#052654] border-white/15 text-blue-100 hover:bg-white/10'
+      className={`relative z-10 h-8 px-1.5 rounded-lg flex items-center justify-center gap-1 font-display text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+        active ? 'text-slate-950' : 'text-blue-100 hover:bg-white/10'
       }`}
     >
       {children}
@@ -189,6 +193,7 @@ export function FlappySettingsModal({
   onClose,
 }: FlappySettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>('visuals');
+  const [tabDirection, setTabDirection] = useState<'none' | 'left' | 'right'>('none');
   const fair = isClassicFair(settings);
   const activePreset = getActivePresetId(settings);
   const changedCount = countChangedSettings(settings);
@@ -197,9 +202,24 @@ export function FlappySettingsModal({
     onChange({ ...settings, ...partial });
   };
 
+  const handleSelectTab = (nextTab: SettingsTab) => {
+    if (nextTab === tab) return;
+    const prevIdx = TAB_ORDER.indexOf(tab);
+    const nextIdx = TAB_ORDER.indexOf(nextTab);
+    setTabDirection(nextIdx > prevIdx ? 'left' : 'right');
+    setTab(nextTab);
+  };
+
+  const panelMotionClass =
+    tabDirection === 'left'
+      ? 'ui-slide-left'
+      : tabDirection === 'right'
+        ? 'ui-slide-right'
+        : 'ui-panel-enter';
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#031836]/72 backdrop-blur-[2px] flex items-center justify-center p-2.5 sm:p-4"
+      className="ui-modal-backdrop fixed inset-0 z-50 bg-[#031836]/72 backdrop-blur-[2px] flex items-center justify-center p-2.5 sm:p-4"
       onClick={onClose}
     >
       <div
@@ -207,7 +227,7 @@ export function FlappySettingsModal({
         aria-modal="true"
         aria-labelledby="flappy-settings-title"
         data-testid="flappy-settings-dialog"
-        className="w-full max-w-[356px] max-h-[86dvh] player-card-frame rounded-2xl flex flex-col text-white overflow-hidden"
+        className="ui-modal-card w-full max-w-[356px] max-h-[86dvh] player-card-frame rounded-2xl flex flex-col text-white overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -230,10 +250,12 @@ export function FlappySettingsModal({
         </div>
 
         {/* 4 Tabs: Visuals / Gameplay / Fun / About */}
-        <div
-          role="tablist"
-          aria-label="Settings categories"
+        <SlidingPillGroup
+          activeKey={tab}
+          pillClassName="bg-amber-400 shadow-sm"
           className="grid grid-cols-4 gap-1 mx-3 sm:mx-4 mt-3 p-1 rounded-xl bg-[#052654] shrink-0"
+          role="tablist"
+          ariaLabel="Settings categories"
         >
           {(
             [
@@ -251,9 +273,9 @@ export function FlappySettingsModal({
                 role="tab"
                 data-testid={`flappy-tab-${item.id}`}
                 aria-selected={selected}
-                onClick={() => setTab(item.id)}
-                className={`h-9 px-1 rounded-lg flex items-center justify-center gap-1 font-display text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                  selected ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-blue-100 hover:bg-white/10'
+                onClick={() => handleSelectTab(item.id)}
+                className={`relative z-10 h-9 px-1 rounded-lg flex items-center justify-center gap-1 font-display text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                  selected ? 'text-slate-950' : 'text-blue-100 hover:bg-white/10'
                 }`}
               >
                 {item.icon}
@@ -261,14 +283,21 @@ export function FlappySettingsModal({
               </button>
             );
           })}
-        </div>
+        </SlidingPillGroup>
 
         {/* Scrollable body */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5 flex flex-col gap-3.5">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-3.5">
+          <div key={tab} className={`flex flex-col gap-3.5 ${panelMotionClass}`}>
           {tab === 'visuals' && (
             <>
               <SettingSection label="Bird Color">
-                <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Bird color">
+                <SlidingPillGroup
+                  activeKey={settings.birdColor}
+                  pillClassName="bg-amber-400 shadow-sm"
+                  className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#052654] border border-white/15"
+                  role="group"
+                  ariaLabel="Bird color"
+                >
                   {BIRD_COLORS.map((opt) => (
                     <PillButton
                       key={opt.id}
@@ -283,11 +312,17 @@ export function FlappySettingsModal({
                       <span className="text-[11px]">{opt.label}</span>
                     </PillButton>
                   ))}
-                </div>
+                </SlidingPillGroup>
               </SettingSection>
 
               <SettingSection label="Bird Trail">
-                <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Bird trail">
+                <SlidingPillGroup
+                  activeKey={settings.birdTrail}
+                  pillClassName="bg-amber-400 shadow-sm"
+                  className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#052654] border border-white/15"
+                  role="group"
+                  ariaLabel="Bird trail"
+                >
                   {TRAILS.map((opt) => (
                     <PillButton
                       key={opt.id}
@@ -297,11 +332,17 @@ export function FlappySettingsModal({
                       <span className="text-[11px]">{opt.label}</span>
                     </PillButton>
                   ))}
-                </div>
+                </SlidingPillGroup>
               </SettingSection>
 
               <SettingSection label="Sky">
-                <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Sky theme">
+                <SlidingPillGroup
+                  activeKey={settings.skyTheme}
+                  pillClassName="bg-amber-400 shadow-sm"
+                  className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#052654] border border-white/15"
+                  role="group"
+                  ariaLabel="Sky theme"
+                >
                   {SKIES.map((opt) => (
                     <PillButton
                       key={opt.id}
@@ -313,11 +354,17 @@ export function FlappySettingsModal({
                       <span>{opt.label}</span>
                     </PillButton>
                   ))}
-                </div>
+                </SlidingPillGroup>
               </SettingSection>
 
               <SettingSection label="Weather">
-                <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Weather">
+                <SlidingPillGroup
+                  activeKey={settings.weather}
+                  pillClassName="bg-amber-400 shadow-sm"
+                  className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#052654] border border-white/15"
+                  role="group"
+                  ariaLabel="Weather"
+                >
                   {WEATHERS.map((opt) => (
                     <PillButton
                       key={opt.id}
@@ -330,11 +377,17 @@ export function FlappySettingsModal({
                       <span className="text-[11px]">{opt.label}</span>
                     </PillButton>
                   ))}
-                </div>
+                </SlidingPillGroup>
               </SettingSection>
 
               <SettingSection label="Pipe Style">
-                <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Pipe style">
+                <SlidingPillGroup
+                  activeKey={settings.pipeStyle}
+                  pillClassName="bg-amber-400 shadow-sm"
+                  className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#052654] border border-white/15"
+                  role="group"
+                  ariaLabel="Pipe style"
+                >
                   {PIPE_STYLES.map((opt) => (
                     <PillButton
                       key={opt.id}
@@ -345,7 +398,7 @@ export function FlappySettingsModal({
                       <span>{opt.label}</span>
                     </PillButton>
                   ))}
-                </div>
+                </SlidingPillGroup>
               </SettingSection>
 
               <div className="flex flex-col gap-2 pt-0.5">
@@ -405,7 +458,13 @@ export function FlappySettingsModal({
           {tab === 'gameplay' && (
             <>
               <SettingSection label="Presets">
-                <div className="grid grid-cols-2 gap-1.5">
+                <SlidingPillGroup
+                  activeKey={activePreset ?? 'none'}
+                  pillClassName="bg-amber-400 shadow-sm !rounded-xl"
+                  className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#052654] border border-white/15"
+                  role="group"
+                  ariaLabel="Gameplay presets"
+                >
                   {(Object.keys(FLAPPY_PRESETS) as PresetId[]).map((presetId) => {
                     const preset = FLAPPY_PRESETS[presetId];
                     const selected = activePreset === presetId;
@@ -416,17 +475,17 @@ export function FlappySettingsModal({
                         data-testid={`flappy-preset-${presetId}`}
                         aria-pressed={selected}
                         onClick={() => onChange(applyPreset(settings, presetId))}
-                        className={`p-2 rounded-xl border-2 text-left cursor-pointer transition-all ${
+                        className={`relative z-10 p-2 rounded-lg text-left cursor-pointer transition-colors ${
                           selected
-                            ? 'bg-amber-400 border-amber-200 text-slate-950 shadow-sm'
-                            : 'bg-[#052654] border-white/15 text-white hover:bg-white/10'
+                            ? 'text-slate-950'
+                            : 'text-white hover:bg-white/10'
                         }`}
                       >
                         <div className="font-display text-xs font-bold leading-tight">
                           {preset.label}
                         </div>
                         <div
-                          className={`text-[10px] leading-tight mt-0.5 ${
+                          className={`text-[10px] leading-tight mt-0.5 transition-colors ${
                             selected ? 'text-slate-900/80' : 'text-blue-200/75'
                           }`}
                         >
@@ -435,11 +494,17 @@ export function FlappySettingsModal({
                       </button>
                     );
                   })}
-                </div>
+                </SlidingPillGroup>
               </SettingSection>
 
               <SettingSection label="Game Speed">
-                <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Game speed">
+                <SlidingPillGroup
+                  activeKey={settings.gameSpeed}
+                  pillClassName="bg-amber-400 shadow-sm"
+                  className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#052654] border border-white/15"
+                  role="group"
+                  ariaLabel="Game speed"
+                >
                   {GAME_SPEED_OPTIONS.map((spd) => (
                     <PillButton
                       key={spd}
@@ -449,11 +514,17 @@ export function FlappySettingsModal({
                       {spd.toFixed(spd === 1 ? 1 : spd === 1.5 ? 1 : 2)}x
                     </PillButton>
                   ))}
-                </div>
+                </SlidingPillGroup>
               </SettingSection>
 
               <SettingSection label="Pipe Gap">
-                <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Pipe gap">
+                <SlidingPillGroup
+                  activeKey={settings.pipeGap}
+                  pillClassName="bg-amber-400 shadow-sm"
+                  className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#052654] border border-white/15"
+                  role="group"
+                  ariaLabel="Pipe gap"
+                >
                   {GAP_OPTIONS.map((opt) => (
                     <PillButton
                       key={opt.id}
@@ -463,11 +534,17 @@ export function FlappySettingsModal({
                       {opt.label}
                     </PillButton>
                   ))}
-                </div>
+                </SlidingPillGroup>
               </SettingSection>
 
               <SettingSection label="Gravity Feel">
-                <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Gravity feel">
+                <SlidingPillGroup
+                  activeKey={settings.gravityFeel}
+                  pillClassName="bg-amber-400 shadow-sm"
+                  className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#052654] border border-white/15"
+                  role="group"
+                  ariaLabel="Gravity feel"
+                >
                   {GRAVITY_OPTIONS.map((opt) => (
                     <PillButton
                       key={opt.id}
@@ -477,7 +554,7 @@ export function FlappySettingsModal({
                       {opt.label}
                     </PillButton>
                   ))}
-                </div>
+                </SlidingPillGroup>
               </SettingSection>
 
               <ToggleRow
@@ -492,7 +569,13 @@ export function FlappySettingsModal({
           {tab === 'fun' && (
             <>
               <SettingSection label="Bird Size">
-                <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Bird size">
+                <SlidingPillGroup
+                  activeKey={settings.birdSize}
+                  pillClassName="bg-amber-400 shadow-sm"
+                  className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#052654] border border-white/15"
+                  role="group"
+                  ariaLabel="Bird size"
+                >
                   {SIZE_OPTIONS.map((opt) => (
                     <PillButton
                       key={opt.id}
@@ -502,7 +585,7 @@ export function FlappySettingsModal({
                       {opt.label}
                     </PillButton>
                   ))}
-                </div>
+                </SlidingPillGroup>
               </SettingSection>
 
               <div className="flex flex-col gap-2">
@@ -656,6 +739,7 @@ export function FlappySettingsModal({
               </div>
             </div>
           )}
+          </div>
         </div>
 
         {/* Bottom bar */}

@@ -291,7 +291,7 @@ export function FlappyReplayView({
 
   return (
     <div
-      className="h-dvh w-full ludo-arena-bg flex flex-col items-center px-1.5 pt-2 pb-2 sm:px-4 sm:py-3 overflow-hidden select-none"
+      className="ui-screen-enter h-dvh w-full ludo-arena-bg flex flex-col items-center px-1.5 pt-2 pb-2 sm:px-4 sm:py-3 overflow-hidden select-none"
       data-testid="flappy-replay-view"
     >
       {/* Header matching FlappyGame */}

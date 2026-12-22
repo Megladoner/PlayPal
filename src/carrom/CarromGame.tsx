@@ -33,7 +33,15 @@ import {
   getRemainingCoins,
   resolveShotOutcome,
 } from './carromRules';
+import { recordCarromGame } from './carromStats';
+import { CarromThemeMenuButton } from './CarromThemePicker';
 import {
+  loadCarromTheme,
+  saveCarromTheme,
+  type CarromBoardThemeId,
+} from './carromThemes';
+import {
+  BOARD_CENTER,
   COINS_PER_PLAYER,
   FIXED_DT,
   POCKETS,
@@ -91,6 +99,26 @@ const POCKET_ANIM_DURATION_SEC = 0.24;
 const AI_THINK_DELAY_MS = 180;
 const AI_SLIDE_DURATION_MS = 350;
 const AI_AIM_PREVIEW_MS = 450;
+
+function makeCarromMatchId(): string {
+  return `local:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function ensureAimingStriker(g: CarromGameState): CarromPiece {
+  const existing = g.pieces.find((p) => p.kind === 'striker');
+  if (existing && Number.isFinite(existing.x) && Number.isFinite(existing.y)) {
+    return existing;
+  }
+  // Remove any corrupted striker entry before respawning on the active baseline
+  g.pieces = g.pieces.filter((p) => p.kind !== 'striker');
+  const by = getBaselineY(g.currentTurn);
+  const preferredX = Number.isFinite(g.strikerX) ? g.strikerX : BOARD_CENTER;
+  const sx = findNearestValidStrikerX(g.pieces, preferredX, by);
+  const fresh = createStrikerPiece(sx, g.currentTurn);
+  g.strikerX = sx;
+  g.pieces.push(fresh);
+  return fresh;
+}
 
 function PlayerStrip({
   name,
@@ -209,6 +237,12 @@ export function CarromGame({
   const [muted, setMuted] = useState(() => carromAudio.isMuted());
   const [confirmAction, setConfirmAction] = useState<'setup' | 'new_game' | 'home' | 'resign' | 'leave_online' | null>(null);
   const [boardSizePx, setBoardSizePx] = useState(340);
+  const [boardTheme, setBoardTheme] = useState<CarromBoardThemeId>(() => loadCarromTheme());
+
+  const handleChangeTheme = useCallback((nextTheme: CarromBoardThemeId) => {
+    setBoardTheme(nextTheme);
+    saveCarromTheme(nextTheme);
+  }, []);
 
   const defaultConfig: CarromConfig = {
     mode: matchMode,
@@ -227,6 +261,7 @@ export function CarromGame({
   const lastAnimatedShotSeqRef = useRef(0);
   const onlineGameNumberRef = useRef(0);
   const autoEnteredOnlineRef = useRef(false);
+  const matchIdRef = useRef<string>(makeCarromMatchId());
 
   const [renderVersion, setRenderVersion] = useState(0);
   const [turnPhase, setTurnPhase] = useState<CarromTurnPhase>('aiming');
@@ -364,9 +399,15 @@ export function CarromGame({
     onFatalExit: handleOnlineFatalExit,
   });
 
+  const {
+    snapshot: onlineSnapshot,
+    sendShoot: onlineSendShoot,
+    enterRoom: onlineEnterRoom,
+  } = online;
+
   const isOnlineSession = Boolean(online.activeRoom);
   const isOnlineSpectator = Boolean(
-    online.snapshot && (online.snapshot.yourRole === 'spectator' || online.snapshot.yourSide === null),
+    onlineSnapshot && (onlineSnapshot.yourRole === 'spectator' || onlineSnapshot.yourSide === null),
   );
 
   // Auto-join invite link (/carrom?room=CODE) passed from App.tsx
@@ -375,13 +416,13 @@ export function CarromGame({
     const clean = sanitizeCarromRoomCode(initialOnlineRoomCode);
     if (!clean) return;
     autoEnteredOnlineRef.current = true;
-    online.enterRoom({
+    onlineEnterRoom({
       roomCode: clean,
       mode: initialOnlineMode,
       matchMode,
       playerName: profile?.name?.trim().slice(0, 18) || 'Player',
     });
-  }, [initialOnlineMode, initialOnlineRoomCode, matchMode, online, profile]);
+  }, [initialOnlineMode, initialOnlineRoomCode, matchMode, onlineEnterRoom, profile]);
 
   const startMatch = useCallback(
     (config: CarromConfig, chosenSide: CarromSideChoice) => {
@@ -401,6 +442,7 @@ export function CarromGame({
         setWhiteName(config.whiteName);
         setBlackName(config.blackName);
       }
+      matchIdRef.current = makeCarromMatchId();
       gameRef.current = createNewCarromGame(config);
       pocketAnimsRef.current = [];
       setFlipped(mode === 'computer' && config.aiSide === 'white');
@@ -414,11 +456,70 @@ export function CarromGame({
   const handleRestartMatch = useCallback(() => {
     cancelPendingAi();
     carromAudio.unlock();
+    matchIdRef.current = makeCarromMatchId();
     gameRef.current = createNewCarromGame(gameRef.current.config);
     pocketAnimsRef.current = [];
     setConfirmAction(null);
     syncHudFromState();
   }, [cancelPendingAi, syncHudFromState]);
+
+  // Persist lifetime Carrom stats once per finished match (never spectators or unfinished matches).
+  useEffect(() => {
+    if (screen !== 'playing' || turnPhase !== 'gameover') return;
+
+    if (isOnlineSession) {
+      const snap = online.snapshot;
+      const roomCode = online.activeRoom?.roomCode;
+      if (
+        !roomCode ||
+        !snap ||
+        snap.status !== 'finished' ||
+        !snap.gameOver ||
+        isOnlineSpectator ||
+        !snap.yourSide
+      ) {
+        return;
+      }
+      const playerSide = snap.yourSide;
+      recordCarromGame({
+        id: `online:${roomCode}:g${snap.gameNumber}`,
+        mode: 'online',
+        playerSide,
+        winner: snap.gameOver.winner,
+        coinsPotted: snap.gameState.pottedCounts[playerSide],
+        queenCovered: snap.gameState.queenOwner === playerSide,
+        isSpectator: false,
+      });
+      return;
+    }
+
+    const g = gameRef.current;
+    if (!g.result) return;
+    const mode = g.config.gameMode === 'computer' ? 'computer' : 'local';
+    const playerSide: PlayerSide =
+      mode === 'computer'
+        ? g.config.aiSide === 'white'
+          ? 'black'
+          : 'white'
+        : 'white';
+
+    recordCarromGame({
+      id: matchIdRef.current,
+      mode,
+      playerSide,
+      winner: g.result.winner,
+      coinsPotted: g.pottedCounts[playerSide],
+      queenCovered: g.queenOwner === playerSide,
+    });
+  }, [
+    isOnlineSession,
+    isOnlineSpectator,
+    online.activeRoom,
+    online.snapshot,
+    renderVersion,
+    screen,
+    turnPhase,
+  ]);
 
   const handleToggleMute = useCallback(() => {
     const nextMuted = carromAudio.toggleMute();
@@ -429,21 +530,18 @@ export function CarromGame({
     const g = gameRef.current;
     if (g.turnPhase !== 'aiming') return;
     if (isOnlineSession) {
-      const snap = online.snapshot;
-      if (!snap || snap.status !== 'playing' || snap.yourSide !== g.currentTurn) return;
+      if (!onlineSnapshot || onlineSnapshot.status !== 'playing' || onlineSnapshot.yourSide !== g.currentTurn) return;
     }
     const by = getBaselineY(g.currentTurn);
     const validX = findNearestValidStrikerX(g.pieces, targetX, by);
     g.strikerX = validX;
-    const striker = g.pieces.find((p) => p.kind === 'striker');
-    if (striker) {
-      striker.x = validX;
-      striker.y = by;
-      striker.vx = 0;
-      striker.vy = 0;
-    }
+    const striker = ensureAimingStriker(g);
+    striker.x = validX;
+    striker.y = by;
+    striker.vx = 0;
+    striker.vy = 0;
     setRenderVersion((v) => v + 1);
-  }, [isOnlineSession, online.snapshot]);
+  }, [isOnlineSession, onlineSnapshot]);
 
   const handleShoot = useCallback(
     (dirX: number, dirY: number, power: number) => {
@@ -452,15 +550,13 @@ export function CarromGame({
       if (g.turnPhase !== 'aiming') return;
 
       if (isOnlineSession) {
-        const snap = online.snapshot;
-        if (!snap || snap.status !== 'playing' || snap.yourSide !== g.currentTurn) return;
+        if (!onlineSnapshot || onlineSnapshot.status !== 'playing' || onlineSnapshot.yourSide !== g.currentTurn) return;
         const angleRad = Math.atan2(dirY, dirX);
-        online.sendShoot(g.strikerX, angleRad, power);
+        onlineSendShoot(g.strikerX, angleRad, power);
         return;
       }
 
-      const striker = g.pieces.find((p) => p.kind === 'striker');
-      if (!striker) return;
+      const striker = ensureAimingStriker(g);
       if (launchStriker(striker, dirX, dirY, power)) {
         g.shotCount += 1;
         g.pottedThisShot = [];
@@ -470,8 +566,11 @@ export function CarromGame({
         syncHudFromState();
       }
     },
-    [isOnlineSession, online, syncHudFromState],
+    [isOnlineSession, onlineSendShoot, onlineSnapshot, syncHudFromState],
   );
+
+  const handleShootRef = useRef(handleShoot);
+  handleShootRef.current = handleShoot;
 
   // Measure available board space so 360x740 mobile shows maximum board + both cards with zero scroll
   useLayoutEffect(() => {
@@ -570,6 +669,9 @@ export function CarromGame({
               }
             } else {
               const summary = resolveShotOutcome(g, g.pottedThisShot);
+              if (g.result === null) {
+                ensureAimingStriker(g);
+              }
               if (summary.foul) {
                 carromAudio.playFoul();
               } else if (summary.queenCoveredBy || summary.queenPotted) {
@@ -629,22 +731,21 @@ export function CarromGame({
 
       if (aiRunTokenRef.current !== token) return;
       const by = getBaselineY(live.currentTurn);
-      const startX = live.strikerX;
+      const strikerBeforeSlide = ensureAimingStriker(live);
+      const startX = Number.isFinite(strikerBeforeSlide.x) ? strikerBeforeSlide.x : live.strikerX;
       const targetX = findNearestValidStrikerX(live.pieces, plan.strikerX, by);
       const slideStart = performance.now();
 
       // Phase 1: Smoothly slide the striker across the baseline (~350ms)
       const stepSlide = (now: number) => {
         if (aiRunTokenRef.current !== token) return;
-        const t = Math.min(1, (now - slideStart) / AI_SLIDE_DURATION_MS);
+        const t = Math.max(0, Math.min(1, (now - slideStart) / AI_SLIDE_DURATION_MS));
         const eased = 1 - (1 - t) ** 3;
         const curX = startX + (targetX - startX) * eased;
-        const curStriker = live.pieces.find((p) => p.kind === 'striker');
-        if (curStriker) {
-          curStriker.x = curX;
-          curStriker.y = by;
-          live.strikerX = curX;
-        }
+        const curStriker = ensureAimingStriker(live);
+        curStriker.x = curX;
+        curStriker.y = by;
+        live.strikerX = curX;
         setRenderVersion((v) => v + 1);
 
         if (t < 1) {
@@ -653,17 +754,15 @@ export function CarromGame({
         }
 
         // Snap cleanly to final legal unobstructed position
-        if (curStriker) {
-          curStriker.x = targetX;
-          curStriker.y = by;
-          live.strikerX = targetX;
-        }
+        curStriker.x = targetX;
+        curStriker.y = by;
+        live.strikerX = targetX;
 
         // Phase 2: Reveal aim arrow & ramp power (~450ms) before shooting
         const aimStart = performance.now();
         const stepAim = (aimNow: number) => {
           if (aiRunTokenRef.current !== token) return;
-          const aimT = Math.min(1, (aimNow - aimStart) / AI_AIM_PREVIEW_MS);
+          const aimT = Math.max(0, Math.min(1, (aimNow - aimStart) / AI_AIM_PREVIEW_MS));
           const ramp = Math.min(1, aimT / 0.48);
           setAiAimPreview({
             angleRad: plan.angleRad,
@@ -679,7 +778,7 @@ export function CarromGame({
           aiRafRef.current = null;
           setAiAimPreview(null);
           setAiBusy(false);
-          handleShoot(Math.cos(plan.angleRad), Math.sin(plan.angleRad), plan.power);
+          handleShootRef.current(Math.cos(plan.angleRad), Math.sin(plan.angleRad), plan.power);
         };
 
         aiRafRef.current = window.requestAnimationFrame(stepAim);
@@ -691,7 +790,7 @@ export function CarromGame({
     return () => {
       cancelPendingAi();
     };
-  }, [cancelPendingAi, currentTurn, handleShoot, isOnlineSession, screen, shotCount, turnPhase]);
+  }, [cancelPendingAi, currentTurn, isOnlineSession, screen, shotCount, turnPhase]);
 
   // Cancel any pending AI timers on unmount
   useEffect(() => cancelPendingAi, [cancelPendingAi]);
@@ -760,6 +859,8 @@ export function CarromGame({
           initialAiDifficulty={aiDifficulty}
           initialSideChoice={sideChoice}
           onlineError={online.errorMessage}
+          themeId={boardTheme}
+          onChangeTheme={handleChangeTheme}
           onStartGame={startMatch}
           onCreateOnlineRoom={({ roomCode, matchMode: nextMode, playerName }) => {
             cancelPendingAi();
@@ -922,6 +1023,8 @@ export function CarromGame({
             <FlipVertical2 className="w-4 h-4" />
           </button>
 
+          <CarromThemeMenuButton value={boardTheme} onChange={handleChangeTheme} />
+
           <button
             type="button"
             data-testid="carrom-mute-btn"
@@ -1012,6 +1115,7 @@ export function CarromGame({
           turnPhase={turnPhase}
           flipped={flipped}
           sizePx={boardSizePx}
+          themeId={boardTheme}
           renderVersion={renderVersion}
           isInputDisabled={isBoardInputDisabled}
           aiAimPreview={aiAimPreview}

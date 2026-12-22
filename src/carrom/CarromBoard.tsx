@@ -24,6 +24,13 @@ import {
   type PocketingAnimation,
 } from './carromTypes';
 
+import {
+  DEFAULT_CARROM_PALETTE,
+  readCarromThemePaletteFromElement,
+  type CarromBoardThemeId,
+  type CarromThemePalette,
+} from './carromThemes';
+
 interface CarromBoardProps {
   pieces: ReadonlyArray<CarromPiece>;
   pocketingAnims: ReadonlyArray<PocketingAnimation>;
@@ -32,6 +39,7 @@ interface CarromBoardProps {
   flipped: boolean;
   sizePx: number;
   renderVersion: number;
+  themeId?: CarromBoardThemeId;
   isInputDisabled?: boolean;
   aiAimPreview?: { angleRad: number; power: number } | null;
   onSlideStriker: (targetX: number) => void;
@@ -49,13 +57,12 @@ interface DragState {
   anchorX: number;
 }
 
-const BOARD_SURFACE_VERSION = 2;
-let cachedBoardSurface: HTMLCanvasElement | null = null;
-let cachedBoardVersion = 0;
+const BOARD_SURFACE_VERSION = 3;
+const cachedBoardSurfaces = new Map<string, HTMLCanvasElement>();
 
 /**
  * Draws a single Carrom baseline centered at (cx, cy) rotated by `angleRad`,
- * with double parallel rails and two distinct crimson end-circles capping the ends.
+ * with double parallel rails and two distinct end-circles capping the ends.
  */
 function drawBaseline(
   ctx: CanvasRenderingContext2D,
@@ -63,6 +70,7 @@ function drawBaseline(
   cy: number,
   halfLength: number,
   angleRad: number,
+  palette: CarromThemePalette,
 ): void {
   const halfGap = BASELINE_END_RADIUS - 0.5;
 
@@ -71,11 +79,11 @@ function drawBaseline(
   ctx.rotate(angleRad);
 
   // Subtle recessed track tint between rails
-  ctx.fillStyle = 'rgba(130, 74, 34, 0.08)';
+  ctx.fillStyle = palette.baselineTint;
   ctx.fillRect(-halfLength, -halfGap, halfLength * 2, halfGap * 2);
 
   // Double horizontal rails
-  ctx.strokeStyle = '#332218';
+  ctx.strokeStyle = palette.linePrimary;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(-halfLength, -halfGap);
@@ -85,7 +93,7 @@ function drawBaseline(
   ctx.stroke();
 
   // Inner faint center guideline
-  ctx.strokeStyle = 'rgba(130, 74, 34, 0.28)';
+  ctx.strokeStyle = palette.baselineGuide;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(-halfLength + BASELINE_END_RADIUS + 4, 0);
@@ -93,32 +101,32 @@ function drawBaseline(
   ctx.stroke();
 
   // Center alignment notch pointing inward toward board center (local -y)
-  ctx.strokeStyle = 'rgba(51, 34, 24, 0.5)';
+  ctx.strokeStyle = palette.baselineNotch;
   ctx.lineWidth = 1.3;
   ctx.beginPath();
   ctx.moveTo(0, -halfGap - 2);
   ctx.lineTo(0, -halfGap - 7);
   ctx.stroke();
 
-  // Two distinct crimson end circles
+  // Two distinct accent end circles
   for (const ex of [-halfLength, halfLength]) {
     ctx.beginPath();
     ctx.arc(ex, 0, BASELINE_END_RADIUS, 0, Math.PI * 2);
-    ctx.fillStyle = '#c83232';
+    ctx.fillStyle = palette.baselineCircleFill;
     ctx.fill();
     ctx.lineWidth = 2;
-    ctx.strokeStyle = '#2b1b12';
+    ctx.strokeStyle = palette.baselineCircleStroke;
     ctx.stroke();
 
     ctx.beginPath();
     ctx.arc(ex, 0, BASELINE_END_RADIUS * 0.62, 0, Math.PI * 2);
-    ctx.strokeStyle = '#f5e1c0';
+    ctx.strokeStyle = palette.baselineCircleRing;
     ctx.lineWidth = 1.3;
     ctx.stroke();
 
     ctx.beginPath();
     ctx.arc(ex, 0, 2, 0, Math.PI * 2);
-    ctx.fillStyle = '#2b1b12';
+    ctx.fillStyle = palette.baselineCircleStroke;
     ctx.fill();
   }
 
@@ -129,6 +137,7 @@ function drawCornerGuideArrow(
   ctx: CanvasRenderingContext2D,
   pocketX: number,
   pocketY: number,
+  palette: CarromThemePalette,
 ): void {
   const dx = pocketX - BOARD_CENTER;
   const dy = pocketY - BOARD_CENTER;
@@ -144,7 +153,7 @@ function drawCornerGuideArrow(
   const ey = BOARD_CENTER + uy * endDist;
 
   ctx.save();
-  ctx.strokeStyle = 'rgba(56, 36, 22, 0.58)';
+  ctx.strokeStyle = palette.guideArrow;
   ctx.lineWidth = 1.8;
   ctx.beginPath();
   ctx.moveTo(sx, sy);
@@ -165,16 +174,18 @@ function drawCornerGuideArrow(
   const arcCy = BOARD_CENTER + uy * (startDist + 26);
   ctx.beginPath();
   ctx.arc(arcCx, arcCy, 24, angle + Math.PI - 0.85, angle + Math.PI + 0.85);
-  ctx.strokeStyle = 'rgba(180, 48, 42, 0.62)';
+  ctx.strokeStyle = palette.guideArc;
   ctx.lineWidth = 1.6;
   ctx.stroke();
   ctx.restore();
 }
 
-function getBoardSurfaceCanvas(): HTMLCanvasElement | null {
+function getBoardSurfaceCanvas(palette: CarromThemePalette): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  if (cachedBoardSurface && cachedBoardVersion === BOARD_SURFACE_VERSION) {
-    return cachedBoardSurface;
+  const cacheKey = `${BOARD_SURFACE_VERSION}:${JSON.stringify(palette)}`;
+  const existing = cachedBoardSurfaces.get(cacheKey);
+  if (existing) {
+    return existing;
   }
 
   const off = document.createElement('canvas');
@@ -185,24 +196,24 @@ function getBoardSurfaceCanvas(): HTMLCanvasElement | null {
   if (!ctx) return null;
   ctx.scale(scale, scale);
 
-  // Outer polished rosewood / walnut frame
+  // Outer polished frame driven by CSS variables
   const frameGrad = ctx.createLinearGradient(0, 0, BOARD_SIZE, BOARD_SIZE);
-  frameGrad.addColorStop(0, '#5a3018');
-  frameGrad.addColorStop(0.5, '#3f200f');
-  frameGrad.addColorStop(1, '#2d160a');
+  frameGrad.addColorStop(0, palette.frameStart);
+  frameGrad.addColorStop(0.5, palette.frameMid);
+  frameGrad.addColorStop(1, palette.frameEnd);
   ctx.fillStyle = frameGrad;
   ctx.beginPath();
   ctx.roundRect(0, 0, BOARD_SIZE, BOARD_SIZE, 28);
   ctx.fill();
 
   // Frame inner bevel highlight
-  ctx.strokeStyle = 'rgba(244, 196, 118, 0.35)';
+  ctx.strokeStyle = palette.frameBevel;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.roundRect(3, 3, BOARD_SIZE - 6, BOARD_SIZE - 6, 25);
   ctx.stroke();
 
-  // Subtle brass corner accent pins on the outer wood frame
+  // Subtle metallic corner accent pins on the outer frame
   const brassPins = [
     [18, 18],
     [BOARD_SIZE - 18, 18],
@@ -211,16 +222,16 @@ function getBoardSurfaceCanvas(): HTMLCanvasElement | null {
   ];
   for (const [px, py] of brassPins) {
     const pg = ctx.createRadialGradient(px - 2, py - 2, 1, px, py, 7);
-    pg.addColorStop(0, '#fde68a');
-    pg.addColorStop(0.6, '#d97706');
-    pg.addColorStop(1, '#78350f');
+    pg.addColorStop(0, palette.pinHi);
+    pg.addColorStop(0.6, palette.pinMid);
+    pg.addColorStop(1, palette.pinDark);
     ctx.beginPath();
     ctx.arc(px, py, 5.5, 0, Math.PI * 2);
     ctx.fillStyle = pg;
     ctx.fill();
   }
 
-  // Playing surface: warm polished birch/maple plywood
+  // Playing surface radial gradient
   const playGrad = ctx.createRadialGradient(
     BOARD_CENTER - 40,
     BOARD_CENTER - 40,
@@ -229,9 +240,9 @@ function getBoardSurfaceCanvas(): HTMLCanvasElement | null {
     BOARD_CENTER,
     PLAY_SIZE * 0.72,
   );
-  playGrad.addColorStop(0, '#f5e2bd');
-  playGrad.addColorStop(0.55, '#e8cfa0');
-  playGrad.addColorStop(1, '#d3b27b');
+  playGrad.addColorStop(0, palette.surfaceCenter);
+  playGrad.addColorStop(0.55, palette.surfaceMid);
+  playGrad.addColorStop(1, palette.surfaceEdge);
 
   ctx.save();
   ctx.beginPath();
@@ -240,12 +251,12 @@ function getBoardSurfaceCanvas(): HTMLCanvasElement | null {
   ctx.fillStyle = playGrad;
   ctx.fillRect(PLAY_MIN, PLAY_MIN, PLAY_SIZE, PLAY_SIZE);
 
-  // Subtle procedural horizontal wood grain lines
+  // Subtle procedural horizontal grain lines tinted by theme
   ctx.lineWidth = 1;
   for (let i = 0; i < 64; i += 1) {
     const gy = PLAY_MIN + (i / 64) * PLAY_SIZE;
     const alpha = 0.03 + ((i * 19) % 5) * 0.008;
-    ctx.strokeStyle = `rgba(116, 70, 32, ${alpha.toFixed(3)})`;
+    ctx.strokeStyle = `rgba(${palette.grainRgb}, ${alpha.toFixed(3)})`;
     ctx.beginPath();
     ctx.moveTo(PLAY_MIN, gy);
     ctx.bezierCurveTo(
@@ -259,34 +270,48 @@ function getBoardSurfaceCanvas(): HTMLCanvasElement | null {
     ctx.stroke();
   }
 
-  // Inner edge shadow cast by raised wooden rails
+  // Subtle radial corner vignette across playfield
+  const vignetteGrad = ctx.createRadialGradient(
+    BOARD_CENTER,
+    BOARD_CENTER,
+    PLAY_SIZE * 0.32,
+    BOARD_CENTER,
+    BOARD_CENTER,
+    PLAY_SIZE * 0.76,
+  );
+  vignetteGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  vignetteGrad.addColorStop(1, palette.vignette);
+  ctx.fillStyle = vignetteGrad;
+  ctx.fillRect(PLAY_MIN, PLAY_MIN, PLAY_SIZE, PLAY_SIZE);
+
+  // Inner edge shadow cast by raised rails
   const edgeShadow = ctx.createLinearGradient(0, PLAY_MIN, 0, PLAY_MIN + 14);
-  edgeShadow.addColorStop(0, 'rgba(30, 14, 4, 0.36)');
-  edgeShadow.addColorStop(1, 'rgba(30, 14, 4, 0)');
+  edgeShadow.addColorStop(0, palette.edgeShadow);
+  edgeShadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = edgeShadow;
   ctx.fillRect(PLAY_MIN, PLAY_MIN, PLAY_SIZE, 14);
 
   const leftShadow = ctx.createLinearGradient(PLAY_MIN, 0, PLAY_MIN + 14, 0);
-  leftShadow.addColorStop(0, 'rgba(30, 14, 4, 0.32)');
-  leftShadow.addColorStop(1, 'rgba(30, 14, 4, 0)');
+  leftShadow.addColorStop(0, palette.edgeShadow);
+  leftShadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = leftShadow;
   ctx.fillRect(PLAY_MIN, PLAY_MIN, 14, PLAY_SIZE);
 
-  // Corner diagonal guide arrows (pass cleanly between each corner's pair of red circles)
+  // Corner diagonal guide arrows
   for (const pocket of POCKETS) {
-    drawCornerGuideArrow(ctx, pocket.x, pocket.y);
+    drawCornerGuideArrow(ctx, pocket.x, pocket.y, palette);
   }
 
   // Center rings & 8-point compass star motif
   ctx.beginPath();
   ctx.arc(BOARD_CENTER, BOARD_CENTER, 76, 0, Math.PI * 2);
-  ctx.strokeStyle = '#382416';
+  ctx.strokeStyle = palette.linePrimary;
   ctx.lineWidth = 2.2;
   ctx.stroke();
 
   ctx.beginPath();
   ctx.arc(BOARD_CENTER, BOARD_CENTER, 69, 0, Math.PI * 2);
-  ctx.strokeStyle = '#b9382e';
+  ctx.strokeStyle = palette.lineAccent;
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
@@ -305,7 +330,7 @@ function getBoardSurfaceCanvas(): HTMLCanvasElement | null {
     );
     ctx.lineTo(BOARD_CENTER + Math.cos(angle) * tipR, BOARD_CENTER + Math.sin(angle) * tipR);
     ctx.closePath();
-    ctx.fillStyle = isMajor ? '#332218' : '#b9382e';
+    ctx.fillStyle = isMajor ? palette.starMajorDark : palette.starMinorDark;
     ctx.fill();
 
     ctx.beginPath();
@@ -316,27 +341,27 @@ function getBoardSurfaceCanvas(): HTMLCanvasElement | null {
     );
     ctx.lineTo(BOARD_CENTER + Math.cos(angle) * tipR, BOARD_CENTER + Math.sin(angle) * tipR);
     ctx.closePath();
-    ctx.fillStyle = isMajor ? '#f3ddb1' : '#e08d6c';
+    ctx.fillStyle = isMajor ? palette.starMajorLight : palette.starMinorLight;
     ctx.fill();
   }
 
   // Center red dot ring matching Queen size
   ctx.beginPath();
   ctx.arc(BOARD_CENTER, BOARD_CENTER, 16, 0, Math.PI * 2);
-  ctx.fillStyle = '#c83232';
+  ctx.fillStyle = palette.centerDot;
   ctx.fill();
   ctx.lineWidth = 1.8;
-  ctx.strokeStyle = '#332218';
+  ctx.strokeStyle = palette.linePrimary;
   ctx.stroke();
 
-  // All 4 symmetric baselines -> 8 cleanly separated red circles (24.7px gap at each corner)
+  // All 4 symmetric baselines -> 8 cleanly separated end circles
   const halfLen = (BASELINE_MAX_X - BASELINE_MIN_X) / 2;
-  drawBaseline(ctx, BOARD_CENTER, BASELINE_WHITE_Y, halfLen, 0); // Bottom (White)
-  drawBaseline(ctx, BOARD_CENTER, BASELINE_BLACK_Y, halfLen, Math.PI); // Top (Black)
-  drawBaseline(ctx, PLAY_MIN + BASELINE_INSET, BOARD_CENTER, halfLen, Math.PI / 2); // Left
-  drawBaseline(ctx, PLAY_MAX - BASELINE_INSET, BOARD_CENTER, halfLen, -Math.PI / 2); // Right
+  drawBaseline(ctx, BOARD_CENTER, BASELINE_WHITE_Y, halfLen, 0, palette);
+  drawBaseline(ctx, BOARD_CENTER, BASELINE_BLACK_Y, halfLen, Math.PI, palette);
+  drawBaseline(ctx, PLAY_MIN + BASELINE_INSET, BOARD_CENTER, halfLen, Math.PI / 2, palette);
+  drawBaseline(ctx, PLAY_MAX - BASELINE_INSET, BOARD_CENTER, halfLen, -Math.PI / 2, palette);
 
-  // 4 deep dark felt-lined corner pockets
+  // 4 deep corner pockets
   for (const pocket of POCKETS) {
     const rimGrad = ctx.createRadialGradient(
       pocket.x,
@@ -346,9 +371,9 @@ function getBoardSurfaceCanvas(): HTMLCanvasElement | null {
       pocket.y,
       POCKET_RADIUS + 4,
     );
-    rimGrad.addColorStop(0, '#070403');
-    rimGrad.addColorStop(0.76, '#140c08');
-    rimGrad.addColorStop(1, 'rgba(56, 30, 12, 0.85)');
+    rimGrad.addColorStop(0, palette.pocketInner);
+    rimGrad.addColorStop(0.76, palette.pocketMid);
+    rimGrad.addColorStop(1, palette.pocketRim);
 
     ctx.beginPath();
     ctx.arc(pocket.x, pocket.y, POCKET_RADIUS + 2, 0, Math.PI * 2);
@@ -357,14 +382,14 @@ function getBoardSurfaceCanvas(): HTMLCanvasElement | null {
 
     ctx.beginPath();
     ctx.arc(pocket.x, pocket.y, POCKET_RADIUS * 0.86, 0, Math.PI * 2);
-    ctx.fillStyle = '#050404';
+    ctx.fillStyle = palette.pocketInner;
     ctx.fill();
   }
 
   ctx.restore();
 
-  // Inner wood rail bevel border around playfield
-  ctx.strokeStyle = 'rgba(24, 10, 3, 0.8)';
+  // Inner rail bevel border around playfield
+  ctx.strokeStyle = palette.railBorder;
   ctx.lineWidth = 2.4;
   ctx.beginPath();
   ctx.roundRect(PLAY_MIN, PLAY_MIN, PLAY_SIZE, PLAY_SIZE, 16);
@@ -372,8 +397,11 @@ function getBoardSurfaceCanvas(): HTMLCanvasElement | null {
 
   void FRAME_THICKNESS;
 
-  cachedBoardSurface = off;
-  cachedBoardVersion = BOARD_SURFACE_VERSION;
+  cachedBoardSurfaces.set(cacheKey, off);
+  if (cachedBoardSurfaces.size > 6) {
+    const oldestKey = cachedBoardSurfaces.keys().next().value;
+    if (oldestKey !== undefined) cachedBoardSurfaces.delete(oldestKey);
+  }
   return off;
 }
 
@@ -496,14 +524,24 @@ export function CarromBoard({
   flipped,
   sizePx,
   renderVersion,
+  themeId = 'classic',
   isInputDisabled = false,
   aiAimPreview = null,
   onSlideStriker,
   onShoot,
 }: CarromBoardProps) {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const [dragTick, setDragTick] = useState(0);
+  const paletteRef = useRef<CarromThemePalette>(DEFAULT_CARROM_PALETTE);
+  const [themeTick, setThemeTick] = useState(0);
+
+  // Re-read computed CSS custom properties whenever the active data-carrom-theme changes
+  useEffect(() => {
+    paletteRef.current = readCarromThemePaletteFromElement(wrapperRef.current);
+    setThemeTick((v) => v + 1);
+  }, [themeId]);
 
   // Latest props ref so window pointer listeners never read stale state during a drag
   const latestRef = useRef({
@@ -677,7 +715,7 @@ export function CarromBoard({
       ctx.rotate(Math.PI);
     }
 
-    const boardSurface = getBoardSurfaceCanvas();
+    const boardSurface = getBoardSurfaceCanvas(paletteRef.current);
     if (boardSurface) {
       ctx.drawImage(boardSurface, 0, 0, BOARD_SIZE, BOARD_SIZE);
     }
@@ -868,6 +906,8 @@ export function CarromBoard({
     pocketingAnims,
     renderVersion,
     sizePx,
+    themeId,
+    themeTick,
     turnPhase,
   ]);
 
@@ -931,20 +971,28 @@ export function CarromBoard({
   };
 
   return (
-    <canvas
-      ref={canvasRef}
-      data-testid="carrom-board-canvas"
-      role="img"
-      aria-label="Carrom board"
-      onPointerDown={handlePointerDown}
-      style={{
-        width: sizePx,
-        height: sizePx,
-        touchAction: 'none',
-      }}
-      className={`block rounded-[18px] shadow-[0_14px_34px_rgba(4,16,38,0.62)] select-none shrink-0 ${
-        isInputDisabled ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
-      }`}
-    />
+    <div
+      ref={wrapperRef}
+      data-carrom-theme={themeId}
+      data-testid="carrom-board-theme-wrapper"
+      className="shrink-0 rounded-[18px]"
+      style={{ width: sizePx, height: sizePx }}
+    >
+      <canvas
+        ref={canvasRef}
+        data-testid="carrom-board-canvas"
+        role="img"
+        aria-label="Carrom board"
+        onPointerDown={handlePointerDown}
+        style={{
+          width: sizePx,
+          height: sizePx,
+          touchAction: 'none',
+        }}
+        className={`block rounded-[18px] shadow-[0_14px_34px_rgba(4,16,38,0.62)] select-none shrink-0 ${
+          isInputDisabled ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+        }`}
+      />
+    </div>
   );
 }

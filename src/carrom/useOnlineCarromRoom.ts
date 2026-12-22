@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { UserProfile } from '../profile/profileStore';
 import {
   CarromRoomClient,
@@ -279,25 +279,47 @@ export function useOnlineCarromRoom({
   const sendRematch = useCallback(() => clientRef.current?.sendRematch() ?? false, []);
   const sendChat = useCallback((text: string) => clientRef.current?.sendChat(text) ?? false, []);
 
-  return {
-    activeRoom,
-    snapshot,
-    connectionStatus,
-    errorMessage,
-    fatalNotice,
-    chatOpen,
-    setChatOpen,
-    messages,
-    unreadChat,
-    activeNotice,
-    enterRoom,
-    leaveRoom,
-    sendStartGame,
-    sendSetMode,
-    sendSwapSpectator,
-    sendShoot,
-    sendResign,
-    sendRematch,
-    sendChat,
-  };
+  return useMemo(
+    () => ({
+      activeRoom,
+      snapshot,
+      connectionStatus,
+      errorMessage,
+      fatalNotice,
+      chatOpen,
+      setChatOpen,
+      messages,
+      unreadChat,
+      activeNotice,
+      enterRoom,
+      leaveRoom,
+      sendStartGame,
+      sendSetMode,
+      sendSwapSpectator,
+      sendShoot,
+      sendResign,
+      sendRematch,
+      sendChat,
+    }),
+    [
+      activeNotice,
+      activeRoom,
+      chatOpen,
+      connectionStatus,
+      enterRoom,
+      errorMessage,
+      fatalNotice,
+      leaveRoom,
+      messages,
+      sendChat,
+      sendRematch,
+      sendResign,
+      sendSetMode,
+      sendShoot,
+      sendStartGame,
+      sendSwapSpectator,
+      snapshot,
+      unreadChat,
+    ],
+  );
 }

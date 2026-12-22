@@ -1,5 +1,6 @@
 import { ArrowLeft, BarChart3, Check, ChevronRight, History, Upload, User, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { loadCarromStats, type CarromStatsStore } from '../carrom/carromStats';
 import {
   formatChessDuration,
   formatChessEndReason,
@@ -72,12 +73,14 @@ export function ProfileModal({
   const [showChessReplays, setShowChessReplays] = useState(false);
   const [flappyStats, setFlappyStats] = useState<FlappyStatsStore>(() => loadFlappyStats());
   const [showFlappyReplays, setShowFlappyReplays] = useState(false);
+  const [carromStats, setCarromStats] = useState<CarromStatsStore>(() => loadCarromStats());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isOnboarding || activeTab !== 'stats') return;
     setChessStats(loadChessStats());
     setFlappyStats(loadFlappyStats());
+    setCarromStats(loadCarromStats());
   }, [activeTab, isOnboarding]);
 
   const replayGroups = useMemo(() => {
@@ -615,6 +618,76 @@ export function ProfileModal({
                   <ChevronRight className="w-4 h-4 text-blue-200/70" />
                 </span>
               </button>
+            </div>
+
+            {/* Carrom Tracker (lifetime totals only, no replays) */}
+            <div
+              className="rounded-2xl bg-[#052654] border border-amber-400/50 p-4 flex flex-col gap-3"
+              data-testid="carrom-stats-card"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-display text-lg font-bold text-white">Carrom</div>
+                <div className="text-xs font-bold text-amber-300 tabular-nums" data-testid="stat-carrom-played">
+                  {carromStats.totals.played} Played
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
+                  <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-carrom-ai">
+                    {carromStats.totals.vsAi}
+                  </div>
+                  <div className="text-[11px] font-medium text-blue-200/85">Vs AI</div>
+                </div>
+                <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
+                  <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-carrom-rooms">
+                    {carromStats.totals.online}
+                  </div>
+                  <div className="text-[11px] font-medium text-blue-200/85">Rooms</div>
+                </div>
+                <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
+                  <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-carrom-local">
+                    {carromStats.totals.local}
+                  </div>
+                  <div className="text-[11px] font-medium text-blue-200/85">Local</div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 pt-1 border-t border-white/10 text-center">
+                <div>
+                  <div className="text-sm font-bold text-emerald-300 tabular-nums" data-testid="stat-carrom-wins">
+                    {carromStats.totals.wins}
+                  </div>
+                  <div className="text-[10px] text-blue-200/80">Wins</div>
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-rose-300 tabular-nums" data-testid="stat-carrom-losses">
+                    {carromStats.totals.losses}
+                  </div>
+                  <div className="text-[10px] text-blue-200/80">Losses</div>
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-amber-300 tabular-nums" data-testid="stat-carrom-draws">
+                    {carromStats.totals.draws}
+                  </div>
+                  <div className="text-[10px] text-blue-200/80">Draws</div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/10 text-center">
+                <div className="rounded-lg bg-[#083875]/70 px-2 py-1.5">
+                  <div className="text-sm font-bold text-sky-200 tabular-nums" data-testid="stat-carrom-coins">
+                    {carromStats.totals.coinsPotted}
+                  </div>
+                  <div className="text-[10px] text-blue-200/80">Coins Potted</div>
+                </div>
+                <div className="rounded-lg bg-[#083875]/70 px-2 py-1.5">
+                  <div className="text-sm font-bold text-rose-300 tabular-nums" data-testid="stat-carrom-queens">
+                    {carromStats.totals.queensCovered}
+                  </div>
+                  <div className="text-[10px] text-blue-200/80">Queens Covered</div>
+                </div>
+              </div>
             </div>
           </div>
         )}

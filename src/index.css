@@ -422,6 +422,112 @@
     linear-gradient(145deg, #684026 0%, #482917 50%, #3a2011 100%);
 }
 
+/* Carrom board CSS-driven themes (read dynamically via getComputedStyle in CarromBoard.tsx) */
+[data-carrom-theme="classic"] {
+  --carrom-frame-start: #5a3018;
+  --carrom-frame-mid: #3f200f;
+  --carrom-frame-end: #2d160a;
+  --carrom-frame-bevel: rgba(244, 196, 118, 0.35);
+  --carrom-pin-hi: #fde68a;
+  --carrom-pin-mid: #d97706;
+  --carrom-pin-dark: #78350f;
+  --carrom-surface-center: #f5e2bd;
+  --carrom-surface-mid: #e8cfa0;
+  --carrom-surface-edge: #d3b27b;
+  --carrom-grain-rgb: 116, 70, 32;
+  --carrom-edge-shadow: rgba(30, 14, 4, 0.36);
+  --carrom-vignette: rgba(45, 22, 10, 0.14);
+  --carrom-rail-border: rgba(24, 10, 3, 0.82);
+  --carrom-line-primary: #332218;
+  --carrom-line-accent: #b9382e;
+  --carrom-guide-arrow: rgba(56, 36, 22, 0.58);
+  --carrom-guide-arc: rgba(180, 48, 42, 0.62);
+  --carrom-star-major-dark: #332218;
+  --carrom-star-major-light: #f3ddb1;
+  --carrom-star-minor-dark: #b9382e;
+  --carrom-star-minor-light: #e08d6c;
+  --carrom-center-dot: #c83232;
+  --carrom-baseline-tint: rgba(130, 74, 34, 0.08);
+  --carrom-baseline-guide: rgba(130, 74, 34, 0.28);
+  --carrom-baseline-notch: rgba(51, 34, 24, 0.5);
+  --carrom-baseline-circle-fill: #c83232;
+  --carrom-baseline-circle-ring: #f5e1c0;
+  --carrom-baseline-circle-stroke: #2b1b12;
+  --carrom-pocket-inner: #050404;
+  --carrom-pocket-mid: #140c08;
+  --carrom-pocket-rim: rgba(56, 30, 12, 0.85);
+}
+
+[data-carrom-theme="royal"] {
+  --carrom-frame-start: #1e429f;
+  --carrom-frame-mid: #152b69;
+  --carrom-frame-end: #0c1a42;
+  --carrom-frame-bevel: rgba(251, 191, 36, 0.55);
+  --carrom-pin-hi: #fef08a;
+  --carrom-pin-mid: #eab308;
+  --carrom-pin-dark: #854d0e;
+  --carrom-surface-center: #edf4fc;
+  --carrom-surface-mid: #d7e5f6;
+  --carrom-surface-edge: #b7cde8;
+  --carrom-grain-rgb: 30, 58, 138;
+  --carrom-edge-shadow: rgba(10, 22, 58, 0.38);
+  --carrom-vignette: rgba(15, 35, 90, 0.16);
+  --carrom-rail-border: rgba(217, 154, 24, 0.85);
+  --carrom-line-primary: #1b3668;
+  --carrom-line-accent: #c2840f;
+  --carrom-guide-arrow: rgba(27, 54, 104, 0.62);
+  --carrom-guide-arc: rgba(194, 132, 15, 0.78);
+  --carrom-star-major-dark: #1b3668;
+  --carrom-star-major-light: #f6df96;
+  --carrom-star-minor-dark: #c2840f;
+  --carrom-star-minor-light: #fde68a;
+  --carrom-center-dot: #c83232;
+  --carrom-baseline-tint: rgba(29, 78, 216, 0.08);
+  --carrom-baseline-guide: rgba(194, 132, 15, 0.36);
+  --carrom-baseline-notch: rgba(27, 54, 104, 0.55);
+  --carrom-baseline-circle-fill: #d99b1e;
+  --carrom-baseline-circle-ring: #fff7d6;
+  --carrom-baseline-circle-stroke: #172554;
+  --carrom-pocket-inner: #050a18;
+  --carrom-pocket-mid: #0e1936;
+  --carrom-pocket-rim: rgba(180, 125, 18, 0.78);
+}
+
+[data-carrom-theme="forest"] {
+  --carrom-frame-start: #1e5237;
+  --carrom-frame-mid: #133825;
+  --carrom-frame-end: #0a2216;
+  --carrom-frame-bevel: rgba(240, 216, 152, 0.44);
+  --carrom-pin-hi: #fef3c7;
+  --carrom-pin-mid: #c89a3b;
+  --carrom-pin-dark: #6b4c14;
+  --carrom-surface-center: #e8f1e6;
+  --carrom-surface-mid: #d0e1cc;
+  --carrom-surface-edge: #afc7aa;
+  --carrom-grain-rgb: 22, 68, 42;
+  --carrom-edge-shadow: rgba(8, 28, 17, 0.38);
+  --carrom-vignette: rgba(12, 42, 24, 0.16);
+  --carrom-rail-border: rgba(10, 32, 19, 0.85);
+  --carrom-line-primary: #1a3d2a;
+  --carrom-line-accent: #b4822a;
+  --carrom-guide-arrow: rgba(26, 61, 42, 0.62);
+  --carrom-guide-arc: rgba(180, 130, 42, 0.76);
+  --carrom-star-major-dark: #1a3d2a;
+  --carrom-star-major-light: #f3e4bd;
+  --carrom-star-minor-dark: #b4822a;
+  --carrom-star-minor-light: #e5c682;
+  --carrom-center-dot: #c83232;
+  --carrom-baseline-tint: rgba(22, 68, 42, 0.08);
+  --carrom-baseline-guide: rgba(180, 130, 42, 0.34);
+  --carrom-baseline-notch: rgba(26, 61, 42, 0.55);
+  --carrom-baseline-circle-fill: #c68f2e;
+  --carrom-baseline-circle-ring: #f7ebd0;
+  --carrom-baseline-circle-stroke: #133020;
+  --carrom-pocket-inner: #040b07;
+  --carrom-pocket-mid: #0c1f15;
+  --carrom-pocket-rim: rgba(180, 136, 52, 0.7);
+}
+
 .chess-jump-slide {
   will-change: transform;
   animation: chess-jump-slide var(--jump-dur, 400ms) cubic-bezier(0.25, 0.46, 0.45, 0.94) var(--jump-delay, 0ms) both;

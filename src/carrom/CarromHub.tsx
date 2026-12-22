@@ -13,6 +13,8 @@ import {
   type CarromSideChoice,
   type PlayerSide,
 } from './carromTypes';
+import { CarromThemePicker } from './CarromThemePicker';
+import type { CarromBoardThemeId } from './carromThemes';
 import { generateCarromRoomCode, sanitizeCarromRoomCode } from './onlineProtocol';
 
 type CarromHubTab = CarromGameMode | 'online';
@@ -26,6 +28,8 @@ interface CarromHubProps {
   initialAiDifficulty: CarromAiDifficulty;
   initialSideChoice: CarromSideChoice;
   onlineError?: string | null;
+  themeId?: CarromBoardThemeId;
+  onChangeTheme?: (themeId: CarromBoardThemeId) => void;
   onStartGame: (config: CarromConfig, sideChoice: CarromSideChoice) => void;
   onCreateOnlineRoom?: (params: {
     roomCode: string;
@@ -49,6 +53,8 @@ export function CarromHub({
   initialAiDifficulty,
   initialSideChoice,
   onlineError = null,
+  themeId = 'classic',
+  onChangeTheme,
   onStartGame,
   onCreateOnlineRoom,
   onJoinOnlineRoom,
@@ -568,6 +574,10 @@ export function CarromHub({
                 </button>
               </SlidingPillGroup>
             </div>
+            )}
+
+            {onChangeTheme && (
+              <CarromThemePicker value={themeId} onChange={onChangeTheme} />
             )}
 
             {/* Quick rules note */}

@@ -1,21 +1,27 @@
 import {
   ArrowLeft,
   Crown,
+  Eye,
+  Flag,
   FlipVertical2,
   Home,
   RotateCcw,
   Trophy,
   Volume2,
   VolumeX,
+  WifiOff,
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { PlayerAvatar } from '../components/PlayerAvatar';
 import { ProfileButton } from '../components/ProfileButton';
 import type { UserProfile } from '../profile/profileStore';
 import { carromAudio } from './carromAudio';
 import { chooseCarromAiShot } from './carromAI';
 import { CarromBoard } from './CarromBoard';
+import { CarromChatPanel, CarromChatToggleButton } from './CarromChat';
 import { CarromHub } from './CarromHub';
 import {
+  createStrikerPiece,
   findNearestValidStrikerX,
   getBaselineY,
   launchStriker,
@@ -36,16 +42,48 @@ import {
   type CarromGameMode,
   type CarromGameState,
   type CarromMatchMode,
+  type CarromPiece,
   type CarromSideChoice,
   type CarromTurnPhase,
   type PlayerSide,
   type PocketingAnimation,
 } from './carromTypes';
+import { OnlineCarromLobby } from './OnlineCarromLobby';
+import {
+  CARROM_AVATAR_URL_PREFIX,
+  sanitizeCarromRoomCode,
+  type CarromOnlineRoomSnapshot,
+  type CarromOnlineShotEvent,
+} from './onlineProtocol';
+import { useOnlineCarromRoom } from './useOnlineCarromRoom';
 
 interface CarromGameProps {
   profile: UserProfile | null;
+  initialOnlineRoomCode?: string;
+  initialOnlineMode?: 'create' | 'join';
+  onRoomUnavailable?: (message: string) => void;
   onBackHome: () => void;
   onOpenProfile: () => void;
+}
+
+function clonePiece(p: CarromPiece): CarromPiece {
+  return { ...p };
+}
+
+function cloneGameState(gs: CarromGameState): CarromGameState {
+  return {
+    ...gs,
+    config: { ...gs.config },
+    pieces: gs.pieces.map(clonePiece),
+    pottedThisShot: [...gs.pottedThisShot],
+    pottedCounts: { ...gs.pottedCounts },
+    result: gs.result
+      ? {
+          ...gs.result,
+          scores: { ...gs.result.scores },
+        }
+      : null,
+  };
 }
 
 const MAX_FRAME_DT = 0.05;
@@ -63,6 +101,9 @@ function PlayerStrip({
   isThinking = false,
   hasQueen,
   queenPending,
+  avatarId,
+  avatarUrl,
+  offline = false,
 }: {
   name: string;
   side: PlayerSide;
@@ -72,6 +113,9 @@ function PlayerStrip({
   isThinking?: boolean;
   hasQueen: boolean;
   queenPending: boolean;
+  avatarId?: string;
+  avatarUrl?: string;
+  offline?: boolean;
 }) {
   return (
     <div
@@ -83,8 +127,17 @@ function PlayerStrip({
       }`}
     >
       <div className="flex items-center gap-2 min-w-0">
+        {avatarId || avatarUrl ? (
+          <div className="relative w-7 h-7 rounded-lg overflow-hidden bg-slate-100 border border-white/80 shrink-0">
+            <PlayerAvatar
+              avatarId={(avatarId ?? 'explorer') as UserProfile['avatarId']}
+              imageUrl={avatarUrl?.startsWith(CARROM_AVATAR_URL_PREFIX) ? avatarUrl : undefined}
+              name={name}
+            />
+          </div>
+        ) : null}
         <span
-          className={`w-5 h-5 rounded-full border-2 shrink-0 ${
+          className={`w-4 h-4 rounded-full border-2 shrink-0 ${
             side === 'white'
               ? 'bg-[#f6ecd2] border-amber-800/70'
               : 'bg-[#2a211b] border-amber-200/60'
@@ -92,6 +145,11 @@ function PlayerStrip({
           aria-hidden="true"
         />
         <span className="font-display text-sm font-bold text-white truncate">{name}</span>
+        {offline && (
+          <span className="px-1.5 py-0.5 rounded bg-amber-500/25 border border-amber-300/60 text-[10px] font-bold text-amber-200 shrink-0">
+            Offline
+          </span>
+        )}
         {hasQueen && (
           <span
             title="Queen covered (+3)"
@@ -132,7 +190,14 @@ function PlayerStrip({
   );
 }
 
-export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGameProps) {
+export function CarromGame({
+  profile,
+  initialOnlineRoomCode,
+  initialOnlineMode = 'join',
+  onRoomUnavailable,
+  onBackHome,
+  onOpenProfile,
+}: CarromGameProps) {
   const [screen, setScreen] = useState<'hub' | 'playing'>('hub');
   const [gameMode, setGameMode] = useState<CarromGameMode>('local');
   const [whiteName, setWhiteName] = useState(profile?.name?.trim().slice(0, 18) || 'Player 1');
@@ -142,7 +207,7 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
   const [sideChoice, setSideChoice] = useState<CarromSideChoice>('white');
   const [flipped, setFlipped] = useState(false);
   const [muted, setMuted] = useState(() => carromAudio.isMuted());
-  const [confirmAction, setConfirmAction] = useState<'setup' | 'new_game' | 'home' | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'setup' | 'new_game' | 'home' | 'resign' | 'leave_online' | null>(null);
   const [boardSizePx, setBoardSizePx] = useState(340);
 
   const defaultConfig: CarromConfig = {
@@ -158,6 +223,10 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
   const aiRunTokenRef = useRef(0);
   const aiTimeoutRef = useRef<number | null>(null);
   const aiRafRef = useRef<number | null>(null);
+  const pendingAuthStateRef = useRef<CarromOnlineRoomSnapshot | null>(null);
+  const lastAnimatedShotSeqRef = useRef(0);
+  const onlineGameNumberRef = useRef(0);
+  const autoEnteredOnlineRef = useRef(false);
 
   const [renderVersion, setRenderVersion] = useState(0);
   const [turnPhase, setTurnPhase] = useState<CarromTurnPhase>('aiming');
@@ -195,6 +264,124 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
     setRenderVersion((v) => v + 1);
   }, []);
 
+  const handleOnlineSnapshotSync = useCallback(
+    (snap: CarromOnlineRoomSnapshot) => {
+      if (snap.status === 'waiting') {
+        pendingAuthStateRef.current = null;
+        pocketAnimsRef.current = [];
+        onlineGameNumberRef.current = 0;
+        lastAnimatedShotSeqRef.current = 0;
+        return;
+      }
+
+      const isNewMatch = onlineGameNumberRef.current !== snap.gameNumber;
+      const isForceFinished = snap.status === 'finished' && snap.gameOver?.reason !== 'cleared' && snap.gameOver?.reason !== 'points';
+
+      // Avoid interrupting an active shot rollout unless a new match started or someone resigned/disconnected
+      if (pendingAuthStateRef.current && !isNewMatch && !isForceFinished) {
+        pendingAuthStateRef.current = snap;
+        return;
+      }
+
+      if (isNewMatch) {
+        onlineGameNumberRef.current = snap.gameNumber;
+        lastAnimatedShotSeqRef.current = snap.lastShot?.seq ?? 0;
+        setFlipped(snap.yourSide === 'black');
+      }
+
+      pendingAuthStateRef.current = null;
+      pocketAnimsRef.current = [];
+      gameRef.current = cloneGameState(snap.gameState);
+      setScreen('playing');
+      syncHudFromState();
+    },
+    [syncHudFromState],
+  );
+
+  const handleOnlineShotEvent = useCallback(
+    (shot: CarromOnlineShotEvent, snap: CarromOnlineRoomSnapshot) => {
+      if (lastAnimatedShotSeqRef.current >= shot.seq) {
+        pendingAuthStateRef.current = snap;
+        return;
+      }
+      lastAnimatedShotSeqRef.current = shot.seq;
+      pendingAuthStateRef.current = snap;
+      if (onlineGameNumberRef.current !== snap.gameNumber) {
+        onlineGameNumberRef.current = snap.gameNumber;
+        setFlipped(snap.yourSide === 'black');
+      }
+
+      const striker = createStrikerPiece(shot.strikerX, shot.shooterSide);
+      const launched = launchStriker(
+        striker,
+        Math.cos(shot.angleRad),
+        Math.sin(shot.angleRad),
+        shot.power,
+      );
+      if (!launched) {
+        pendingAuthStateRef.current = null;
+        gameRef.current = cloneGameState(snap.gameState);
+        setScreen('playing');
+        syncHudFromState();
+        return;
+      }
+
+      const nextState = cloneGameState(snap.gameState);
+      nextState.pieces = [...shot.prePieces.map(clonePiece), striker];
+      nextState.currentTurn = shot.shooterSide;
+      nextState.strikerX = shot.strikerX;
+      nextState.turnPhase = 'moving';
+      nextState.pottedThisShot = [];
+      nextState.statusMessage = null;
+      nextState.result = null;
+      gameRef.current = nextState;
+      pocketAnimsRef.current = [];
+      setScreen('playing');
+      carromAudio.playCoinHit(Math.min(1, 0.35 + shot.power * 0.65));
+      syncHudFromState();
+    },
+    [syncHudFromState],
+  );
+
+  const handleOnlineFatalExit = useCallback(
+    (message: string) => {
+      pendingAuthStateRef.current = null;
+      setScreen('hub');
+      if (onRoomUnavailable) {
+        onRoomUnavailable(message);
+      } else {
+        onBackHome();
+      }
+    },
+    [onBackHome, onRoomUnavailable],
+  );
+
+  const online = useOnlineCarromRoom({
+    profile,
+    onShotEvent: handleOnlineShotEvent,
+    onSnapshotSync: handleOnlineSnapshotSync,
+    onFatalExit: handleOnlineFatalExit,
+  });
+
+  const isOnlineSession = Boolean(online.activeRoom);
+  const isOnlineSpectator = Boolean(
+    online.snapshot && (online.snapshot.yourRole === 'spectator' || online.snapshot.yourSide === null),
+  );
+
+  // Auto-join invite link (/carrom?room=CODE) passed from App.tsx
+  useEffect(() => {
+    if (autoEnteredOnlineRef.current) return;
+    const clean = sanitizeCarromRoomCode(initialOnlineRoomCode);
+    if (!clean) return;
+    autoEnteredOnlineRef.current = true;
+    online.enterRoom({
+      roomCode: clean,
+      mode: initialOnlineMode,
+      matchMode,
+      playerName: profile?.name?.trim().slice(0, 18) || 'Player',
+    });
+  }, [initialOnlineMode, initialOnlineRoomCode, matchMode, online, profile]);
+
   const startMatch = useCallback(
     (config: CarromConfig, chosenSide: CarromSideChoice) => {
       cancelPendingAi();
@@ -215,7 +402,6 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
       }
       gameRef.current = createNewCarromGame(config);
       pocketAnimsRef.current = [];
-      // Orient the board so the human player shoots from the bottom against the computer
       setFlipped(mode === 'computer' && config.aiSide === 'white');
       setConfirmAction(null);
       setScreen('playing');
@@ -241,6 +427,10 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
   const handleSlideStriker = useCallback((targetX: number) => {
     const g = gameRef.current;
     if (g.turnPhase !== 'aiming') return;
+    if (isOnlineSession) {
+      const snap = online.snapshot;
+      if (!snap || snap.status !== 'playing' || snap.yourSide !== g.currentTurn) return;
+    }
     const by = getBaselineY(g.currentTurn);
     const validX = findNearestValidStrikerX(g.pieces, targetX, by);
     g.strikerX = validX;
@@ -252,13 +442,22 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
       striker.vy = 0;
     }
     setRenderVersion((v) => v + 1);
-  }, []);
+  }, [isOnlineSession, online.snapshot]);
 
   const handleShoot = useCallback(
     (dirX: number, dirY: number, power: number) => {
       carromAudio.unlock();
       const g = gameRef.current;
       if (g.turnPhase !== 'aiming') return;
+
+      if (isOnlineSession) {
+        const snap = online.snapshot;
+        if (!snap || snap.status !== 'playing' || snap.yourSide !== g.currentTurn) return;
+        const angleRad = Math.atan2(dirY, dirX);
+        online.sendShoot(g.strikerX, angleRad, power);
+        return;
+      }
+
       const striker = g.pieces.find((p) => p.kind === 'striker');
       if (!striker) return;
       if (launchStriker(striker, dirX, dirY, power)) {
@@ -270,7 +469,7 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
         syncHudFromState();
       }
     },
-    [syncHudFromState],
+    [isOnlineSession, online, syncHudFromState],
   );
 
   // Measure available board space so 360x740 mobile shows maximum board + both cards with zero scroll
@@ -293,7 +492,7 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
       ro.disconnect();
       window.removeEventListener('orientationchange', update);
     };
-  }, [screen]);
+  }, [screen, online.chatOpen]);
 
   // Fixed-timestep 60 Hz physics loop while moving or playing pocket animations
   useEffect(() => {
@@ -350,14 +549,34 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
           }
 
           if (settled) {
-            const summary = resolveShotOutcome(g, g.pottedThisShot);
-            if (summary.foul) {
-              carromAudio.playFoul();
-            } else if (summary.queenCoveredBy || summary.queenPotted) {
-              carromAudio.playQueen();
-            }
-            if (g.result !== null) {
-              carromAudio.playWin();
+            if (pendingAuthStateRef.current) {
+              const authSnap = pendingAuthStateRef.current;
+              pendingAuthStateRef.current = null;
+              const prevQueenOwner = gameRef.current.queenOwner;
+              const prevQueenPending = gameRef.current.queenPendingFor;
+              gameRef.current = cloneGameState(authSnap.gameState);
+              const nextG = gameRef.current;
+              if (nextG.statusTone === 'foul') {
+                carromAudio.playFoul();
+              } else if (
+                (nextG.queenOwner && nextG.queenOwner !== prevQueenOwner) ||
+                (nextG.queenPendingFor && nextG.queenPendingFor !== prevQueenPending)
+              ) {
+                carromAudio.playQueen();
+              }
+              if (nextG.result !== null) {
+                carromAudio.playWin();
+              }
+            } else {
+              const summary = resolveShotOutcome(g, g.pottedThisShot);
+              if (summary.foul) {
+                carromAudio.playFoul();
+              } else if (summary.queenCoveredBy || summary.queenPotted) {
+                carromAudio.playQueen();
+              }
+              if (g.result !== null) {
+                carromAudio.playWin();
+              }
             }
             syncHudFromState();
             accumulator = 0;
@@ -385,7 +604,7 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
 
   // Animated AI turn choreography: compute off-frame -> smooth slide -> aim preview -> fire
   useEffect(() => {
-    if (screen !== 'playing' || turnPhase !== 'aiming') return;
+    if (isOnlineSession || screen !== 'playing' || turnPhase !== 'aiming') return;
     const g = gameRef.current;
     const isAi =
       g.config.gameMode === 'computer' &&
@@ -471,28 +690,105 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
     return () => {
       cancelPendingAi();
     };
-  }, [cancelPendingAi, currentTurn, handleShoot, screen, shotCount, turnPhase]);
+  }, [cancelPendingAi, currentTurn, handleShoot, isOnlineSession, screen, shotCount, turnPhase]);
 
   // Cancel any pending AI timers on unmount
   useEffect(() => cancelPendingAi, [cancelPendingAi]);
 
+  // Fatal online room error popup (auto-redirects home after 2.5s)
+  const fatalOverlay = online.fatalNotice ? (
+    <div className="ui-modal-backdrop fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-[2px] flex items-center justify-center p-4">
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        data-testid="carrom-room-fatal-modal"
+        className="ui-modal-card player-card-frame w-full max-w-[340px] rounded-2xl p-5 text-center flex flex-col items-center gap-3"
+      >
+        <div className="w-12 h-12 rounded-2xl bg-rose-500/20 border border-rose-300/60 flex items-center justify-center">
+          <WifiOff className="w-6 h-6 text-rose-300" />
+        </div>
+        <div className="font-display text-lg font-bold text-white">{online.fatalNotice}</div>
+        <p className="text-xs text-blue-100/75">Taking you back to Home…</p>
+      </div>
+    </div>
+  ) : null;
+
+  // Online Waiting Lobby
+  if (
+    isOnlineSession &&
+    online.activeRoom &&
+    (!online.snapshot || online.snapshot.status === 'waiting')
+  ) {
+    return (
+      <>
+        <OnlineCarromLobby
+          roomCode={online.activeRoom.roomCode}
+          matchMode={online.activeRoom.matchMode}
+          snapshot={online.snapshot}
+          profile={profile}
+          connectionStatus={online.connectionStatus}
+          errorMessage={online.errorMessage}
+          activeNotice={online.activeNotice}
+          chatOpen={online.chatOpen}
+          messages={online.messages}
+          unreadChat={online.unreadChat}
+          onToggleChat={() => online.setChatOpen((o) => !o)}
+          onSendChat={online.sendChat}
+          onChangeMatchMode={online.sendSetMode}
+          onStartMatch={online.sendStartGame}
+          onSwapSpectator={online.sendSwapSpectator}
+          onLeaveRoom={() => {
+            online.leaveRoom();
+            setScreen('hub');
+          }}
+        />
+        {fatalOverlay}
+      </>
+    );
+  }
+
   if (screen === 'hub') {
     return (
-      <CarromHub
-        profile={profile}
-        initialGameMode={gameMode}
-        initialWhiteName={whiteName}
-        initialBlackName={blackName}
-        initialMode={matchMode}
-        initialAiDifficulty={aiDifficulty}
-        initialSideChoice={sideChoice}
-        onStartGame={startMatch}
-        onBackHome={() => {
-          cancelPendingAi();
-          onBackHome();
-        }}
-        onOpenProfile={onOpenProfile}
-      />
+      <>
+        <CarromHub
+          profile={profile}
+          initialGameMode={gameMode}
+          initialWhiteName={whiteName}
+          initialBlackName={blackName}
+          initialMode={matchMode}
+          initialAiDifficulty={aiDifficulty}
+          initialSideChoice={sideChoice}
+          onlineError={online.errorMessage}
+          onStartGame={startMatch}
+          onCreateOnlineRoom={({ roomCode, matchMode: nextMode, playerName }) => {
+            cancelPendingAi();
+            setMatchMode(nextMode);
+            setWhiteName(playerName);
+            online.enterRoom({
+              roomCode,
+              mode: 'create',
+              matchMode: nextMode,
+              playerName,
+            });
+          }}
+          onJoinOnlineRoom={({ roomCode, playerName }) => {
+            cancelPendingAi();
+            setWhiteName(playerName);
+            online.enterRoom({
+              roomCode,
+              mode: 'join',
+              matchMode,
+              playerName,
+            });
+          }}
+          onBackHome={() => {
+            cancelPendingAi();
+            onBackHome();
+          }}
+          onOpenProfile={onOpenProfile}
+        />
+        {fatalOverlay}
+      </>
     );
   }
 
@@ -503,12 +799,40 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
   const topSide: PlayerSide = flipped ? 'white' : 'black';
   const bottomSide: PlayerSide = flipped ? 'black' : 'white';
   const isAiTurnActive =
+    !isOnlineSession &&
     g.config.gameMode === 'computer' &&
     g.config.aiSide === currentTurn &&
     turnPhase !== 'gameover';
+  const isBoardInputDisabled = isOnlineSession
+    ? isOnlineSpectator ||
+      !online.snapshot ||
+      online.snapshot.status !== 'playing' ||
+      online.snapshot.yourSide !== currentTurn ||
+      turnPhase !== 'aiming'
+    : isAiTurnActive;
   const hasProgress = g.shotCount > 0 && turnPhase !== 'gameover';
+  const topSeat = isOnlineSession ? online.snapshot?.seats[topSide] : null;
+  const bottomSeat = isOnlineSession ? online.snapshot?.seats[bottomSide] : null;
+  const onlineGameOver = isOnlineSession ? online.snapshot?.gameOver : null;
+  const rematchAccepted = online.snapshot?.rematchAccepted ?? [];
+  const iAcceptedRematch = Boolean(
+    online.snapshot?.yourSide && rematchAccepted.includes(online.snapshot.yourSide),
+  );
 
-  const requestExit = (action: 'setup' | 'new_game' | 'home') => {
+  const requestExit = (action: 'setup' | 'new_game' | 'home' | 'resign' | 'leave_online') => {
+    if (action === 'leave_online') {
+      if (isOnlineSpectator || turnPhase === 'gameover') {
+        online.leaveRoom();
+        setScreen('hub');
+        return;
+      }
+      setConfirmAction('leave_online');
+      return;
+    }
+    if (action === 'resign') {
+      setConfirmAction('resign');
+      return;
+    }
     if (hasProgress) {
       setConfirmAction(action);
       return;
@@ -527,7 +851,12 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
   const executeConfirm = () => {
     const action = confirmAction;
     setConfirmAction(null);
-    if (action === 'setup') {
+    if (action === 'leave_online') {
+      online.leaveRoom();
+      setScreen('hub');
+    } else if (action === 'resign') {
+      online.sendResign();
+    } else if (action === 'setup') {
       cancelPendingAi();
       setScreen('hub');
     } else if (action === 'home') {
@@ -554,15 +883,27 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
     >
       {/* Compact Header Bar */}
       <header className="w-full max-w-[540px] flex items-center justify-between gap-1.5 shrink-0">
-        <button
-          type="button"
-          data-testid="carrom-back-setup-btn"
-          onClick={() => requestExit('setup')}
-          className="h-9 px-2.5 sm:px-3 rounded-full bg-[#083875]/92 hover:bg-[#0b4ca0] border border-amber-400/80 text-white font-display text-xs font-semibold flex items-center gap-1 shadow-md transition-colors cursor-pointer shrink-0"
-        >
-          <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-          <span>Setup</span>
-        </button>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            data-testid={isOnlineSession ? 'carrom-online-leave-game' : 'carrom-back-setup-btn'}
+            onClick={() => requestExit(isOnlineSession ? 'leave_online' : 'setup')}
+            className="h-9 px-2.5 sm:px-3 rounded-full bg-[#083875]/92 hover:bg-[#0b4ca0] border border-amber-400/80 text-white font-display text-xs font-semibold flex items-center gap-1 shadow-md transition-colors cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+            <span>{isOnlineSession ? 'Leave' : 'Setup'}</span>
+          </button>
+
+          {isOnlineSession && isOnlineSpectator && (
+            <span
+              data-testid="carrom-spectator-badge"
+              className="h-7 px-2 rounded-full bg-sky-400/20 border border-sky-300/50 text-[11px] font-bold text-sky-200 inline-flex items-center gap-1 shrink-0"
+            >
+              <Eye className="w-3 h-3" />
+              <span className="hidden sm:inline">Spectating</span>
+            </span>
+          )}
+        </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
           <button
@@ -591,16 +932,38 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
             {muted ? <VolumeX className="w-4 h-4 text-amber-300" /> : <Volume2 className="w-4 h-4" />}
           </button>
 
-          <button
-            type="button"
-            data-testid="carrom-new-game-btn"
-            title="New game"
-            aria-label="New game"
-            onClick={() => requestExit('new_game')}
-            className="h-9 w-9 rounded-full bg-[#083875]/92 hover:bg-[#0b4ca0] border border-white/25 text-white flex items-center justify-center shadow-md transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-4 h-4" />
-          </button>
+          {isOnlineSession ? (
+            <>
+              <CarromChatToggleButton
+                open={online.chatOpen}
+                unreadCount={online.unreadChat}
+                onClick={() => online.setChatOpen((o) => !o)}
+              />
+              {!isOnlineSpectator && turnPhase !== 'gameover' && (
+                <button
+                  type="button"
+                  data-testid="carrom-resign-btn"
+                  title="Resign match"
+                  aria-label="Resign match"
+                  onClick={() => requestExit('resign')}
+                  className="h-9 w-9 rounded-full bg-rose-950/85 hover:bg-rose-900 border border-rose-400/50 text-rose-200 flex items-center justify-center shadow-md transition-colors cursor-pointer"
+                >
+                  <Flag className="w-4 h-4" />
+                </button>
+              )}
+            </>
+          ) : (
+            <button
+              type="button"
+              data-testid="carrom-new-game-btn"
+              title="New game"
+              aria-label="New game"
+              onClick={() => requestExit('new_game')}
+              className="h-9 w-9 rounded-full bg-[#083875]/92 hover:bg-[#0b4ca0] border border-white/25 text-white flex items-center justify-center shadow-md transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+          )}
 
           {profile && (
             <div className="hidden sm:block max-w-[160px] [&>button]:max-w-full [&>button]:h-9 [&>button]:pl-1 [&>button]:pr-2.5">
@@ -609,6 +972,17 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
           )}
         </div>
       </header>
+
+      {/* Reconnecting Banner */}
+      {isOnlineSession && online.connectionStatus === 'reconnecting' && (
+        <div
+          role="status"
+          className="w-full max-w-[540px] rounded-xl bg-amber-500/20 border border-amber-300/60 px-3 py-1 text-center text-[11px] font-semibold text-amber-100 flex items-center justify-center gap-1.5 shrink-0"
+        >
+          <WifiOff className="w-3.5 h-3.5 text-amber-300" />
+          <span>Reconnecting…</span>
+        </div>
+      )}
 
       {/* Top Player Card */}
       <PlayerStrip
@@ -620,6 +994,9 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
         isThinking={aiBusy && currentTurn === topSide && isAiTurnActive}
         hasQueen={g.queenOwner === topSide}
         queenPending={g.queenPendingFor === topSide}
+        avatarId={topSeat?.avatarId}
+        avatarUrl={topSeat?.avatarUrl}
+        offline={Boolean(topSeat && !topSeat.connected)}
       />
 
       {/* Centered Canvas Stage */}
@@ -635,7 +1012,7 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
           flipped={flipped}
           sizePx={boardSizePx}
           renderVersion={renderVersion}
-          isInputDisabled={isAiTurnActive}
+          isInputDisabled={isBoardInputDisabled}
           aiAimPreview={aiAimPreview}
           onSlideStriker={handleSlideStriker}
           onShoot={handleShoot}
@@ -651,13 +1028,16 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
           </div>
         )}
 
-        {!statusMessage && g.shotCount === 0 && turnPhase === 'aiming' && !isAiTurnActive && (
-          <div
-            className="pointer-events-none absolute bottom-2 inset-x-3 mx-auto w-fit max-w-[92%] px-3 py-1 rounded-full bg-[#052654]/88 border border-white/20 text-[11px] font-medium text-blue-100 text-center shadow-md"
-          >
-            Swipe striker sideways to slide · Pull back to shoot
-          </div>
-        )}
+        {!statusMessage &&
+          g.shotCount === 0 &&
+          turnPhase === 'aiming' &&
+          !isBoardInputDisabled && (
+            <div
+              className="pointer-events-none absolute bottom-2 inset-x-3 mx-auto w-fit max-w-[92%] px-3 py-1 rounded-full bg-[#052654]/88 border border-white/20 text-[11px] font-medium text-blue-100 text-center shadow-md"
+            >
+              Swipe striker sideways to slide · Pull back to shoot
+            </div>
+          )}
       </main>
 
       {/* Bottom Player Card */}
@@ -670,7 +1050,35 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
         isThinking={aiBusy && currentTurn === bottomSide && isAiTurnActive}
         hasQueen={g.queenOwner === bottomSide}
         queenPending={g.queenPendingFor === bottomSide}
+        avatarId={bottomSeat?.avatarId}
+        avatarUrl={bottomSeat?.avatarUrl}
+        offline={Boolean(bottomSeat && !bottomSeat.connected)}
       />
+
+      {/* Docked Online Chat Panel */}
+      {isOnlineSession && online.chatOpen && (
+        <div className="w-full max-w-[540px] shrink-0">
+          <CarromChatPanel
+            open={online.chatOpen}
+            onClose={() => online.setChatOpen(false)}
+            messages={online.messages}
+            onSend={online.sendChat}
+          />
+        </div>
+      )}
+
+      {/* Non-blocking fixed bottom notice toast */}
+      {isOnlineSession && online.activeNotice && (
+        <div
+          key={online.activeNotice.id}
+          data-testid="carrom-game-notice"
+          role="status"
+          aria-live="polite"
+          className="ui-toast-enter pointer-events-none fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-max max-w-[calc(100vw-24px)] rounded-xl bg-[#052654]/95 border border-sky-300/70 px-3.5 py-2 text-center text-xs font-semibold text-sky-100 shadow-lg backdrop-blur-sm"
+        >
+          {online.activeNotice.text}
+        </div>
+      )}
 
       {/* Mid-game Confirm Modal */}
       {confirmAction && (
@@ -685,10 +1093,20 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
             onClick={(e) => e.stopPropagation()}
           >
             <div className="font-display text-lg font-bold text-white">
-              {confirmAction === 'new_game' ? 'Restart this match?' : 'Leave current match?'}
+              {confirmAction === 'new_game'
+                ? 'Restart this match?'
+                : confirmAction === 'resign'
+                  ? 'Resign this match?'
+                  : confirmAction === 'leave_online'
+                    ? 'Leave this room?'
+                    : 'Leave current match?'}
             </div>
             <p className="text-xs text-blue-100/80 leading-relaxed">
-              Your current board progress will be lost.
+              {confirmAction === 'resign'
+                ? 'Your opponent will win this match.'
+                : confirmAction === 'leave_online'
+                  ? 'Your seat is held for 90 seconds if you want to reconnect.'
+                  : 'Your current board progress will be lost.'}
             </p>
             <div className="grid grid-cols-2 gap-2.5">
               <button
@@ -702,9 +1120,17 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
                 type="button"
                 data-testid="carrom-confirm-btn"
                 onClick={executeConfirm}
-                className="h-10 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display text-sm font-bold cursor-pointer"
+                className={`h-10 rounded-xl font-display text-sm font-bold cursor-pointer ${
+                  confirmAction === 'resign'
+                    ? 'bg-rose-500 hover:bg-rose-400 text-white'
+                    : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                }`}
               >
-                {confirmAction === 'new_game' ? 'Restart' : 'Leave'}
+                {confirmAction === 'new_game'
+                  ? 'Restart'
+                  : confirmAction === 'resign'
+                    ? 'Resign'
+                    : 'Leave'}
               </button>
             </div>
           </div>
@@ -712,7 +1138,7 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
       )}
 
       {/* Game Over Result Modal */}
-      {turnPhase === 'gameover' && g.result && (
+      {turnPhase === 'gameover' && (g.result || onlineGameOver) && (
         <div className="ui-modal-backdrop fixed inset-0 z-50 bg-slate-950/78 backdrop-blur-[2px] flex items-center justify-center p-4">
           <div
             role="dialog"
@@ -726,65 +1152,123 @@ export function CarromGame({ profile, onBackHome, onOpenProfile }: CarromGamePro
 
             <div>
               <h2 className="font-display text-2xl font-bold text-white">
-                {g.result.winner === 'draw'
+                {(onlineGameOver?.winner ?? g.result?.winner) === 'draw'
                   ? 'It’s a Draw!'
-                  : `${g.result.winner === 'white' ? g.config.whiteName : g.config.blackName} Wins!`}
+                  : `${(onlineGameOver?.winner ?? g.result?.winner) === 'white' ? g.config.whiteName : g.config.blackName} Wins!`}
               </h2>
-              <p className="text-xs text-blue-100/85 mt-1">{g.result.reason}</p>
+              <p className="text-xs text-blue-100/85 mt-1">
+                {onlineGameOver?.subtitle ?? g.result?.reason}
+              </p>
             </div>
 
-            <div className="w-full rounded-2xl bg-[#052654] border border-white/15 divide-y divide-white/10 text-xs tabular-nums">
-              <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 font-semibold text-white min-w-0">
-                  <span className="w-3 h-3 rounded-full bg-[#f6ecd2] border border-amber-800/60 shrink-0" />
-                  <span className="truncate">{g.config.whiteName}</span>
-                </span>
-                <span className="text-amber-300 font-bold shrink-0">
-                  {g.result.scores.whiteCoins} + {g.result.scores.whiteQueenBonus} = {g.result.scores.whiteTotal}
-                </span>
+            {g.result && onlineGameOver?.reason !== 'resign' && onlineGameOver?.reason !== 'disconnect' && (
+              <div className="w-full rounded-2xl bg-[#052654] border border-white/15 divide-y divide-white/10 text-xs tabular-nums">
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 font-semibold text-white min-w-0">
+                    <span className="w-3 h-3 rounded-full bg-[#f6ecd2] border border-amber-800/60 shrink-0" />
+                    <span className="truncate">{g.config.whiteName}</span>
+                  </span>
+                  <span className="text-amber-300 font-bold shrink-0">
+                    {g.result.scores.whiteCoins} + {g.result.scores.whiteQueenBonus} = {g.result.scores.whiteTotal}
+                  </span>
+                </div>
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 font-semibold text-white min-w-0">
+                    <span className="w-3 h-3 rounded-full bg-[#2a211b] border border-amber-200/50 shrink-0" />
+                    <span className="truncate">{g.config.blackName}</span>
+                  </span>
+                  <span className="text-amber-300 font-bold shrink-0">
+                    {g.result.scores.blackCoins} + {g.result.scores.blackQueenBonus} = {g.result.scores.blackTotal}
+                  </span>
+                </div>
               </div>
-              <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 font-semibold text-white min-w-0">
-                  <span className="w-3 h-3 rounded-full bg-[#2a211b] border border-amber-200/50 shrink-0" />
-                  <span className="truncate">{g.config.blackName}</span>
-                </span>
-                <span className="text-amber-300 font-bold shrink-0">
-                  {g.result.scores.blackCoins} + {g.result.scores.blackQueenBonus} = {g.result.scores.blackTotal}
-                </span>
-              </div>
-            </div>
+            )}
 
             <div className="w-full flex flex-col gap-2">
-              <button
-                type="button"
-                data-testid="carrom-rematch-btn"
-                onClick={handleRestartMatch}
-                className="w-full h-11 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-slate-950 font-display font-bold text-base flex items-center justify-center gap-2 border border-emerald-200/80 cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>Rematch</span>
-              </button>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setScreen('hub')}
-                  className="h-10 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/20 text-white text-xs font-semibold cursor-pointer"
-                >
-                  Setup
-                </button>
-                <button
-                  type="button"
-                  onClick={onBackHome}
-                  className="h-10 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/20 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Home className="w-3.5 h-3.5" />
-                  <span>Home</span>
-                </button>
-              </div>
+              {isOnlineSession ? (
+                <>
+                  {!isOnlineSpectator && (
+                    <button
+                      type="button"
+                      data-testid="carrom-rematch-btn"
+                      disabled={iAcceptedRematch}
+                      onClick={() => online.sendRematch()}
+                      className={`w-full h-11 rounded-xl font-display font-bold text-base flex items-center justify-center gap-2 border transition-colors ${
+                        iAcceptedRematch
+                          ? 'bg-slate-600/60 border-white/15 text-blue-100/80 cursor-default'
+                          : 'bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-slate-950 border-emerald-200/80 cursor-pointer'
+                      }`}
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      <span>
+                        {iAcceptedRematch
+                          ? `Waiting for rematch (${rematchAccepted.length}/2)…`
+                          : rematchAccepted.length > 0
+                            ? `Accept Rematch (${rematchAccepted.length}/2)`
+                            : 'Rematch'}
+                      </span>
+                    </button>
+                  )}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        online.leaveRoom();
+                        setScreen('hub');
+                      }}
+                      className="h-10 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/20 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Leave Room
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        online.leaveRoom();
+                        onBackHome();
+                      }}
+                      className="h-10 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/20 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Home className="w-3.5 h-3.5" />
+                      <span>Home</span>
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    data-testid="carrom-rematch-btn"
+                    onClick={handleRestartMatch}
+                    className="w-full h-11 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-slate-950 font-display font-bold text-base flex items-center justify-center gap-2 border border-emerald-200/80 cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    <span>Rematch</span>
+                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setScreen('hub')}
+                      className="h-10 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/20 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Setup
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onBackHome}
+                      className="h-10 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/20 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Home className="w-3.5 h-3.5" />
+                      <span>Home</span>
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>
       )}
+
+      {fatalOverlay}
     </div>
   );
 }

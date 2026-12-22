@@ -9,6 +9,12 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
 import { CarromGame } from './carrom/CarromGame';
+import {
+  getCarromRoomCodeFromUrl,
+  hasSavedCarromSeatToken,
+  probeCarromRoom,
+  sanitizeCarromRoomCode,
+} from './carrom/onlineProtocol';
 import { ChessGame } from './chess/ChessGame';
 import type { SavedChessGame } from './chess/chessStats';
 import {
@@ -107,6 +113,7 @@ function getQueryDefaults(): {
   autostart: boolean;
   roomFromUrl: string;
   chessGameFromUrl: string;
+  carromRoomFromUrl: string;
   playersFromUrl: 2 | 3 | 4 | null;
 } {
   if (typeof window === 'undefined') {
@@ -115,21 +122,25 @@ function getQueryDefaults(): {
       autostart: false,
       roomFromUrl: '',
       chessGameFromUrl: '',
+      carromRoomFromUrl: '',
       playersFromUrl: null,
     };
   }
   const params = new URLSearchParams(window.location.search);
   const autostart = params.get('autostart') === '1';
-  const roomFromUrl = sanitizeRoomCode(params.get('room') ?? '');
+  const rawRoute = normalizeRoute(window.location.pathname);
+  const carromRoomFromUrl =
+    rawRoute === '/carrom' ? sanitizeCarromRoomCode(params.get('room') ?? params.get('game') ?? '') : '';
+  const roomFromUrl = rawRoute === '/carrom' ? '' : sanitizeRoomCode(params.get('room') ?? '');
   const chessGameFromUrl = sanitizeChessRoomCode(params.get('game') ?? '');
   const rawPlayers = params.get('players');
   const playersFromUrl = rawPlayers ? clampPlayerCount(rawPlayers) : null;
-  let route = normalizeRoute(window.location.pathname);
+  let route = rawRoute;
   // Keep direct ?room= or ?autostart= links working cleanly on /ludo
   if (route === '/' && (roomFromUrl || autostart)) {
     route = '/ludo';
   }
-  return { route, autostart, roomFromUrl, chessGameFromUrl, playersFromUrl };
+  return { route, autostart, roomFromUrl, chessGameFromUrl, carromRoomFromUrl, playersFromUrl };
 }
 
 function makeRoomMember(peerId: string, profile: UserProfile, displayName?: string): Omit<RoomMember, 'isHost' | 'joinedAt'> {
@@ -173,7 +184,7 @@ export default function App() {
   const queryDefaults = useMemo(() => getQueryDefaults(), []);
   const savedSession = useMemo(() => loadRoomSession(), []);
   const autoRejoinRoomCode = useMemo(() => {
-    if (queryDefaults.route === '/chess') return '';
+    if (queryDefaults.route === '/chess' || queryDefaults.route === '/carrom') return '';
     if (queryDefaults.roomFromUrl) return queryDefaults.roomFromUrl;
     return isSessionFresh(savedSession) ? savedSession!.roomCode : '';
   }, [queryDefaults.roomFromUrl, queryDefaults.route, savedSession]);
@@ -185,13 +196,26 @@ export default function App() {
   const [savedChessReview, setSavedChessReview] = useState<SavedChessGame | null>(null);
   const [savedFlappyReplay, setSavedFlappyReplay] = useState<SavedFlappyRun | null>(null);
   const [pendingInviteRoom, setPendingInviteRoom] = useState<string | null>(() =>
-    !loadProfile() && queryDefaults.roomFromUrl && queryDefaults.route !== '/chess'
+    !loadProfile() &&
+    queryDefaults.roomFromUrl &&
+    queryDefaults.route !== '/chess' &&
+    queryDefaults.route !== '/carrom'
       ? queryDefaults.roomFromUrl
       : null,
   );
   const [pendingChessInvite, setPendingChessInvite] = useState<string | null>(() =>
     !loadProfile() && queryDefaults.route === '/chess' && queryDefaults.chessGameFromUrl
       ? queryDefaults.chessGameFromUrl
+      : null,
+  );
+  const [pendingCarromInvite, setPendingCarromInvite] = useState<string | null>(() =>
+    !loadProfile() && queryDefaults.route === '/carrom' && queryDefaults.carromRoomFromUrl
+      ? queryDefaults.carromRoomFromUrl
+      : null,
+  );
+  const [activeCarromInvite, setActiveCarromInvite] = useState<string | null>(() =>
+    loadProfile() && queryDefaults.route === '/carrom' && queryDefaults.carromRoomFromUrl
+      ? queryDefaults.carromRoomFromUrl
       : null,
   );
   const [checkingRoom, setCheckingRoom] = useState<boolean>(false);
@@ -1460,6 +1484,40 @@ export default function App() {
         return;
       }
 
+      if (pendingCarromInvite) {
+        const invitedCode = pendingCarromInvite;
+        setPendingCarromInvite(null);
+        setCheckingRoom(true);
+        const result = await probeCarromRoom(invitedCode, 2500);
+        setCheckingRoom(false);
+
+        if (!result.exists) {
+          redirectToHomeWithNotice(
+            result.unreachable
+              ? 'Could not reach the carrom server. Taking you to the home page…'
+              : `Room ${invitedCode} doesn't exist anymore. Taking you to the home page…`,
+            false,
+          );
+          return;
+        }
+        if (!result.canJoin && !hasSavedCarromSeatToken(invitedCode)) {
+          redirectToHomeWithNotice(
+            result.full || result.status === 'waiting' || result.status === 'playing' || result.status === 'finished'
+              ? `Room ${invitedCode} is full. Taking you to the home page…`
+              : `Room ${invitedCode} doesn't exist anymore. Taking you to the home page…`,
+            false,
+          );
+          return;
+        }
+
+        setActiveCarromInvite(invitedCode);
+        setRoute('/carrom');
+        if (typeof window !== 'undefined') {
+          window.history.replaceState(null, '', `/carrom?room=${encodeURIComponent(invitedCode)}`);
+        }
+        return;
+      }
+
       if (pendingInviteRoom) {
         const invitedCode = pendingInviteRoom;
         setPendingInviteRoom(null);
@@ -1469,6 +1527,7 @@ export default function App() {
     },
     [
       joinExistingRoom,
+      pendingCarromInvite,
       pendingChessInvite,
       pendingInviteRoom,
       queryDefaults.playersFromUrl,
@@ -1632,7 +1691,7 @@ export default function App() {
         <ProfileModal
           mode="onboarding"
           profile={null}
-          pendingRoomCode={pendingInviteRoom ?? pendingChessInvite}
+          pendingRoomCode={pendingInviteRoom ?? pendingChessInvite ?? pendingCarromInvite}
           onSave={handleSaveOnboardingProfile}
         />
       </div>
@@ -1717,11 +1776,21 @@ export default function App() {
   }
 
   if (route === '/carrom') {
+    const inviteCode = activeCarromInvite ?? getCarromRoomCodeFromUrl();
     return (
       <>
         <CarromGame
           profile={profile}
-          onBackHome={() => navigateTo('/')}
+          initialOnlineRoomCode={inviteCode || undefined}
+          initialOnlineMode="join"
+          onRoomUnavailable={(message) => {
+            setActiveCarromInvite(null);
+            redirectToHomeWithNotice(message, false);
+          }}
+          onBackHome={() => {
+            setActiveCarromInvite(null);
+            navigateTo('/');
+          }}
           onOpenProfile={() => setProfileMenuOpen(true)}
         />
         {profileMenuOpen && (

@@ -1,0 +1,19 @@
+{
+  "name": "playpal-carrom-rooms",
+  "main": "carrom-worker.ts",
+  "compatibility_date": "2025-05-01",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "CARROM_ROOMS",
+        "class_name": "CarromRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["CarromRoom"]
+    }
+  ]
+}

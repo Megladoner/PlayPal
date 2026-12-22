@@ -1,0 +1,278 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { UserProfile } from '../profile/profileStore';
+import {
+  CarromRoomClient,
+  type CarromConnectionStatus,
+} from './carromRoomClient';
+import type { CarromMatchMode } from './carromTypes';
+import {
+  CARROM_AVATAR_URL_PREFIX,
+  clearLastOnlineCarromRoom,
+  getOrCreateCarromSeatToken,
+  sanitizeCarromRoomCode,
+  saveLastOnlineCarromRoom,
+  type CarromOnlineChatMessage,
+  type CarromOnlineRoomNotice,
+  type CarromOnlineRoomSnapshot,
+  type CarromOnlineShotEvent,
+} from './onlineProtocol';
+
+export interface ActiveOnlineRoomConfig {
+  roomCode: string;
+  mode: 'create' | 'join';
+  matchMode: CarromMatchMode;
+  playerName: string;
+}
+
+interface UseOnlineCarromRoomOptions {
+  profile: UserProfile | null;
+  onShotEvent: (shot: CarromOnlineShotEvent, snapshot: CarromOnlineRoomSnapshot) => void;
+  onSnapshotSync: (snapshot: CarromOnlineRoomSnapshot) => void;
+  onFatalExit: (message: string) => void;
+}
+
+export function useOnlineCarromRoom({
+  profile,
+  onShotEvent,
+  onSnapshotSync,
+  onFatalExit,
+}: UseOnlineCarromRoomOptions) {
+  const [activeRoom, setActiveRoom] = useState<ActiveOnlineRoomConfig | null>(null);
+  const [snapshot, setSnapshot] = useState<CarromOnlineRoomSnapshot | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<CarromConnectionStatus>('closed');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [fatalNotice, setFatalNotice] = useState<string | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [messages, setMessages] = useState<CarromOnlineChatMessage[]>([]);
+  const [unreadChat, setUnreadChat] = useState(0);
+  const [activeNotice, setActiveNotice] = useState<CarromOnlineRoomNotice | null>(null);
+
+  const clientRef = useRef<CarromRoomClient | null>(null);
+  const chatOpenRef = useRef(chatOpen);
+  const lastChatCountRef = useRef(0);
+  const noticeTimerRef = useRef<number | null>(null);
+  const fatalTimerRef = useRef<number | null>(null);
+
+  const onShotEventRef = useRef(onShotEvent);
+  const onSnapshotSyncRef = useRef(onSnapshotSync);
+  const onFatalExitRef = useRef(onFatalExit);
+  onShotEventRef.current = onShotEvent;
+  onSnapshotSyncRef.current = onSnapshotSync;
+  onFatalExitRef.current = onFatalExit;
+
+  useEffect(() => {
+    chatOpenRef.current = chatOpen;
+    if (chatOpen) setUnreadChat(0);
+  }, [chatOpen]);
+
+  const clearNoticeTimer = useCallback(() => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+  }, []);
+
+  const clearFatalTimer = useCallback(() => {
+    if (fatalTimerRef.current !== null) {
+      window.clearTimeout(fatalTimerRef.current);
+      fatalTimerRef.current = null;
+    }
+  }, []);
+
+  const showNotice = useCallback(
+    (notice: CarromOnlineRoomNotice) => {
+      clearNoticeTimer();
+      setActiveNotice(notice);
+      noticeTimerRef.current = window.setTimeout(() => {
+        noticeTimerRef.current = null;
+        setActiveNotice((prev) => (prev?.id === notice.id ? null : prev));
+      }, 3200);
+    },
+    [clearNoticeTimer],
+  );
+
+  const triggerFatalRedirect = useCallback(
+    (message: string) => {
+      clearFatalTimer();
+      clearLastOnlineCarromRoom();
+      setFatalNotice(message);
+      fatalTimerRef.current = window.setTimeout(() => {
+        fatalTimerRef.current = null;
+        setFatalNotice(null);
+        setActiveRoom(null);
+        setSnapshot(null);
+        onFatalExitRef.current(message);
+      }, 2500);
+    },
+    [clearFatalTimer],
+  );
+
+  const enterRoom = useCallback((config: ActiveOnlineRoomConfig) => {
+    const cleanCode = sanitizeCarromRoomCode(config.roomCode);
+    if (!cleanCode) return;
+    setErrorMessage(null);
+    setFatalNotice(null);
+    setSnapshot(null);
+    setMessages([]);
+    setUnreadChat(0);
+    setChatOpen(false);
+    setActiveNotice(null);
+    lastChatCountRef.current = 0;
+    setActiveRoom({ ...config, roomCode: cleanCode });
+  }, []);
+
+  const leaveRoom = useCallback(() => {
+    clearNoticeTimer();
+    clearFatalTimer();
+    clearLastOnlineCarromRoom();
+    if (clientRef.current) {
+      clientRef.current.leave();
+      clientRef.current = null;
+    }
+    setActiveRoom(null);
+    setSnapshot(null);
+    setConnectionStatus('closed');
+    setErrorMessage(null);
+    setFatalNotice(null);
+    setMessages([]);
+    setUnreadChat(0);
+    setChatOpen(false);
+    setActiveNotice(null);
+    if (typeof window !== 'undefined' && window.location.search.includes('room=')) {
+      window.history.replaceState(null, '', '/carrom');
+    }
+  }, [clearFatalTimer, clearNoticeTimer]);
+
+  // Manage CarromRoomClient lifecycle whenever activeRoom changes
+  useEffect(() => {
+    if (!activeRoom) return;
+
+    const cleanCode = activeRoom.roomCode;
+    const token = getOrCreateCarromSeatToken(cleanCode);
+    const avatarUrl =
+      profile?.avatarType === 'custom' &&
+      profile.customImageDataUrl?.startsWith(CARROM_AVATAR_URL_PREFIX)
+        ? profile.customImageDataUrl
+        : undefined;
+
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', `/carrom?room=${encodeURIComponent(cleanCode)}`);
+    }
+    saveLastOnlineCarromRoom(cleanCode);
+
+    const client = new CarromRoomClient(
+      {
+        mode: activeRoom.mode,
+        roomCode: cleanCode,
+        name: activeRoom.playerName.trim().slice(0, 18) || profile?.name.trim().slice(0, 18) || 'Player',
+        avatarId: profile?.avatarId,
+        avatarUrl,
+        token,
+        matchMode: activeRoom.matchMode,
+      },
+      {
+        onStatusChange: (status) => {
+          setConnectionStatus(status);
+        },
+        onState: (nextSnap) => {
+          setSnapshot(nextSnap);
+          setMessages(nextSnap.chat);
+          if (nextSnap.chat.length > lastChatCountRef.current) {
+            if (!chatOpenRef.current && lastChatCountRef.current > 0) {
+              setUnreadChat((u) => u + (nextSnap.chat.length - lastChatCountRef.current));
+            }
+          }
+          lastChatCountRef.current = nextSnap.chat.length;
+          setErrorMessage(null);
+          onSnapshotSyncRef.current(nextSnap);
+        },
+        onShot: (shot, nextSnap) => {
+          setSnapshot(nextSnap);
+          setErrorMessage(null);
+          onShotEventRef.current(shot, nextSnap);
+        },
+        onChat: (msg) => {
+          setMessages((prev) => {
+            if (prev.some((m) => m.id === msg.id)) return prev;
+            const next = [...prev, msg];
+            lastChatCountRef.current = next.length;
+            return next;
+          });
+          if (!chatOpenRef.current) {
+            setUnreadChat((u) => u + 1);
+          }
+        },
+        onNotice: (notice) => {
+          showNotice(notice);
+        },
+        onError: (_code, message, fatal) => {
+          if (fatal) {
+            triggerFatalRedirect(message);
+          } else {
+            setErrorMessage(message);
+          }
+        },
+        onRoomClosed: (reason) => {
+          triggerFatalRedirect(reason);
+        },
+      },
+    );
+
+    clientRef.current = client;
+    client.connect();
+
+    return () => {
+      client.disconnect();
+      if (clientRef.current === client) {
+        clientRef.current = null;
+      }
+    };
+  }, [activeRoom, profile, showNotice, triggerFatalRedirect]);
+
+  useEffect(() => {
+    return () => {
+      clearNoticeTimer();
+      clearFatalTimer();
+    };
+  }, [clearFatalTimer, clearNoticeTimer]);
+
+  const sendStartGame = useCallback(() => clientRef.current?.sendStartGame() ?? false, []);
+  const sendSetMode = useCallback(
+    (mode: CarromMatchMode) => clientRef.current?.sendSetMode(mode) ?? false,
+    [],
+  );
+  const sendSwapSpectator = useCallback(
+    (spectatorId: string) => clientRef.current?.sendSwapSpectator(spectatorId) ?? false,
+    [],
+  );
+  const sendShoot = useCallback(
+    (strikerX: number, angleRad: number, power: number) =>
+      clientRef.current?.sendShoot(strikerX, angleRad, power) ?? false,
+    [],
+  );
+  const sendResign = useCallback(() => clientRef.current?.sendResign() ?? false, []);
+  const sendRematch = useCallback(() => clientRef.current?.sendRematch() ?? false, []);
+  const sendChat = useCallback((text: string) => clientRef.current?.sendChat(text) ?? false, []);
+
+  return {
+    activeRoom,
+    snapshot,
+    connectionStatus,
+    errorMessage,
+    fatalNotice,
+    chatOpen,
+    setChatOpen,
+    messages,
+    unreadChat,
+    activeNotice,
+    enterRoom,
+    leaveRoom,
+    sendStartGame,
+    sendSetMode,
+    sendSwapSpectator,
+    sendShoot,
+    sendResign,
+    sendRematch,
+    sendChat,
+  };
+}

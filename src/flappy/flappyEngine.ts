@@ -1,31 +1,30 @@
 import {
+  DEFAULT_SETTINGS,
+  getPhysicsConfig,
+  isClassicFair,
+  resolveEffectiveSky,
+  type FlappySettings,
+} from './flappySettings';
+import {
   BIRD_HEIGHT,
   BIRD_HITBOX_INSET_X,
   BIRD_HITBOX_INSET_Y,
   BIRD_READY_Y,
   BIRD_WIDTH,
   BIRD_X,
-  DEFAULT_STORAGE,
-  FIXED_DT,
-  FLAP_VELOCITY,
-  GRAVITY,
   GROUND_Y,
-  MAX_FALL_SPEED,
-  PIPE_GAP,
-  PIPE_MAX_GAP_TOP,
   PIPE_MIN_GAP_TOP,
   PIPE_SPACING,
   PIPE_START_OFFSET,
   PIPE_WIDTH,
   RESTART_LOCKOUT_SECONDS,
   SCROLL_SPEED,
-  STORAGE_KEY,
   WORLD_WIDTH,
+  FIXED_DT,
   type BirdColor,
   type BirdColorChoice,
   type FlappyEvent,
   type FlappyState,
-  type FlappyStorageData,
   type MedalTier,
   type Pipe,
   type SkyTheme,
@@ -50,56 +49,28 @@ export function getMedalForScore(score: number): MedalTier {
   return 'none';
 }
 
-export function loadFlappyStorage(): FlappyStorageData {
-  if (typeof window === 'undefined') {
-    return { ...DEFAULT_STORAGE };
-  }
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_STORAGE };
-    const parsed = JSON.parse(raw) as Partial<FlappyStorageData>;
-    const bestScore =
-      typeof parsed.bestScore === 'number' && Number.isFinite(parsed.bestScore) && parsed.bestScore >= 0
-        ? Math.floor(parsed.bestScore)
-        : 0;
-    const birdColor: BirdColorChoice =
-      parsed.birdColor === 'yellow' ||
-      parsed.birdColor === 'blue' ||
-      parsed.birdColor === 'red' ||
-      parsed.birdColor === 'random'
-        ? parsed.birdColor
-        : 'yellow';
-    const skyTheme: SkyTheme =
-      parsed.skyTheme === 'day' || parsed.skyTheme === 'night' ? parsed.skyTheme : 'day';
-    const muted = Boolean(parsed.muted);
-    return { bestScore, birdColor, skyTheme, muted };
-  } catch {
-    return { ...DEFAULT_STORAGE };
-  }
-}
-
-export function saveFlappyStorage(data: FlappyStorageData): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  } catch {
-    // Ignore storage quota or privacy-mode errors
-  }
-}
-
 export function createInitialState(options: {
   bestScore?: number;
+  bestCustomScore?: number;
   birdColor?: BirdColor;
   skyTheme?: SkyTheme;
+  settings?: FlappySettings;
 }): FlappyState {
+  const settings = options.settings ?? DEFAULT_SETTINGS;
+  const phys = getPhysicsConfig(settings);
+  const effectiveSky = options.skyTheme ?? resolveEffectiveSky(settings.skyTheme, 0);
+
   return {
     phase: 'ready',
     score: 0,
     bestScore: Math.max(0, Math.floor(options.bestScore ?? 0)),
+    bestCustomScore: Math.max(0, Math.floor(options.bestCustomScore ?? 0)),
+    isFairRun: isClassicFair(settings),
     isNewBest: false,
     medal: 'none',
     birdColor: options.birdColor ?? 'yellow',
-    skyTheme: options.skyTheme ?? 'day',
+    skyTheme: effectiveSky,
+    birdScale: phys.birdScale,
     birdX: BIRD_X,
     birdY: BIRD_READY_Y,
     birdVy: 0,
@@ -111,28 +82,43 @@ export function createInitialState(options: {
     elapsed: 0,
     flashAlpha: 0,
     shakeTime: 0,
+    godCooldown: 0,
     hitGround: false,
     deathTime: 0,
     cardProgress: 0,
   };
 }
 
-function randomGapTop(rng: () => number): number {
-  return Math.floor(PIPE_MIN_GAP_TOP + rng() * (PIPE_MAX_GAP_TOP - PIPE_MIN_GAP_TOP + 1));
+function randomGapTop(maxGapTop: number, rng: () => number): number {
+  const safeMax = Math.max(PIPE_MIN_GAP_TOP, maxGapTop);
+  return Math.floor(PIPE_MIN_GAP_TOP + rng() * (safeMax - PIPE_MIN_GAP_TOP + 1));
 }
 
-function spawnPipe(id: number, x: number, rng: () => number): Pipe {
+function spawnPipe(
+  id: number,
+  x: number,
+  settings: FlappySettings,
+  rng: () => number,
+): Pipe {
+  const phys = getPhysicsConfig(settings);
+  const baseGapTop = randomGapTop(phys.maxGapTop, rng);
   return {
     id,
     x,
-    gapTop: randomGapTop(rng),
+    gapTop: baseGapTop,
+    baseGapTop,
+    gapSize: phys.pipeGapPx,
+    movePhase: rng() * Math.PI * 2,
+    moveAmp: settings.movingPipes ? 26 + rng() * 18 : 0,
+    moveSpeed: settings.movingPipes ? 1.55 + rng() * 0.7 : 0,
     passed: false,
   };
 }
 
-function getBirdBounds(state: FlappyState) {
-  const halfW = BIRD_WIDTH / 2 - BIRD_HITBOX_INSET_X;
-  const halfH = BIRD_HEIGHT / 2 - BIRD_HITBOX_INSET_Y;
+export function getBirdBounds(state: FlappyState) {
+  const scale = state.birdScale || 1;
+  const halfW = (BIRD_WIDTH / 2 - BIRD_HITBOX_INSET_X) * scale;
+  const halfH = (BIRD_HEIGHT / 2 - BIRD_HITBOX_INSET_Y) * scale;
   return {
     left: state.birdX - halfW,
     right: state.birdX + halfW,
@@ -145,7 +131,7 @@ function checkPipeCollision(state: FlappyState): boolean {
   const bird = getBirdBounds(state);
   for (const pipe of state.pipes) {
     if (bird.right > pipe.x && bird.left < pipe.x + PIPE_WIDTH) {
-      const gapBottom = pipe.gapTop + PIPE_GAP;
+      const gapBottom = pipe.gapTop + pipe.gapSize;
       if (bird.top < pipe.gapTop || bird.bottom > gapBottom) {
         return true;
       }
@@ -161,29 +147,60 @@ function triggerGameOver(state: FlappyState, hitGround: boolean, events: FlappyE
   state.deathTime = 0;
   state.cardProgress = 0;
   state.hitGround = hitGround;
-  state.medal = getMedalForScore(state.score);
-  if (state.score > state.bestScore) {
-    state.bestScore = state.score;
-    state.isNewBest = true;
+
+  if (state.isFairRun) {
+    state.medal = getMedalForScore(state.score);
+    if (state.score > state.bestScore) {
+      state.bestScore = state.score;
+      state.isNewBest = true;
+    } else {
+      state.isNewBest = false;
+    }
+  } else {
+    state.medal = 'none';
+    state.isNewBest = false;
+    if (state.score > state.bestCustomScore) {
+      state.bestCustomScore = state.score;
+    }
   }
+
   events.push({ type: 'hit' });
   if (!hitGround) {
-    // Classic 1.3 plays die shortly after pipe hit as bird starts tumbling
     events.push({ type: 'die' });
   }
 }
 
-export function triggerFlap(state: FlappyState, events: FlappyEvent[] = []): boolean {
+export function syncSettingsIntoState(state: FlappyState, settings: FlappySettings): void {
+  const phys = getPhysicsConfig(settings);
+  state.birdScale = phys.birdScale;
+  state.skyTheme = resolveEffectiveSky(settings.skyTheme, state.score);
+
+  if (state.phase === 'ready') {
+    state.isFairRun = isClassicFair(settings);
+  } else if (!isClassicFair(settings)) {
+    // Changing to any non-classic gameplay/fun setting mid-run immediately flags it Custom
+    state.isFairRun = false;
+  }
+}
+
+export function triggerFlap(
+  state: FlappyState,
+  events: FlappyEvent[] = [],
+  settings: FlappySettings = DEFAULT_SETTINGS,
+): boolean {
+  const phys = getPhysicsConfig(settings);
   if (state.phase === 'ready') {
     state.phase = 'playing';
-    state.birdVy = FLAP_VELOCITY;
+    state.isFairRun = isClassicFair(settings);
+    state.birdScale = phys.birdScale;
+    state.birdVy = phys.flapVelocity;
     state.birdRotation = -0.44;
     state.wingTime = 0;
     events.push({ type: 'flap' });
     return true;
   }
   if (state.phase === 'playing') {
-    state.birdVy = FLAP_VELOCITY;
+    state.birdVy = phys.flapVelocity;
     state.birdRotation = -0.44;
     events.push({ type: 'flap' });
     return true;
@@ -195,12 +212,14 @@ export function resetToReady(
   state: FlappyState,
   nextBirdColor: BirdColor,
   events: FlappyEvent[] = [],
+  settings: FlappySettings = DEFAULT_SETTINGS,
 ): FlappyState {
   events.push({ type: 'swoosh' });
   return createInitialState({
     bestScore: state.bestScore,
+    bestCustomScore: state.bestCustomScore,
     birdColor: nextBirdColor,
-    skyTheme: state.skyTheme,
+    settings,
   });
 }
 
@@ -220,9 +239,6 @@ export function canRestartFromGameOver(state: FlappyState): boolean {
   return state.phase === 'gameover' && state.deathTime >= RESTART_LOCKOUT_SECONDS;
 }
 
-/**
- * Returns the bird wing frame index (0 = up, 1 = mid, 2 = down) for crisp animation.
- */
 export function getWingFrameIndex(state: FlappyState): 0 | 1 | 2 {
   if (state.phase === 'gameover') {
     return 1;
@@ -243,6 +259,7 @@ export function stepFlappyState(
   state: FlappyState,
   dt: number = FIXED_DT,
   rng: () => number = Math.random,
+  settings: FlappySettings = DEFAULT_SETTINGS,
 ): FlappyEvent[] {
   const events: FlappyEvent[] = [];
 
@@ -250,12 +267,19 @@ export function stepFlappyState(
     return events;
   }
 
+  const phys = getPhysicsConfig(settings);
+  const scrollSpeed = SCROLL_SPEED * phys.speedMultiplier;
+
   state.elapsed += dt;
   state.flashAlpha = Math.max(0, state.flashAlpha - dt * 3.8);
   state.shakeTime = Math.max(0, state.shakeTime - dt);
+  state.godCooldown = Math.max(0, state.godCooldown - dt);
+  state.birdScale = phys.birdScale;
+  state.skyTheme = resolveEffectiveSky(settings.skyTheme, state.score);
 
   if (state.phase === 'ready') {
-    state.groundX = (state.groundX + SCROLL_SPEED * dt) % 24;
+    state.isFairRun = isClassicFair(settings);
+    state.groundX = (state.groundX + scrollSpeed * dt) % 24;
     state.wingTime += dt;
     state.birdY = BIRD_READY_Y + Math.sin(state.elapsed * 5.2) * 5;
     state.birdRotation = 0;
@@ -263,76 +287,103 @@ export function stepFlappyState(
   }
 
   if (state.phase === 'playing') {
-    state.groundX = (state.groundX + SCROLL_SPEED * dt) % 24;
+    if (!isClassicFair(settings)) {
+      state.isFairRun = false;
+    }
+
+    state.groundX = (state.groundX + scrollSpeed * dt) % 24;
     state.wingTime += dt;
 
-    // Bird vertical physics
-    state.birdVy = Math.min(MAX_FALL_SPEED, state.birdVy + GRAVITY * dt);
+    // Bird vertical physics scaled by selected gravity feel
+    state.birdVy = Math.min(phys.maxFallSpeed, state.birdVy + phys.gravity * dt);
     state.birdY += state.birdVy * dt;
 
-    // Prevent flying above the screen to skip pipes
     const minY = -12;
     if (state.birdY < minY) {
       state.birdY = minY;
       if (state.birdVy < 0) state.birdVy = 0;
     }
 
-    // Classic Flappy Bird rotation curve: quick nose-up, smooth dive toward +90 deg
+    // Classic Flappy Bird rotation curve
     if (state.birdVy < 80) {
       const target = -0.44;
       state.birdRotation += (target - state.birdRotation) * Math.min(1, dt * 18);
     } else {
-      const t = Math.min(1, (state.birdVy - 80) / (MAX_FALL_SPEED - 80));
+      const t = Math.min(1, (state.birdVy - 80) / Math.max(1, phys.maxFallSpeed - 80));
       const target = -0.44 + t * (Math.PI / 2 + 0.44);
       state.birdRotation += (target - state.birdRotation) * Math.min(1, dt * 10);
     }
 
     // Pipe spawning
     if (state.pipes.length === 0) {
-      state.pipes.push(spawnPipe(state.nextPipeId++, WORLD_WIDTH + PIPE_START_OFFSET, rng));
+      state.pipes.push(spawnPipe(state.nextPipeId++, WORLD_WIDTH + PIPE_START_OFFSET, settings, rng));
     } else {
       const last = state.pipes[state.pipes.length - 1];
       if (last && last.x <= WORLD_WIDTH - PIPE_SPACING) {
-        state.pipes.push(spawnPipe(state.nextPipeId++, last.x + PIPE_SPACING, rng));
+        state.pipes.push(spawnPipe(state.nextPipeId++, last.x + PIPE_SPACING, settings, rng));
       }
     }
 
-    // Move pipes & score single point when bird center passes pipe center
+    // Move pipes (horizontally and optionally vertically) & score once per pipe
     for (const pipe of state.pipes) {
-      pipe.x -= SCROLL_SPEED * dt;
+      pipe.x -= scrollSpeed * dt;
+      if (pipe.moveAmp > 0 && pipe.moveSpeed > 0) {
+        const maxTop = Math.max(PIPE_MIN_GAP_TOP, GROUND_Y - pipe.gapSize - 56);
+        const offset = Math.sin(state.elapsed * pipe.moveSpeed + pipe.movePhase) * pipe.moveAmp;
+        pipe.gapTop = Math.max(PIPE_MIN_GAP_TOP, Math.min(maxTop, pipe.baseGapTop + offset));
+      }
       if (!pipe.passed && pipe.x + PIPE_WIDTH / 2 < state.birdX) {
         pipe.passed = true;
         state.score += 1;
+        state.skyTheme = resolveEffectiveSky(settings.skyTheme, state.score);
         events.push({ type: 'point', score: state.score });
       }
     }
 
-    // Prune off-screen pipes
     if (state.pipes.length > 0 && state.pipes[0].x + PIPE_WIDTH < -16) {
       state.pipes.shift();
     }
 
     // Ground collision
-    const birdBottom = state.birdY + BIRD_HEIGHT / 2 - BIRD_HITBOX_INSET_Y;
+    const birdBottom = getBirdBounds(state).bottom;
     if (birdBottom >= GROUND_Y) {
-      state.birdY = GROUND_Y - (BIRD_HEIGHT / 2 - BIRD_HITBOX_INSET_Y);
-      state.birdVy = 0;
-      state.birdRotation = Math.PI / 2;
-      triggerGameOver(state, true, events);
-      return events;
+      const halfH = (BIRD_HEIGHT / 2 - BIRD_HITBOX_INSET_Y) * state.birdScale;
+      state.birdY = GROUND_Y - halfH;
+      if (settings.godMode) {
+        state.birdVy = phys.flapVelocity * 0.72;
+        if (state.godCooldown <= 0) {
+          state.godCooldown = 0.35;
+          state.flashAlpha = 0.25;
+          events.push({ type: 'god_hit' });
+        }
+      } else {
+        state.birdVy = 0;
+        state.birdRotation = Math.PI / 2;
+        triggerGameOver(state, true, events);
+        return events;
+      }
     }
 
     // Pipe collision
     if (checkPipeCollision(state)) {
-      state.birdVy = Math.max(state.birdVy, 0);
-      triggerGameOver(state, false, events);
-      return events;
+      if (settings.godMode) {
+        if (state.godCooldown <= 0) {
+          state.godCooldown = 0.4;
+          state.flashAlpha = 0.28;
+          state.shakeTime = settings.screenShake ? 0.1 : 0;
+          events.push({ type: 'god_hit' });
+        }
+      } else {
+        state.birdVy = Math.max(state.birdVy, 0);
+        triggerGameOver(state, false, events);
+        return events;
+      }
     }
 
     return events;
   }
 
-  // phase === 'gameover': bird tumbles to the ground, score card slides up
+  // phase === 'gameover'
   state.deathTime += dt;
   const maxCardDelay = 0.25;
   if (state.deathTime >= maxCardDelay) {
@@ -340,12 +391,13 @@ export function stepFlappyState(
   }
 
   if (!state.hitGround) {
-    state.birdVy = Math.min(MAX_FALL_SPEED + 80, state.birdVy + GRAVITY * 1.15 * dt);
+    state.birdVy = Math.min(phys.maxFallSpeed + 80, state.birdVy + phys.gravity * 1.15 * dt);
     state.birdY += state.birdVy * dt;
     state.birdRotation = Math.min(Math.PI / 2, state.birdRotation + dt * 7.2);
-    const birdBottom = state.birdY + BIRD_HEIGHT / 2 - BIRD_HITBOX_INSET_Y;
+    const birdBottom = getBirdBounds(state).bottom;
     if (birdBottom >= GROUND_Y) {
-      state.birdY = GROUND_Y - (BIRD_HEIGHT / 2 - BIRD_HITBOX_INSET_Y);
+      const halfH = (BIRD_HEIGHT / 2 - BIRD_HITBOX_INSET_Y) * state.birdScale;
+      state.birdY = GROUND_Y - halfH;
       state.birdVy = 0;
       state.birdRotation = Math.PI / 2;
       state.hitGround = true;

@@ -9,14 +9,22 @@ export type FlappyEvent =
   | { type: 'flap' }
   | { type: 'point'; score: number }
   | { type: 'hit' }
+  | { type: 'god_hit' }
   | { type: 'die' }
   | { type: 'swoosh' };
 
 export interface Pipe {
   id: number;
   x: number;
-  /** Y coordinate of the bottom edge of the upper pipe (top of the gap). */
+  /** Current Y coordinate of the bottom edge of the upper pipe (top of the gap). */
   gapTop: number;
+  /** Base gapTop around which moving pipes oscillate. */
+  baseGapTop: number;
+  /** Vertical gap height for this pipe pair. */
+  gapSize: number;
+  movePhase: number;
+  moveAmp: number;
+  moveSpeed: number;
   passed: boolean;
 }
 
@@ -24,10 +32,13 @@ export interface FlappyState {
   phase: FlappyPhase;
   score: number;
   bestScore: number;
+  bestCustomScore: number;
+  isFairRun: boolean;
   isNewBest: boolean;
   medal: MedalTier;
   birdColor: BirdColor;
   skyTheme: SkyTheme;
+  birdScale: number;
   birdX: number;
   birdY: number;
   birdVy: number;
@@ -39,6 +50,7 @@ export interface FlappyState {
   elapsed: number;
   flashAlpha: number;
   shakeTime: number;
+  godCooldown: number;
   hitGround: boolean;
   deathTime: number;
   cardProgress: number;

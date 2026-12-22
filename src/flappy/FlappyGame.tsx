@@ -1,43 +1,43 @@
-import {
-  ArrowLeft,
-  Moon,
-  Pause,
-  Play,
-  RotateCcw,
-  Settings,
-  Shuffle,
-  Sun,
-  Volume2,
-  VolumeX,
-  X,
-} from 'lucide-react';
+import { ArrowLeft, Pause, Play, RotateCcw, Settings } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ProfileButton } from '../components/ProfileButton';
 import type { UserProfile } from '../profile/profileStore';
 import { createEmptyAssets, loadFlappyAssets, renderFlappyFrame, type FlappyAssets } from './flappyAssets';
 import { FlappyAudio } from './flappyAudio';
 import {
+  createEffectsState,
+  recordFpsSample,
+  resetEffectsTrail,
+  stepEffects,
+  type FlappyEffectsState,
+} from './flappyEffects';
+import {
   canRestartFromGameOver,
   createInitialState,
   getWingFrameIndex,
-  loadFlappyStorage,
   resetToReady,
   resolveBirdColor,
-  saveFlappyStorage,
   stepFlappyState,
+  syncSettingsIntoState,
   togglePause,
   triggerFlap,
 } from './flappyEngine';
+import {
+  isClassicFair,
+  loadFlappyPersistedData,
+  resetSettingsToClassic,
+  saveFlappyPersistedData,
+  type FlappySettings,
+} from './flappySettings';
+import { FlappySettingsModal } from './FlappySettingsModal';
 import {
   FIXED_DT,
   MAX_FRAME_DT,
   WORLD_HEIGHT,
   WORLD_WIDTH,
-  type BirdColorChoice,
   type FlappyEvent,
   type FlappyPhase,
   type FlappyState,
-  type SkyTheme,
 } from './flappyTypes';
 
 interface FlappyGameProps {
@@ -46,23 +46,27 @@ interface FlappyGameProps {
   onOpenProfile: () => void;
 }
 
-const BIRD_CHOICES: Array<{ id: BirdColorChoice; label: string; dotClass: string }> = [
-  { id: 'yellow', label: 'Yellow', dotClass: 'bg-yellow-300 border-yellow-600' },
-  { id: 'blue', label: 'Blue', dotClass: 'bg-sky-400 border-sky-700' },
-  { id: 'red', label: 'Red', dotClass: 'bg-rose-500 border-rose-800' },
-  { id: 'random', label: 'Random', dotClass: '' },
-];
-
 const WORLD_ASPECT = WORLD_WIDTH / WORLD_HEIGHT;
 
-export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGameProps) {
-  const initialStorage = useRef(loadFlappyStorage()).current;
+function triggerHaptic(pattern: number | number[], enabled: boolean): void {
+  if (!enabled || typeof navigator === 'undefined') return;
+  try {
+    if (typeof navigator.vibrate === 'function') {
+      navigator.vibrate(pattern);
+    }
+  } catch {
+    // Ignore unsupported vibration API errors
+  }
+}
 
-  const [birdChoice, setBirdChoice] = useState<BirdColorChoice>(initialStorage.birdColor);
-  const [skyTheme, setSkyTheme] = useState<SkyTheme>(initialStorage.skyTheme);
-  const [muted, setMuted] = useState<boolean>(initialStorage.muted);
+export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGameProps) {
+  const initialData = useRef(loadFlappyPersistedData()).current;
+
+  const [settings, setSettings] = useState<FlappySettings>(initialData.settings);
   const [phase, setPhase] = useState<FlappyPhase>('ready');
-  const [bestScore, setBestScore] = useState<number>(initialStorage.bestScore);
+  const [bestScore, setBestScore] = useState<number>(initialData.bestScore);
+  const [bestCustomScore, setBestCustomScore] = useState<number>(initialData.bestCustomScore);
+  const [isFairRun, setIsFairRun] = useState<boolean>(() => isClassicFair(initialData.settings));
   const [showPlayAgain, setShowPlayAgain] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({
@@ -74,59 +78,56 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const assetsRef = useRef<FlappyAssets>(createEmptyAssets());
   const audioRef = useRef<FlappyAudio | null>(null);
+  const effectsRef = useRef<FlappyEffectsState>(createEffectsState());
   const stateRef = useRef<FlappyState>(
     createInitialState({
-      bestScore: initialStorage.bestScore,
-      birdColor: resolveBirdColor(initialStorage.birdColor),
-      skyTheme: initialStorage.skyTheme,
+      bestScore: initialData.bestScore,
+      bestCustomScore: initialData.bestCustomScore,
+      birdColor: resolveBirdColor(initialData.settings.birdColor),
+      settings: initialData.settings,
     }),
   );
 
-  const birdChoiceRef = useRef<BirdColorChoice>(birdChoice);
-  birdChoiceRef.current = birdChoice;
-  const skyThemeRef = useRef<SkyTheme>(skyTheme);
-  skyThemeRef.current = skyTheme;
-  const mutedRef = useRef<boolean>(muted);
-  mutedRef.current = muted;
+  const settingsRef = useRef<FlappySettings>(settings);
+  settingsRef.current = settings;
   const settingsOpenRef = useRef<boolean>(settingsOpen);
   settingsOpenRef.current = settingsOpen;
   const showPlayAgainRef = useRef<boolean>(false);
 
-  const persistPrefs = useCallback(
-    (
-      overrides?: Partial<{
-        bestScore: number;
-        birdColor: BirdColorChoice;
-        skyTheme: SkyTheme;
-        muted: boolean;
-      }>,
-    ) => {
-      saveFlappyStorage({
-        bestScore: overrides?.bestScore ?? stateRef.current.bestScore,
-        birdColor: overrides?.birdColor ?? birdChoiceRef.current,
-        skyTheme: overrides?.skyTheme ?? skyThemeRef.current,
-        muted: overrides?.muted ?? mutedRef.current,
-      });
-    },
-    [],
-  );
+  const persistAll = useCallback((nextSettings?: FlappySettings) => {
+    saveFlappyPersistedData({
+      bestScore: stateRef.current.bestScore,
+      bestCustomScore: stateRef.current.bestCustomScore,
+      settings: nextSettings ?? settingsRef.current,
+    });
+  }, []);
 
   const handleEvents = useCallback(
     (events: FlappyEvent[]) => {
       const audio = audioRef.current;
+      const vib = settingsRef.current.vibration;
       for (const ev of events) {
         switch (ev.type) {
           case 'flap':
             audio?.play('wing');
+            triggerHaptic(10, vib);
             break;
           case 'point':
             audio?.play('point');
+            triggerHaptic(18, vib);
+            break;
+          case 'god_hit':
+            audio?.play('hit');
+            triggerHaptic(28, vib);
             break;
           case 'hit':
             audio?.play('hit');
+            triggerHaptic([45, 30, 65], vib);
             setPhase('gameover');
             setBestScore(stateRef.current.bestScore);
-            persistPrefs({ bestScore: stateRef.current.bestScore });
+            setBestCustomScore(stateRef.current.bestCustomScore);
+            setIsFairRun(stateRef.current.isFairRun);
+            persistAll();
             break;
           case 'die':
             window.setTimeout(() => audioRef.current?.play('die'), 110);
@@ -137,17 +138,41 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
         }
       }
     },
-    [persistPrefs],
+    [persistAll],
   );
+
+  const handleSettingsChange = useCallback(
+    (next: FlappySettings) => {
+      const prev = settingsRef.current;
+      setSettings(next);
+      settingsRef.current = next;
+
+      audioRef.current?.setMuted(next.muted);
+      if (next.birdColor !== prev.birdColor) {
+        stateRef.current.birdColor = resolveBirdColor(next.birdColor);
+      }
+      syncSettingsIntoState(stateRef.current, next);
+      setIsFairRun(stateRef.current.isFairRun);
+      persistAll(next);
+    },
+    [persistAll],
+  );
+
+  const handleResetToClassic = useCallback(() => {
+    const classic = resetSettingsToClassic();
+    handleSettingsChange(classic);
+  }, [handleSettingsChange]);
 
   const handleRestart = useCallback(() => {
     const events: FlappyEvent[] = [];
-    const nextColor = resolveBirdColor(birdChoiceRef.current);
-    stateRef.current = resetToReady(stateRef.current, nextColor, events);
-    stateRef.current.skyTheme = skyThemeRef.current;
+    const currentSettings = settingsRef.current;
+    const nextColor = resolveBirdColor(currentSettings.birdColor);
+    stateRef.current = resetToReady(stateRef.current, nextColor, events, currentSettings);
+    resetEffectsTrail(effectsRef.current);
     showPlayAgainRef.current = false;
     setShowPlayAgain(false);
     setPhase('ready');
+    setIsFairRun(stateRef.current.isFairRun);
     handleEvents(events);
   }, [handleEvents]);
 
@@ -166,9 +191,10 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
 
     const events: FlappyEvent[] = [];
     const prevPhase = state.phase;
-    if (triggerFlap(state, events)) {
+    if (triggerFlap(state, events, settingsRef.current)) {
       if (prevPhase === 'ready') {
         setPhase('playing');
+        setIsFairRun(state.isFairRun);
       }
       handleEvents(events);
     }
@@ -189,54 +215,21 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     setSettingsOpen(true);
   }, []);
 
-  const handleToggleMute = useCallback(() => {
-    setMuted((prev) => {
-      const next = !prev;
-      audioRef.current?.setMuted(next);
-      persistPrefs({ muted: next });
-      return next;
-    });
-  }, [persistPrefs]);
-
-  const handleBirdChoiceChange = useCallback(
-    (choice: BirdColorChoice) => {
-      setBirdChoice(choice);
-      birdChoiceRef.current = choice;
-      stateRef.current.birdColor = resolveBirdColor(choice);
-      persistPrefs({ birdColor: choice });
-    },
-    [persistPrefs],
-  );
-
-  const handleSkyThemeChange = useCallback(
-    (theme: SkyTheme) => {
-      setSkyTheme(theme);
-      skyThemeRef.current = theme;
-      stateRef.current.skyTheme = theme;
-      persistPrefs({ skyTheme: theme });
-    },
-    [persistPrefs],
-  );
-
-  // Measure available stage container and fit the exact 288:512 pixel aspect ratio generously
+  // Measure available stage area and preserve exact 288:512 pixel aspect ratio
   useLayoutEffect(() => {
     const el = stageAreaRef.current;
     if (!el) return;
 
     const update = () => {
       const rect = el.getBoundingClientRect();
-      // Reserve 4px for the outer dark frame border (2px per side)
       const availW = Math.max(200, Math.floor(rect.width - 4));
       const availH = Math.max(320, Math.floor(rect.height - 4));
-
       let w = availW;
       let h = Math.floor(w / WORLD_ASPECT);
       if (h > availH) {
         h = availH;
         w = Math.floor(h * WORLD_ASPECT);
       }
-
-      // Snap dimensions to whole integers to avoid sub-pixel canvas seam bleed
       w = Math.max(200, Math.floor(w));
       h = Math.max(320, Math.floor(h));
       setStageSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
@@ -252,7 +245,7 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     };
   }, []);
 
-  // Size backing store to a crisp integer multiple of 288x512 based on display size + DPR
+  // Crisp integer DPR-aware backing store
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -265,12 +258,19 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     canvas.height = WORLD_HEIGHT * scale;
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.imageSmoothingEnabled = false;
-    renderFlappyFrame(ctx, assetsRef.current, stateRef.current, getWingFrameIndex(stateRef.current));
+    renderFlappyFrame(
+      ctx,
+      assetsRef.current,
+      stateRef.current,
+      getWingFrameIndex(stateRef.current),
+      settingsRef.current,
+      effectsRef.current,
+    );
   }, [stageSize]);
 
-  // Audio + Asset loading lifecycle
+  // Load audio & assets
   useEffect(() => {
-    const audio = new FlappyAudio(mutedRef.current);
+    const audio = new FlappyAudio(settingsRef.current.muted);
     audioRef.current = audio;
     let active = true;
     loadFlappyAssets().then((assets) => {
@@ -283,7 +283,7 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     };
   }, []);
 
-  // Fixed-timestep 60 Hz RAF loop (identical speed regardless of canvas size or refresh rate)
+  // Fixed-timestep 60 Hz RAF loop
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -297,10 +297,20 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     const tick = (now: number) => {
       const rawDt = Math.max(0, (now - lastTime) / 1000);
       lastTime = now;
+      recordFpsSample(effectsRef.current, rawDt);
       accumulator += Math.min(rawDt, MAX_FRAME_DT);
 
+      const curSettings = settingsRef.current;
       while (accumulator >= FIXED_DT) {
-        const events = stepFlappyState(stateRef.current, FIXED_DT);
+        const events = stepFlappyState(stateRef.current, FIXED_DT, Math.random, curSettings);
+        stepEffects(
+          effectsRef.current,
+          stateRef.current,
+          curSettings.weather,
+          curSettings.birdTrail,
+          FIXED_DT,
+          curSettings.gameSpeed,
+        );
         if (events.length > 0) {
           handleEvents(events);
         }
@@ -314,7 +324,14 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
         setShowPlayAgain(readyForPlayAgain);
       }
 
-      renderFlappyFrame(ctx, assetsRef.current, stateRef.current, getWingFrameIndex(stateRef.current));
+      renderFlappyFrame(
+        ctx,
+        assetsRef.current,
+        stateRef.current,
+        getWingFrameIndex(stateRef.current),
+        curSettings,
+        effectsRef.current,
+      );
       rafId = window.requestAnimationFrame(tick);
     };
 
@@ -322,7 +339,7 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
     return () => window.cancelAnimationFrame(rafId);
   }, [handleEvents]);
 
-  // Keyboard controls: Space / ArrowUp flap, P / Esc pause (or close settings), M mute
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -358,15 +375,14 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
 
       if (e.code === 'KeyM') {
         e.preventDefault();
-        handleToggleMute();
+        handleSettingsChange({ ...settingsRef.current, muted: !settingsRef.current.muted });
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handlePrimaryAction, handleToggleMute, handleTogglePause]);
+  }, [handlePrimaryAction, handleSettingsChange, handleTogglePause]);
 
-  // Auto-pause when tab becomes hidden during active gameplay
   useEffect(() => {
     const onVisibility = () => {
       if (document.hidden && stateRef.current.phase === 'playing') {
@@ -379,10 +395,12 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
   }, []);
 
   const showPauseButton = phase === 'playing' || phase === 'paused';
+  const showCustomBadge = !isFairRun;
+  const activeBestLabel = isFairRun ? bestScore : bestCustomScore;
 
   return (
     <div className="h-dvh w-full ludo-arena-bg flex flex-col items-center px-1.5 pt-2 pb-1.5 sm:px-4 sm:py-3 overflow-hidden select-none">
-      {/* Single compact top header row — zero overlap on 360px */}
+      {/* Compact single header row */}
       <header className="w-full max-w-[640px] flex items-center justify-between gap-2 shrink-0 mb-1.5 sm:mb-2 px-0.5">
         <button
           type="button"
@@ -437,12 +455,11 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
         </div>
       </header>
 
-      {/* Maximized responsive stage filling remaining mobile & desktop viewport */}
+      {/* Maximized responsive canvas stage */}
       <main
         ref={stageAreaRef}
         className="w-full flex-1 min-h-0 flex items-center justify-center overflow-hidden"
       >
-        {/* Solid dark outer frame separate from canvas clip box — eliminates any yellow border seam bleed */}
         <div
           className="p-[2px] rounded-2xl bg-[#052654] shadow-[0_14px_36px_rgba(4,22,54,0.62)] ring-1 ring-amber-300/35 shrink-0"
           style={{ width: stageSize.w + 4, height: stageSize.h + 4 }}
@@ -452,7 +469,7 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
             style={{
               width: stageSize.w,
               height: stageSize.h,
-              backgroundColor: skyTheme === 'night' ? '#008793' : '#4ec0ca',
+              backgroundColor: stateRef.current.skyTheme === 'night' ? '#008793' : '#4ec0ca',
             }}
           >
             <canvas
@@ -469,7 +486,16 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
               style={{ imageRendering: 'pixelated' }}
             />
 
-            {/* Ready prompt badge in lower band */}
+            {/* Subtle CUSTOM badge in top-right HUD when playing a non-classic run */}
+            {showCustomBadge && phase !== 'gameover' && (
+              <div
+                data-testid="flappy-hud-custom-badge"
+                className="pointer-events-none absolute top-2 right-2 px-2 py-0.5 rounded bg-amber-400 border border-amber-900/70 font-mono text-[10px] font-bold tracking-wide text-slate-950 shadow-sm"
+              >
+                CUSTOM
+              </div>
+            )}
+
             {phase === 'ready' && (
               <div className="pointer-events-none absolute inset-x-0 bottom-[8%] flex flex-col items-center gap-1 px-4 text-center">
                 <span
@@ -478,18 +504,17 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
                 >
                   Tap or press Space to fly
                 </span>
-                {bestScore > 0 && (
+                {activeBestLabel > 0 && (
                   <span
                     className="font-semibold text-amber-200 drop-shadow-[0_1.5px_0_rgba(51,36,24,0.92)]"
                     style={{ fontSize: `${Math.max(11, Math.round(stageSize.w * 0.036))}px` }}
                   >
-                    Best: {bestScore}
+                    {isFairRun ? `Best: ${bestScore}` : `Custom Best: ${bestCustomScore}`}
                   </span>
                 )}
               </div>
             )}
 
-            {/* Paused overlay (only shown when Settings drawer isn't covering it) */}
             {phase === 'paused' && !settingsOpen && (
               <div className="absolute inset-0 bg-[#052654]/62 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3 p-4">
                 <div
@@ -519,7 +544,6 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
               </div>
             )}
 
-            {/* Game Over Play Again button positioned directly beneath the canvas score panel */}
             {phase === 'gameover' && showPlayAgain && (
               <div className="absolute inset-x-0 top-[62.5%] flex justify-center px-4">
                 <button
@@ -542,134 +566,13 @@ export function FlappyGame({ profile, onBackHome, onOpenProfile }: FlappyGamePro
         </div>
       </main>
 
-      {/* PlayPal-styled Settings modal/tray */}
       {settingsOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-[#031836]/70 backdrop-blur-[2px] flex items-center justify-center p-4"
-          onClick={() => setSettingsOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="flappy-settings-title"
-            data-testid="flappy-settings-dialog"
-            className="w-full max-w-[332px] player-card-frame rounded-2xl p-5 flex flex-col gap-4 text-white"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 id="flappy-settings-title" className="font-display text-xl font-bold text-amber-300">
-                Settings
-              </h2>
-              <button
-                type="button"
-                aria-label="Close settings"
-                onClick={() => setSettingsOpen(false)}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Bird Color */}
-            <div className="flex flex-col gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-blue-100/85">
-                Bird Color
-              </span>
-              <div className="grid grid-cols-2 gap-2" role="group" aria-label="Bird color">
-                {BIRD_CHOICES.map((opt) => {
-                  const active = birdChoice === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => handleBirdChoiceChange(opt.id)}
-                      className={`h-10 px-3 rounded-xl flex items-center justify-center gap-2 font-display text-sm font-semibold transition-all cursor-pointer border-2 ${
-                        active
-                          ? 'bg-amber-400 border-amber-200 text-slate-950 shadow-sm'
-                          : 'bg-[#052654] border-white/15 text-blue-100 hover:bg-white/10'
-                      }`}
-                    >
-                      {opt.id === 'random' ? (
-                        <Shuffle className="w-4 h-4 shrink-0" />
-                      ) : (
-                        <span className={`w-4 h-4 rounded-full border-2 shrink-0 ${opt.dotClass}`} />
-                      )}
-                      <span>{opt.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Sky Theme */}
-            <div className="flex flex-col gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-blue-100/85">
-                Sky
-              </span>
-              <div className="grid grid-cols-2 gap-2" role="group" aria-label="Sky theme">
-                <button
-                  type="button"
-                  aria-pressed={skyTheme === 'day'}
-                  onClick={() => handleSkyThemeChange('day')}
-                  className={`h-10 rounded-xl flex items-center justify-center gap-2 font-display text-sm font-semibold transition-all cursor-pointer border-2 ${
-                    skyTheme === 'day'
-                      ? 'bg-amber-400 border-amber-200 text-slate-950 shadow-sm'
-                      : 'bg-[#052654] border-white/15 text-blue-100 hover:bg-white/10'
-                  }`}
-                >
-                  <Sun className="w-4 h-4" />
-                  <span>Day</span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={skyTheme === 'night'}
-                  onClick={() => handleSkyThemeChange('night')}
-                  className={`h-10 rounded-xl flex items-center justify-center gap-2 font-display text-sm font-semibold transition-all cursor-pointer border-2 ${
-                    skyTheme === 'night'
-                      ? 'bg-amber-400 border-amber-200 text-slate-950 shadow-sm'
-                      : 'bg-[#052654] border-white/15 text-blue-100 hover:bg-white/10'
-                  }`}
-                >
-                  <Moon className="w-4 h-4" />
-                  <span>Night</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Sound Toggle */}
-            <div className="flex items-center justify-between gap-3 pt-1">
-              <span className="text-xs font-semibold uppercase tracking-wider text-blue-100/85">
-                Sound
-              </span>
-              <button
-                type="button"
-                data-testid="flappy-mute-btn"
-                aria-pressed={muted}
-                onClick={handleToggleMute}
-                className={`h-10 px-4 rounded-xl flex items-center gap-2 font-display text-sm font-semibold transition-all cursor-pointer border-2 ${
-                  muted
-                    ? 'bg-[#052654] border-amber-300/60 text-amber-200 hover:bg-white/10'
-                    : 'bg-emerald-500 border-emerald-200 text-slate-950 shadow-sm'
-                }`}
-              >
-                {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                <span>{muted ? 'Muted' : 'Sound On'}</span>
-              </button>
-            </div>
-
-            <div className="pt-2 border-t border-white/15 flex items-center justify-between gap-2 text-[11px] font-medium text-blue-100/75">
-              <span>Space / ↑ Flap • P Pause • M Mute</span>
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(false)}
-                className="h-8 px-3.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-display text-xs font-bold cursor-pointer"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
+        <FlappySettingsModal
+          settings={settings}
+          onChange={handleSettingsChange}
+          onResetToClassic={handleResetToClassic}
+          onClose={() => setSettingsOpen(false)}
+        />
       )}
     </div>
   );

@@ -1,7 +1,14 @@
 import {
+  drawBirdTrail,
+  drawFpsCounter,
+  drawHitboxOverlay,
+  drawWeatherEffects,
+  type FlappyEffectsState,
+} from './flappyEffects';
+import { DEFAULT_SETTINGS, type FlappySettings, type PipeStyle } from './flappySettings';
+import {
   GROUND_Y,
   LAND_HEIGHT,
-  PIPE_GAP,
   PIPE_HEIGHT,
   PIPE_WIDTH,
   WORLD_HEIGHT,
@@ -23,6 +30,8 @@ export interface AtlasRegion {
 export interface FlappyAssets {
   atlasImage: HTMLImageElement | null;
   atlasRegions: Map<string, AtlasRegion>;
+  goldPipeDown: HTMLCanvasElement | null;
+  goldPipeUp: HTMLCanvasElement | null;
   birds: Record<BirdColor, Array<HTMLImageElement | null>>;
   numbers: Array<HTMLImageElement | null>;
   pipeGreen: HTMLImageElement | null;
@@ -70,6 +79,39 @@ function parseAtlasTxt(text: string, atlasW: number, atlasH: number): Map<string
   return map;
 }
 
+function buildGoldPipeCanvas(
+  atlasImage: HTMLImageElement,
+  region: AtlasRegion,
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = region.w;
+    canvas.height = region.h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(atlasImage, region.x, region.y, region.w, region.h, 0, 0, region.w, region.h);
+    const imgData = ctx.getImageData(0, 0, region.w, region.h);
+    const data = imgData.data;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] === 0) continue;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      // Preserve dark outlines while re-tinting green shades to crisp golden brass
+      if (r < 95 && g < 95 && b < 95) continue;
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      data[i] = Math.min(255, Math.round(lum * 255 * 1.18 + 28));
+      data[i + 1] = Math.min(255, Math.round(lum * 224 + 14));
+      data[i + 2] = Math.min(255, Math.round(lum * 95));
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return canvas;
+  } catch {
+    return null;
+  }
+}
+
 async function loadFlappyFonts(): Promise<boolean> {
   if (typeof FontFace === 'undefined' || typeof document === 'undefined') {
     return false;
@@ -91,6 +133,8 @@ export function createEmptyAssets(): FlappyAssets {
   return {
     atlasImage: null,
     atlasRegions: new Map(),
+    goldPipeDown: null,
+    goldPipeUp: null,
     birds: {
       yellow: [null, null, null],
       blue: [null, null, null],
@@ -149,6 +193,10 @@ export function loadFlappyAssets(): Promise<FlappyAssets> {
         atlasImage.naturalWidth || 1024,
         atlasImage.naturalHeight || 1024,
       );
+      const downRegion = assets.atlasRegions.get('pipe_down');
+      const upRegion = assets.atlasRegions.get('pipe_up');
+      if (downRegion) assets.goldPipeDown = buildGoldPipeCanvas(atlasImage, downRegion);
+      if (upRegion) assets.goldPipeUp = buildGoldPipeCanvas(atlasImage, upRegion);
     }
 
     assets.pipeGreen = pipeGreen;
@@ -206,47 +254,6 @@ function drawFallbackSky(ctx: CanvasRenderingContext2D, skyTheme: SkyTheme): voi
   }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, WORLD_WIDTH, GROUND_Y);
-
-  // Subtle clouds
-  ctx.fillStyle = isNight ? 'rgba(255,255,255,0.16)' : '#f2fff5';
-  for (const [cx, cy, r] of [
-    [34, 308, 22],
-    [68, 302, 28],
-    [106, 310, 20],
-    [182, 306, 26],
-    [220, 300, 22],
-    [262, 308, 24],
-  ]) {
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // City skyline silhouette
-  ctx.fillStyle = isNight ? '#0c4f5f' : '#c9f0cb';
-  const blocks = [
-    [0, 332, 28],
-    [28, 318, 24],
-    [52, 338, 30],
-    [82, 310, 22],
-    [104, 328, 34],
-    [138, 316, 26],
-    [164, 334, 28],
-    [192, 308, 26],
-    [218, 326, 32],
-    [250, 318, 38],
-  ];
-  for (const [bx, by, bw] of blocks) {
-    ctx.fillRect(bx, by, bw, GROUND_Y - by);
-  }
-
-  // Bushes
-  ctx.fillStyle = isNight ? '#19694b' : '#73bf2e';
-  for (let x = 0; x < WORLD_WIDTH + 24; x += 28) {
-    ctx.beginPath();
-    ctx.arc(x, GROUND_Y - 12, 18, Math.PI, 0);
-    ctx.fill();
-  }
 }
 
 export function drawBackground(
@@ -272,33 +279,39 @@ export function drawGround(
 ): void {
   const offset = -((Math.floor(groundX) % 24) + 24);
   if (drawAtlasRegion(ctx, assets, 'land', offset, GROUND_Y, 336, LAND_HEIGHT)) {
-    if (offset + 336 < WORLD_WIDTH + 8) {
+    if (offset + 336 < WORLD_WIDTH + 16) {
       drawAtlasRegion(ctx, assets, 'land', offset + 336, GROUND_Y, 336, LAND_HEIGHT);
     }
     return;
   }
 
-  // Fallback pixel ground
   ctx.fillStyle = '#ded895';
   ctx.fillRect(0, GROUND_Y, WORLD_WIDTH, LAND_HEIGHT);
   ctx.fillStyle = '#543847';
   ctx.fillRect(0, GROUND_Y, WORLD_WIDTH, 2);
   ctx.fillStyle = '#73bf2e';
   ctx.fillRect(0, GROUND_Y + 2, WORLD_WIDTH, 14);
-  ctx.fillStyle = '#558c22';
-  for (let x = offset - 24; x < WORLD_WIDTH + 24; x += 24) {
-    ctx.fillRect(x, GROUND_Y + 2, 12, 14);
-  }
-  ctx.fillStyle = '#d7a84e';
-  ctx.fillRect(0, GROUND_Y + 16, WORLD_WIDTH, 4);
 }
 
-function drawFallbackPipe(ctx: CanvasRenderingContext2D, x: number, y: number, isTop: boolean): void {
+function drawFallbackPipe(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  isTop: boolean,
+  pipeStyle: PipeStyle,
+): void {
+  const palette =
+    pipeStyle === 'red'
+      ? ['#9b2c2c', '#f56565', '#c53030', '#742a2a']
+      : pipeStyle === 'gold'
+        ? ['#a16207', '#fde047', '#eab308', '#713f12']
+        : ['#558c22', '#9ce659', '#73bf2e', '#4c7a1e'];
+
   const grad = ctx.createLinearGradient(x, 0, x + PIPE_WIDTH, 0);
-  grad.addColorStop(0, '#558c22');
-  grad.addColorStop(0.22, '#9ce659');
-  grad.addColorStop(0.55, '#73bf2e');
-  grad.addColorStop(1, '#4c7a1e');
+  grad.addColorStop(0, palette[0]);
+  grad.addColorStop(0.22, palette[1]);
+  grad.addColorStop(0.55, palette[2]);
+  grad.addColorStop(1, palette[3]);
 
   ctx.fillStyle = grad;
   ctx.fillRect(x + 2, y, PIPE_WIDTH - 4, PIPE_HEIGHT);
@@ -318,60 +331,26 @@ export function drawPipePair(
   x: number,
   gapTop: number,
   gapSize: number,
+  pipeStyle: PipeStyle,
 ): void {
   const px = Math.round(x);
   const topPipeY = Math.round(gapTop - PIPE_HEIGHT);
   const bottomPipeY = Math.round(gapTop + gapSize);
 
-  const drewTop = drawAtlasRegion(ctx, assets, 'pipe_down', px, topPipeY, PIPE_WIDTH, PIPE_HEIGHT);
-  const drewBottom = drawAtlasRegion(
-    ctx,
-    assets,
-    'pipe_up',
-    px,
-    bottomPipeY,
-    PIPE_WIDTH,
-    PIPE_HEIGHT,
-  );
-
-  if (drewTop && drewBottom) {
+  if (pipeStyle === 'gold' && assets.goldPipeDown && assets.goldPipeUp) {
+    ctx.drawImage(assets.goldPipeDown, px, topPipeY, PIPE_WIDTH, PIPE_HEIGHT);
+    ctx.drawImage(assets.goldPipeUp, px, bottomPipeY, PIPE_WIDTH, PIPE_HEIGHT);
     return;
   }
 
-  if (assets.pipeGreen) {
-    // Bottom pipe uses upright pipe-green.png
-    ctx.drawImage(
-      assets.pipeGreen,
-      0,
-      0,
-      assets.pipeGreen.naturalWidth,
-      Math.min(PIPE_HEIGHT, assets.pipeGreen.naturalHeight),
-      px,
-      bottomPipeY,
-      PIPE_WIDTH,
-      PIPE_HEIGHT,
-    );
-    // Top pipe flipped vertically
-    ctx.save();
-    ctx.translate(px + PIPE_WIDTH / 2, topPipeY + PIPE_HEIGHT / 2);
-    ctx.scale(1, -1);
-    ctx.drawImage(
-      assets.pipeGreen,
-      0,
-      0,
-      assets.pipeGreen.naturalWidth,
-      Math.min(PIPE_HEIGHT, assets.pipeGreen.naturalHeight),
-      -PIPE_WIDTH / 2,
-      -PIPE_HEIGHT / 2,
-      PIPE_WIDTH,
-      PIPE_HEIGHT,
-    );
-    ctx.restore();
-    return;
-  }
+  const downName = pipeStyle === 'red' ? 'pipe2_down' : 'pipe_down';
+  const upName = pipeStyle === 'red' ? 'pipe2_up' : 'pipe_up';
+  const drewTop = drawAtlasRegion(ctx, assets, downName, px, topPipeY, PIPE_WIDTH, PIPE_HEIGHT);
+  const drewBottom = drawAtlasRegion(ctx, assets, upName, px, bottomPipeY, PIPE_WIDTH, PIPE_HEIGHT);
+  if (drewTop && drewBottom) return;
 
-  drawFallbackPipe(ctx, px, topPipeY, true);
-  drawFallbackPipe(ctx, px, bottomPipeY, false);
+  drawFallbackPipe(ctx, px, topPipeY, true, pipeStyle);
+  drawFallbackPipe(ctx, px, bottomPipeY, false, pipeStyle);
 }
 
 function drawFallbackBird(
@@ -394,14 +373,12 @@ function drawFallbackBird(
   ctx.fill();
   ctx.stroke();
 
-  // Wing
   ctx.fillStyle = '#fff5d1';
   ctx.beginPath();
   ctx.ellipse(-5, 1 + wingOffset * 0.5, 7, 4.5, wingOffset * 0.08, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Eye
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
   ctx.arc(7, -4, 4.5, 0, Math.PI * 2);
@@ -412,7 +389,6 @@ function drawFallbackBird(
   ctx.arc(8.5, -4, 1.8, 0, Math.PI * 2);
   ctx.fill();
 
-  // Beak
   ctx.fillStyle = '#f26f21';
   ctx.beginPath();
   ctx.ellipse(12, 3, 6, 3.5, 0, 0, Math.PI * 2);
@@ -428,10 +404,14 @@ export function drawBird(
   y: number,
   rotation: number,
   wingFrame: 0 | 1 | 2,
+  scale = 1,
 ): void {
   ctx.save();
   ctx.translate(Math.round(x), Math.round(y));
   ctx.rotate(rotation);
+  if (scale !== 1) {
+    ctx.scale(scale, scale);
+  }
 
   const sprite = assets.birds[color][wingFrame];
   if (sprite) {
@@ -460,10 +440,9 @@ export function drawBigScore(
   const str = String(Math.max(0, Math.floor(score)));
   const spacing = 2;
 
-  const digitImgs = str.split('').map((ch) => {
-    const d = Number.parseInt(ch, 10);
-    return { d, img: assets.numbers[d] ?? null };
-  });
+  const digitImgs = str.split('').map((ch) => ({
+    img: assets.numbers[Number.parseInt(ch, 10)] ?? null,
+  }));
 
   if (digitImgs.every((item) => item.img !== null)) {
     const totalW =
@@ -480,21 +459,6 @@ export function drawBigScore(
     return;
   }
 
-  // Try atlas font_048..font_057
-  const regions = str.split('').map((ch) => assets.atlasRegions.get(`font_0${48 + Number(ch)}`));
-  if (assets.atlasImage && regions.every(Boolean)) {
-    const totalW =
-      regions.reduce((sum, r) => sum + (r?.w ?? 24), 0) + spacing * (regions.length - 1);
-    let cursorX = Math.round(centerX - totalW / 2);
-    for (const r of regions) {
-      if (!r) continue;
-      ctx.drawImage(assets.atlasImage, r.x, r.y, r.w, r.h, cursorX, topY, r.w, r.h);
-      cursorX += r.w + spacing;
-    }
-    return;
-  }
-
-  // Font fallback
   ctx.save();
   ctx.font = `700 36px ${assets.fontsLoaded ? 'FlappyBold, ' : ''}"Fredoka", sans-serif`;
   ctx.textAlign = 'center';
@@ -524,8 +488,7 @@ function drawSmallRightAlignedScore(
     const totalW = str.length * digitW + Math.max(0, str.length - 1) * spacing;
     let cursorX = Math.round(rightX - totalW);
     for (const ch of str) {
-      const name = `number_score_0${ch}`;
-      drawAtlasRegion(ctx, assets, name, cursorX, topY, digitW, digitH);
+      drawAtlasRegion(ctx, assets, `number_score_0${ch}`, cursorX, topY, digitW, digitH);
       cursorX += digitW + spacing;
     }
     return;
@@ -583,7 +546,6 @@ function drawMedal(
     ctx.restore();
   }
 
-  // Subtle sparkle blink on earned medal
   const blinkIdx = Math.floor(elapsed * 6) % 8;
   if (blinkIdx < 3) {
     const bx = x + (Math.floor(elapsed * 2) % 2 === 0 ? 6 : 28);
@@ -592,10 +554,24 @@ function drawMedal(
   }
 }
 
-export function drawReadyOverlay(
-  ctx: CanvasRenderingContext2D,
-  assets: FlappyAssets,
-): void {
+function drawCustomPill(ctx: CanvasRenderingContext2D, cx: number, cy: number): void {
+  ctx.save();
+  ctx.fillStyle = '#f59e0b';
+  ctx.strokeStyle = '#451a03';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(cx - 26, cy - 8, 52, 16, 4);
+  ctx.fill();
+  ctx.stroke();
+  ctx.font = '700 8px "JetBrains Mono", ui-monospace, monospace';
+  ctx.fillStyle = '#0f172a';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('CUSTOM', cx, cy + 0.5);
+  ctx.restore();
+}
+
+export function drawReadyOverlay(ctx: CanvasRenderingContext2D, assets: FlappyAssets): void {
   if (!drawAtlasRegion(ctx, assets, 'text_ready', Math.round((WORLD_WIDTH - 196) / 2), 92, 196, 62)) {
     ctx.save();
     ctx.font = `700 32px ${assets.fontsLoaded ? 'FlappyBold, ' : ''}"Fredoka", sans-serif`;
@@ -617,7 +593,6 @@ export function drawGameOverOverlay(
   assets: FlappyAssets,
   state: FlappyState,
 ): void {
-  // Game Over title fades in cleanly
   const titleAlpha = Math.min(1, state.deathTime / 0.22);
   ctx.save();
   ctx.globalAlpha = titleAlpha;
@@ -637,7 +612,6 @@ export function drawGameOverOverlay(
 
   if (state.cardProgress <= 0) return;
 
-  // Classic ease-out slide up for score panel
   const eased = 1 - (1 - state.cardProgress) ** 3;
   const targetY = 166;
   const panelY = Math.round(WORLD_HEIGHT + (targetY - WORLD_HEIGHT) * eased);
@@ -652,20 +626,25 @@ export function drawGameOverOverlay(
     ctx.roundRect(panelX, panelY, 238, 126, 8);
     ctx.fill();
     ctx.stroke();
-
-    ctx.fillStyle = '#d48248';
-    ctx.font = `700 12px ${assets.fontsLoaded ? 'FlappyFont, ' : ''}"Plus Jakarta Sans", sans-serif`;
-    ctx.textAlign = 'right';
-    ctx.fillText('SCORE', panelX + 210, panelY + 28);
-    ctx.fillText('BEST', panelX + 210, panelY + 72);
     ctx.restore();
   }
 
-  drawMedal(ctx, assets, state.medal, panelX + 32, panelY + 46, state.elapsed);
-  drawSmallRightAlignedScore(ctx, assets, state.score, panelX + 212, panelY + 36);
-  drawSmallRightAlignedScore(ctx, assets, state.bestScore, panelX + 212, panelY + 80);
+  if (state.isFairRun) {
+    drawMedal(ctx, assets, state.medal, panelX + 32, panelY + 46, state.elapsed);
+  } else {
+    drawCustomPill(ctx, panelX + 54, panelY + 68);
+  }
 
-  if (state.isNewBest) {
+  drawSmallRightAlignedScore(ctx, assets, state.score, panelX + 212, panelY + 36);
+  drawSmallRightAlignedScore(
+    ctx,
+    assets,
+    state.isFairRun ? state.bestScore : state.bestCustomScore,
+    panelX + 212,
+    panelY + 80,
+  );
+
+  if (state.isFairRun && state.isNewBest) {
     if (!drawAtlasRegion(ctx, assets, 'new', panelX + 144, panelY + 61, 32, 14)) {
       ctx.save();
       ctx.fillStyle = '#e53935';
@@ -685,32 +664,50 @@ export function renderFlappyFrame(
   assets: FlappyAssets,
   state: FlappyState,
   wingFrame: 0 | 1 | 2,
+  settings: FlappySettings = DEFAULT_SETTINGS,
+  effects?: FlappyEffectsState,
 ): void {
   ctx.imageSmoothingEnabled = false;
   ctx.save();
 
-  // Strictly clip rendering to the logical frame so nothing ever bleeds past the edges
   ctx.beginPath();
   ctx.rect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
   ctx.clip();
 
-  // Pre-fill solid sky and sand base so even screen shake never exposes container background
+  // Solid base fill prevents any sub-pixel/shake background bleed along frame edges
   ctx.fillStyle = state.skyTheme === 'night' ? '#008793' : '#4ec0ca';
-  ctx.fillRect(0, 0, WORLD_WIDTH, GROUND_Y);
-  ctx.fillStyle = '#ded895';
-  ctx.fillRect(0, GROUND_Y, WORLD_WIDTH, LAND_HEIGHT);
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
-  // Keep sky backdrop unshifted so outer edges never tear during Game Over shake
+  // Flip the rendered game world vertically in Upside Down mode (HUD stays upright)
+  ctx.save();
+  if (settings.upsideDown) {
+    ctx.translate(0, WORLD_HEIGHT);
+    ctx.scale(1, -1);
+  }
+
+  // Subtle horizontal/rotation camera wave in Drunk mode
+  const drunkX =
+    settings.drunkMode && state.phase !== 'paused'
+      ? Math.sin(state.elapsed * 2.1) * 6
+      : 0;
+  const drunkRot =
+    settings.drunkMode && state.phase !== 'paused'
+      ? Math.sin(state.elapsed * 1.45) * 0.035
+      : 0;
+
+  if (drunkX !== 0 || drunkRot !== 0) {
+    ctx.translate(WORLD_WIDTH / 2 + drunkX, WORLD_HEIGHT / 2);
+    ctx.rotate(drunkRot);
+    ctx.scale(1.06, 1.06);
+    ctx.translate(-WORLD_WIDTH / 2, -WORLD_HEIGHT / 2);
+  }
+
   drawBackground(ctx, assets, state.skyTheme);
 
-  const shakeX =
-    state.shakeTime > 0
-      ? Math.round((Math.random() * 2 - 1) * 4 * (state.shakeTime / 0.22))
-      : 0;
-  const shakeY =
-    state.shakeTime > 0
-      ? Math.round((Math.random() * 2 - 1) * 4 * (state.shakeTime / 0.22))
-      : 0;
+  // Impact shake shifts only gameplay layers so sky edges stay rock solid
+  const doShake = settings.screenShake && state.shakeTime > 0;
+  const shakeX = doShake ? Math.round((Math.random() * 2 - 1) * 4 * (state.shakeTime / 0.22)) : 0;
+  const shakeY = doShake ? Math.round((Math.random() * 2 - 1) * 4 * (state.shakeTime / 0.22)) : 0;
 
   ctx.save();
   if (shakeX !== 0 || shakeY !== 0) {
@@ -718,10 +715,14 @@ export function renderFlappyFrame(
   }
 
   for (const pipe of state.pipes) {
-    drawPipePair(ctx, assets, pipe.x, pipe.gapTop, PIPE_GAP);
+    drawPipePair(ctx, assets, pipe.x, pipe.gapTop, pipe.gapSize, settings.pipeStyle);
   }
 
   drawGround(ctx, assets, state.groundX);
+
+  if (effects) {
+    drawBirdTrail(ctx, effects, state);
+  }
 
   drawBird(
     ctx,
@@ -731,9 +732,19 @@ export function renderFlappyFrame(
     state.birdY,
     state.birdRotation,
     wingFrame,
+    state.birdScale,
   );
 
+  if (settings.showHitboxes) {
+    drawHitboxOverlay(ctx, state);
+  }
+
   ctx.restore();
+  ctx.restore(); // end upside-down / drunk world transform
+
+  if (effects) {
+    drawWeatherEffects(ctx, effects);
+  }
 
   if (state.phase === 'ready') {
     drawReadyOverlay(ctx, assets);
@@ -741,6 +752,10 @@ export function renderFlappyFrame(
     drawBigScore(ctx, assets, state.score, WORLD_WIDTH / 2, 46);
   } else if (state.phase === 'gameover') {
     drawGameOverOverlay(ctx, assets, state);
+  }
+
+  if (settings.showFps && effects) {
+    drawFpsCounter(ctx, effects.fps);
   }
 
   if (state.flashAlpha > 0.01) {

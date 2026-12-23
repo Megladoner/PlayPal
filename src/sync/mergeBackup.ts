@@ -55,8 +55,8 @@ function maxCounts<T extends object>(a: T, b: T): T {
   return out;
 }
 
-/** Runs untrusted backup data through the same sanitizers the games use. */
-function normalize(raw: unknown): BackupPayload {
+/** The games this build knows, run through the same sanitizers the games use. */
+export function knownGames(raw: unknown): BackupPayload {
   const source = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const read = (value: unknown) => ({ getItem: () => JSON.stringify(value ?? null), setItem: () => {} });
   const ludo = createEmptyLudoStats();
@@ -70,7 +70,7 @@ function normalize(raw: unknown): BackupPayload {
 }
 
 export function emptyBackup(): BackupPayload {
-  return normalize(null);
+  return knownGames(null);
 }
 
 function unionById<T extends { id: string; playedAt: number }>(local: T[], remote: T[], cap: number): T[] {
@@ -87,13 +87,16 @@ function onlyIn(local: string[], remote: string[]): string[] {
 }
 
 export function mergeBackup(local: unknown, remote: unknown): BackupPayload {
-  const a = normalize(local);
-  const b = remote ? normalize(remote) : a;
+  const a = knownGames(local);
+  const b = remote ? knownGames(remote) : a;
 
   const bestA = a.flappy.bestClassicReplay;
   const bestB = b.flappy.bestClassicReplay;
 
   return {
+    // Games added after this build was made are carried along untouched, so an old tab cannot erase them.
+    ...(local as object),
+    ...(remote as object),
     ludoStats: maxCounts(a.ludoStats, b.ludoStats),
     chess: {
       version: 1,
@@ -128,7 +131,7 @@ export function mergeBackup(local: unknown, remote: unknown): BackupPayload {
 }
 
 export function readLocalBackup(storage: BackupStorage): BackupPayload {
-  return normalize({
+  return knownGames({
     ludoStats: parse(storage.getItem(PROFILE_STORAGE_KEY))?.stats?.ludo,
     chess: parse(storage.getItem(CHESS_STATS_STORAGE_KEY)),
     flappy: parse(storage.getItem(FLAPPY_STATS_STORAGE_KEY)),

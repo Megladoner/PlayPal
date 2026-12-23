@@ -123,3 +123,13 @@ test('applyBackup keeps local name and avatar, and the payload never carries the
   assert.ok(storage.getItem('playpal_flappy_stats_v1'));
   assert.ok(storage.getItem('playpal_carrom_stats_v1'));
 });
+
+test('passes through games this build does not know about, preferring the server copy', () => {
+  const snake = { totals: { best: 9 } };
+  const local = backup((b) => { b.ludoStats.wins = 2; });
+  const merged: any = mergeBackup(local, { ...emptyBackup(), snake });
+  assert.deepEqual(merged.snake, snake);
+  assert.equal(merged.ludoStats.wins, 2);
+  assert.deepEqual((mergeBackup(merged, null) as any).snake, snake);
+  assert.deepEqual((mergeBackup({ ...local, snake: { old: 1 } }, merged) as any).snake, snake);
+});

@@ -2,6 +2,7 @@ import { emit, STATS_MERGED_EVENT, STATS_UPDATED_EVENT } from './events.ts';
 import {
   applyBackup,
   emptyBackup,
+  knownGames,
   mergeBackup,
   readLocalBackup,
   type BackupPayload,
@@ -149,7 +150,7 @@ async function runSync(): Promise<void> {
       const remote: AccountResult['backup'] = response.data.backup;
       const local = readLocalBackup(store());
       const merged = mergeBackup(local, remote?.payload);
-      if (JSON.stringify(merged) !== JSON.stringify(local)) writeLocal(merged);
+      if (JSON.stringify(knownGames(merged)) !== JSON.stringify(local)) writeLocal(merged);
 
       const outgoing = fitPayload(merged);
       let version = remote?.version ?? 0;

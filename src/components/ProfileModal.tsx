@@ -36,6 +36,9 @@ import {
   type ProfileInput,
   type UserProfile,
 } from '../profile/profileStore';
+import { STATS_MERGED_EVENT } from '../sync/events';
+import { adoptAccount, isSyncConfigured, type AccountResult } from '../sync/syncClient';
+import { AccountFields, AccountPanel, useAccountForm } from './AccountSync';
 import { PlayerAvatar } from './PlayerAvatar';
 import { SlidingPillGroup } from './SlidingPill';
 
@@ -75,6 +78,10 @@ export function ProfileModal({
   const [showFlappyReplays, setShowFlappyReplays] = useState(false);
   const [carromStats, setCarromStats] = useState<CarromStatsStore>(() => loadCarromStats());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // Accounts exist only when a sync server is configured; otherwise the gate is unchanged.
+  const account = useAccountForm('register');
+  const needsAccount = isOnboarding && isSyncConfigured();
+  const isLogin = needsAccount && account.kind === 'login';
 
   useEffect(() => {
     if (isOnboarding || activeTab !== 'stats') return;
@@ -82,6 +89,16 @@ export function ProfileModal({
     setFlappyStats(loadFlappyStats());
     setCarromStats(loadCarromStats());
   }, [activeTab, isOnboarding]);
+
+  useEffect(() => {
+    const onMerged = () => {
+      setChessStats(loadChessStats());
+      setFlappyStats(loadFlappyStats());
+      setCarromStats(loadCarromStats());
+    };
+    window.addEventListener(STATS_MERGED_EVENT, onMerged);
+    return () => window.removeEventListener(STATS_MERGED_EVENT, onMerged);
+  }, []);
 
   const replayGroups = useMemo(() => {
     const sorted = [...chessStats.recentGames].sort((a, b) => b.playedAt - a.playedAt);
@@ -149,20 +166,33 @@ export function ProfileModal({
     }
   };
 
+  const profileInput = (displayName: string): ProfileInput => ({
+    name: displayName,
+    avatarType: avatarType === 'custom' && customImageDataUrl ? 'custom' : 'preset',
+    avatarId,
+    customImageDataUrl: avatarType === 'custom' ? customImageDataUrl : undefined,
+  });
+
+  const enterWithAccount = (result: AccountResult) => {
+    const displayName = sanitizeProfileName(result.user.displayName) || result.user.username;
+    // Saves the local profile first, so the account's stats have somewhere to go.
+    onSave(profileInput(displayName));
+    void adoptAccount(result);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = sanitizeProfileName(name);
-    if (!cleanName) {
+    if (!cleanName && !isLogin) {
       setError('Please enter your name to continue.');
       return;
     }
     setError('');
-    onSave({
-      name: cleanName,
-      avatarType: avatarType === 'custom' && customImageDataUrl ? 'custom' : 'preset',
-      avatarId,
-      customImageDataUrl: avatarType === 'custom' ? customImageDataUrl : undefined,
-    });
+    if (needsAccount) {
+      void account.submit(cleanName, enterWithAccount);
+      return;
+    }
+    onSave(profileInput(cleanName));
     if (!isOnboarding) {
       setSavedNotice(true);
       window.setTimeout(() => setSavedNotice(false), 1800);
@@ -281,6 +311,8 @@ export function ProfileModal({
           </SlidingPillGroup>
         )}
 
+        {!isOnboarding && activeTab === 'profile' && profile && <AccountPanel displayName={profile.name} />}
+
         {/* Profile Form */}
         {(isOnboarding || activeTab === 'profile') && (
           <form onSubmit={handleSubmit} className="flex flex-col gap-4 ui-panel-enter">
@@ -358,35 +390,44 @@ export function ProfileModal({
               </div>
             </div>
 
-            {/* Name Input */}
-            <div className="flex flex-col gap-1">
-              <label htmlFor="profile-name-input" className="text-xs font-medium text-blue-100">
-                Display name
-              </label>
-              <input
-                id="profile-name-input"
-                data-testid="profile-name-input"
-                type="text"
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  if (error) setError('');
-                }}
-                placeholder="Enter your name"
-                maxLength={18}
-                autoFocus={isOnboarding}
-                className="h-11 rounded-xl bg-[#052654] border border-white/25 px-3.5 text-sm font-medium text-white placeholder:text-blue-200/50 focus:outline-none focus:ring-2 focus:ring-amber-300"
-              />
-              {error && (
-                <div className="text-xs font-medium text-rose-300" role="alert">
-                  {error}
-                </div>
-              )}
-            </div>
+            {needsAccount && <AccountFields.Tabs form={account} />}
+
+            {!isLogin && (
+              <div className="flex flex-col gap-1">
+                <label htmlFor="profile-name-input" className="text-xs font-medium text-blue-100">
+                  Display name
+                </label>
+                <input
+                  id="profile-name-input"
+                  data-testid="profile-name-input"
+                  type="text"
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (error) setError('');
+                  }}
+                  placeholder="Enter your name"
+                  maxLength={18}
+                  autoFocus={isOnboarding}
+                  className="h-11 rounded-xl bg-[#052654] border border-white/25 px-3.5 text-sm font-medium text-white placeholder:text-blue-200/50 focus:outline-none focus:ring-2 focus:ring-amber-300"
+                />
+                {error && (
+                  <div className="text-xs font-medium text-rose-300" role="alert">
+                    {error}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {needsAccount && <AccountFields.Inputs form={account} onPlayOffline={() => {
+              const cleanName = sanitizeProfileName(name);
+              if (cleanName) onSave(profileInput(cleanName));
+            }} />}
 
             <button
               type="submit"
               data-testid="profile-save-button"
+              disabled={needsAccount && account.busy}
               className="w-full h-11 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-slate-950 font-display font-bold text-base flex items-center justify-center gap-2 border border-emerald-200/80 shadow-[0_6px_18px_rgba(16,185,129,0.35)] transition-all cursor-pointer"
             >
               {savedNotice ? (
@@ -394,6 +435,10 @@ export function ProfileModal({
                   <Check className="w-4 h-4 stroke-[3]" />
                   <span>Saved</span>
                 </>
+              ) : needsAccount && account.busy ? (
+                <span>Please wait…</span>
+              ) : isLogin ? (
+                <span>Log in</span>
               ) : isOnboarding && pendingRoomCode ? (
                 <span>Continue to Room</span>
               ) : isOnboarding ? (

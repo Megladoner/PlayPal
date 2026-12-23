@@ -14,6 +14,7 @@ import {
   type FlappyState,
   type MedalTier,
 } from './flappyTypes';
+import { notifyStatsUpdated } from '../sync/events.ts';
 
 export const FLAPPY_STATS_STORAGE_KEY = 'playpal_flappy_stats_v1';
 export const FLAPPY_MAX_REPLAYS = 100;
@@ -365,6 +366,7 @@ export function recordFlappyRun(
   };
 
   saveFlappyStats(nextStore, storage);
+  notifyStatsUpdated();
   return { store: nextStore, recorded: true };
 }
 

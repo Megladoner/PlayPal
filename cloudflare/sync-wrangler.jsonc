@@ -1,0 +1,12 @@
+{
+  "name": "playpal-sync",
+  "main": "sync-worker.ts",
+  "compatibility_date": "2025-05-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "playpal-db",
+      "database_id": "ced68387-6f0a-4f2c-b239-d1117ce65713"
+    }
+  ]
+}

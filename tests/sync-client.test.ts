@@ -103,3 +103,23 @@ test('a revoked session is cleared and local stats are kept', async () => {
   assert.equal(getSession(), null);
   assert.equal(wins(laptop), 4);
 });
+
+test('an older build keeps a newer game on the server and does not rewrite local stats for it', async () => {
+  const tablet = device(1);
+  use(tablet);
+  await adoptAccount(await requestAccount('register', 'cleo', 'secret1', 'Cleo'));
+  const payload = { ...JSON.parse(serverRow('cleo').payload_json), snake: { best: 9 } };
+  DB.sqlite.prepare('UPDATE user_backups SET payload_json = ?, version = version + 1').run(JSON.stringify(payload));
+
+  let writes = 0;
+  const setItem = tablet.setItem;
+  tablet.setItem = (k, v) => { if (k === 'playpal_profile_v1') writes += 1; setItem(k, v); };
+  await syncNow();
+  assert.equal(writes, 0);
+
+  setWins(tablet, 3);
+  markDirty();
+  await syncNow();
+  assert.equal(serverWins('cleo'), 3);
+  assert.deepEqual(JSON.parse(serverRow('cleo').payload_json).snake, { best: 9 });
+});

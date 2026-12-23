@@ -44,6 +44,8 @@ export const MAX_MESSAGE_LENGTH = 8_192;
 export const MAX_CREATE_JOIN_MESSAGE_LENGTH = 64_000;
 const WS_OPEN_STATE = 1;
 const ROOM_STATE_KEY = 'carromRoomState';
+// Hard safety floor so a coarse timer can never degenerate into a tight retry loop.
+const MIN_ALARM_DELAY_MS = 5_000;
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -89,6 +91,7 @@ export class CarromRoom {
   private readonly engine: CarromRoomEngine;
   private sessions = new Map<WebSocket, SessionInfo>();
   private socketsByToken = new Map<string, WebSocket>();
+  private lastScheduledAlarmMs: number | null = null;
 
   constructor(ctx: DurableObjectStateLike, _env: CarromWorkerEnv) {
     this.ctx = ctx;
@@ -115,6 +118,14 @@ export class CarromRoom {
           }
         }
         this.engine.state = saved;
+        const deadlineRes = this.engine.checkDeadlines(now);
+        if (deadlineRes.deleteStorage) {
+          this.engine.state = null;
+          this.lastScheduledAlarmMs = null;
+          await this.ctx.storage.deleteAlarm();
+          await this.ctx.storage.deleteAll();
+          return;
+        }
         await this.persistAndSchedule();
       }
     });
@@ -122,15 +133,22 @@ export class CarromRoom {
 
   private async persistAndSchedule(): Promise<void> {
     if (!this.engine.state || this.engine.state.status === 'closed') {
+      this.lastScheduledAlarmMs = null;
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       return;
     }
+    const now = Date.now();
     await this.ctx.storage.put(ROOM_STATE_KEY, this.engine.state);
-    const nextAlarm = this.engine.getNextAlarmTime();
-    if (nextAlarm !== null) {
-      await this.ctx.storage.setAlarm(Math.max(Date.now() + 50, nextAlarm));
+    const nextAlarm = this.engine.getNextAlarmTime(now);
+    if (nextAlarm !== null && Number.isFinite(nextAlarm)) {
+      const target = Math.max(now + MIN_ALARM_DELAY_MS, Math.ceil(nextAlarm));
+      if (this.lastScheduledAlarmMs !== target) {
+        this.lastScheduledAlarmMs = target;
+        await this.ctx.storage.setAlarm(target);
+      }
     } else {
+      this.lastScheduledAlarmMs = null;
       await this.ctx.storage.deleteAlarm();
     }
   }
@@ -208,6 +226,7 @@ export class CarromRoom {
   }
 
   public async alarm(): Promise<void> {
+    this.lastScheduledAlarmMs = null;
     const result = this.engine.checkDeadlines(Date.now());
     if (result.closeRoom) {
       this.closeAllSockets(1000, result.closeReason ?? 'Room closed.');
@@ -219,6 +238,7 @@ export class CarromRoom {
     }
     if (result.deleteStorage) {
       this.engine.state = null;
+      this.lastScheduledAlarmMs = null;
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       return;
@@ -469,6 +489,7 @@ export class CarromRoom {
     }
     if (res.deleteStorage) {
       this.engine.state = null;
+      this.lastScheduledAlarmMs = null;
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       return;

@@ -328,3 +328,58 @@ test('validates live striker_preview updates, clamps bounds/power, and rejects w
   assert.equal(clearAim.strikerPreview?.angleRad, null);
   assert.equal(clearAim.strikerPreview?.power, null);
 });
+
+test('no alarms scheduled during active connected match, and finished rooms never loop 50ms alarms for disconnected seats', () => {
+  const clock = makeClock();
+  const engine = new CarromRoomEngine({ now: clock.now });
+  engine.createRoom('ALRM01', { name: 'Alice', token: TOKENS.host });
+  engine.joinRoom({ name: 'Bob', token: TOKENS.opp });
+  assert.equal(engine.handleStartGame('white').ok, true);
+
+  // Active match with both players connected -> zero alarms
+  assert.equal(engine.getNextAlarmTime(clock.now()), null);
+
+  // Taking a shot does not schedule any alarm
+  assert.equal(
+    engine.handleShoot('white', { strikerX: 300, angleRad: -Math.PI / 2, power: 0.7 }).ok,
+    true,
+  );
+  assert.equal(engine.getNextAlarmTime(clock.now()), null);
+
+  // One player disconnects during active play -> exactly one 90s grace alarm
+  engine.markDisconnectedByToken(TOKENS.opp);
+  const graceAlarm = engine.getNextAlarmTime(clock.now());
+  assert.equal(graceAlarm, clock.now() + CARROM_DISCONNECT_GRACE_MS);
+
+  // Reconnect clears the alarm immediately
+  engine.joinRoom({ name: 'Bob', token: TOKENS.opp });
+  assert.equal(engine.getNextAlarmTime(clock.now()), null);
+
+  // Match finishes via disconnect forfeit; the forfeited seat stays disconnected past 90s
+  engine.markDisconnectedByToken(TOKENS.opp);
+  clock.advance(CARROM_DISCONNECT_GRACE_MS);
+  const forfeitRes = engine.checkDeadlines(clock.now());
+  assert.equal(forfeitRes.broadcastState, true);
+  assert.equal(engine.state?.status, 'finished');
+  const finishedAt = engine.state!.finishedAt!;
+
+  // Must ONLY schedule the single 30-minute finished-room cleanup alarm (never the expired 90s seat alarm)
+  const expectedCleanup = finishedAt + 30 * 60_000;
+  assert.equal(engine.getNextAlarmTime(clock.now()), expectedCleanup);
+
+  // Also disconnect the other player + a spectator and advance past 90s
+  engine.joinRoom({ name: 'Cara', token: TOKENS.spec1 });
+  engine.markDisconnectedByToken(TOKENS.host);
+  engine.markDisconnectedByToken(TOKENS.spec1);
+  clock.advance(CARROM_DISCONNECT_GRACE_MS + 60_000);
+  const tickRes = engine.checkDeadlines(clock.now());
+  assert.equal(tickRes.closeRoom, undefined);
+  assert.equal(engine.getNextAlarmTime(clock.now()), expectedCleanup);
+
+  // At 30m after finish, room closes cleanly with deleteStorage and zero remaining alarms
+  clock.advance(30 * 60_000);
+  const cleanupRes = engine.checkDeadlines(clock.now());
+  assert.equal(cleanupRes.closeRoom, true);
+  assert.equal(cleanupRes.deleteStorage, true);
+  assert.equal(engine.getNextAlarmTime(clock.now()), null);
+});

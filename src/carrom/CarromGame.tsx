@@ -443,7 +443,7 @@ export function CarromGame({
 
   const queueStrikerPreview = useCallback(
     (strikerX: number, aim: { angleRad: number; power: number } | null, immediate = false) => {
-      const PREVIEW_INTERVAL_MS = 35;
+      const PREVIEW_INTERVAL_MS = 90;
       const now = performance.now();
       const sendNow = () => {
         lastPreviewSendAtRef.current = performance.now();
@@ -789,7 +789,7 @@ export function CarromGame({
             g.strikerX = remoteTargetX;
             remoteStrikerTargetXRef.current = null;
           } else {
-            const blend = 1 - Math.exp(-Math.min(rawDt, MAX_FRAME_DT) * 24);
+            const blend = 1 - Math.exp(-Math.min(rawDt, MAX_FRAME_DT) * 18);
             const nextX = striker.x + diff * blend;
             striker.x = nextX;
             striker.y = by;

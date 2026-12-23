@@ -1191,37 +1191,48 @@ export class CarromRoomEngine {
       return { ok: true, closeRoom: true, closeReason: 'Room expired.', deleteStorage: true };
     }
 
-    if (s.status === 'finished' && s.finishedAt !== null && now - s.finishedAt >= FINISHED_ABANDON_MS) {
-      s.status = 'closed';
-      return { ok: true, closeRoom: true, closeReason: 'Room expired.', deleteStorage: true };
+    if (s.status === 'finished') {
+      const finishedAt = s.finishedAt ?? s.updatedAt;
+      s.finishedAt = finishedAt;
+      if (now - finishedAt >= FINISHED_ABANDON_MS) {
+        s.status = 'closed';
+        return { ok: true, closeRoom: true, closeReason: 'Room expired.', deleteStorage: true };
+      }
     }
 
     return { ok: true, broadcastState: changed, notices };
   }
 
-  public getNextAlarmTime(): number | null {
+  public getNextAlarmTime(now: number = this.nowFn()): number | null {
     if (!this.state || this.state.status === 'closed') return null;
     const s = this.state;
     const times: number[] = [];
 
-    for (const side of ['white', 'black'] as PlayerSide[]) {
-      const seat = s.seats[side];
-      if (seat && !seat.connected && seat.disconnectedAt !== null) {
-        times.push(seat.disconnectedAt + CARROM_DISCONNECT_GRACE_MS);
+    // Only schedule 90s disconnect hold alarms while waiting or playing.
+    // Finished rooms must never keep disconnect alarms because checkDeadlines()
+    // does not forfeit finished seats — doing so caused a 20 Hz (50ms) alarm loop.
+    if (s.status === 'waiting' || s.status === 'playing') {
+      for (const side of ['white', 'black'] as PlayerSide[]) {
+        const seat = s.seats[side];
+        if (seat && !seat.connected && seat.disconnectedAt !== null) {
+          times.push(seat.disconnectedAt + CARROM_DISCONNECT_GRACE_MS);
+        }
       }
-    }
-    for (const sp of this.getSpectators()) {
-      if (!sp.connected && sp.disconnectedAt !== null) {
-        times.push(sp.disconnectedAt + CARROM_DISCONNECT_GRACE_MS);
+      for (const sp of this.getSpectators()) {
+        if (!sp.connected && sp.disconnectedAt !== null) {
+          times.push(sp.disconnectedAt + CARROM_DISCONNECT_GRACE_MS);
+        }
       }
     }
 
     if (s.status === 'waiting') {
       times.push(s.updatedAt + WAITING_ABANDON_MS);
-    } else if (s.status === 'finished' && s.finishedAt !== null) {
-      times.push(s.finishedAt + FINISHED_ABANDON_MS);
+    } else if (s.status === 'finished') {
+      const finishedAt = s.finishedAt ?? s.updatedAt;
+      times.push(finishedAt + FINISHED_ABANDON_MS);
     }
 
-    return times.length > 0 ? Math.min(...times) : null;
+    const futureTimes = times.filter((t) => Number.isFinite(t) && t > now);
+    return futureTimes.length > 0 ? Math.min(...futureTimes) : null;
   }
 }

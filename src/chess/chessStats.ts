@@ -1,3 +1,5 @@
+import { notifyStatsUpdated } from '../sync/events.ts';
+
 export const CHESS_STATS_STORAGE_KEY = 'playpal.chess.stats.v1';
 export const CHESS_MAX_SAVED_GAMES = 100;
 export const CHESS_MAX_RECORDED_IDS = 500;
@@ -299,6 +301,7 @@ export function recordChessGame(
   };
 
   saveChessStats(nextStore, storage);
+  notifyStatsUpdated();
   return { store: nextStore, recorded: true };
 }
 

@@ -1,3 +1,4 @@
+import { notifyStatsUpdated } from '../sync/events.ts';
 import type { PlayerSide } from './carromTypes';
 
 export const CARROM_STATS_STORAGE_KEY = 'playpal_carrom_stats_v1';
@@ -197,6 +198,7 @@ export function recordCarromGame(
   const result = applyCarromGameToStats(current, input);
   if (result.recorded) {
     saveCarromStats(result.store, storage);
+    notifyStatsUpdated();
   }
   return result;
 }

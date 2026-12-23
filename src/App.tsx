@@ -101,6 +101,7 @@ import {
   type ProfileInput,
   type UserProfile,
 } from './profile/profileStore';
+import { notifyStatsUpdated, STATS_MERGED_EVENT } from './sync/events';
 
 const DICE_ROLL_DURATION_MS = 680;
 const HOP_STEP_MS = 220;
@@ -1451,6 +1452,13 @@ export default function App() {
     return () => cancelTimeout(id);
   }, [autoMoveTokenId, cancelTimeout, executeMove, mode, rulesOpen, scheduleTimeout, screen]);
 
+  // Sync may update saved stats behind React's back; reload so they are not overwritten
+  useEffect(() => {
+    const onMerged = () => setProfile((prev) => (prev ? (loadProfile() ?? prev) : prev));
+    window.addEventListener(STATS_MERGED_EVENT, onMerged);
+    return () => window.removeEventListener(STATS_MERGED_EVENT, onMerged);
+  }, []);
+
   // Record Ludo match statistics once per completed match
   useEffect(() => {
     if (!profile || gameState.turnPhase !== 'finished') return;
@@ -1472,6 +1480,7 @@ export default function App() {
     });
     setProfile(updated);
     saveProfile(updated);
+    notifyStatsUpdated();
   }, [gameState, mode, profile]);
 
   const handleSaveOnboardingProfile = useCallback(

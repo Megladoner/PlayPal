@@ -42,6 +42,7 @@ interface CarromBoardProps {
   isInputDisabled?: boolean;
   aiAimPreview?: { angleRad: number; power: number } | null;
   onSlideStriker: (targetX: number) => void;
+  onAimPreviewChange?: (aim: { angleRad: number; power: number } | null) => void;
   onShoot: (dirX: number, dirY: number, power: number) => void;
 }
 
@@ -527,6 +528,7 @@ export function CarromBoard({
   isInputDisabled = false,
   aiAimPreview = null,
   onSlideStriker,
+  onAimPreviewChange,
   onShoot,
 }: CarromBoardProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -553,6 +555,7 @@ export function CarromBoard({
     flipped,
     isInputDisabled,
     onSlideStriker,
+    onAimPreviewChange,
     onShoot,
   });
   latestRef.current = {
@@ -562,8 +565,28 @@ export function CarromBoard({
     flipped,
     isInputDisabled,
     onSlideStriker,
+    onAimPreviewChange,
     onShoot,
   };
+
+  const emitAimPreview = useCallback((curX: number, curY: number) => {
+    const { pieces: curPieces, onAimPreviewChange: notify } = latestRef.current;
+    if (!notify) return;
+    const striker = curPieces.find((p) => p.kind === 'striker');
+    if (!striker) {
+      notify(null);
+      return;
+    }
+    const pullX = striker.x - curX;
+    const pullY = striker.y - curY;
+    const pullDist = Math.hypot(pullX, pullY);
+    const power = Math.min(1, pullDist / DRAG_MAX_DISTANCE);
+    if (pullDist <= 1e-4) {
+      notify(null);
+      return;
+    }
+    notify({ angleRad: Math.atan2(pullY, pullX), power });
+  }, []);
 
   const clientToBoard = useCallback((clientX: number, clientY: number): { x: number; y: number } => {
     const canvas = canvasRef.current;
@@ -607,10 +630,13 @@ export function CarromBoard({
           setDragTick((v) => v + 1);
           return;
         }
-        // Decide purely from actual swipe direction relative to where the finger landed
-        const pullingBack = dyBack >= 6 && dyBack >= Math.abs(dxFromStart) * 0.75;
-        if (pullingBack) {
+        // Horizontal swipe slides the striker; vertical swipe either way (back OR forward) aims immediately
+        // so coins sitting directly under/behind the baseline can be targeted in one pull.
+        const pullingAway =
+          Math.abs(dyBack) >= 6 && Math.abs(dyBack) >= Math.abs(dxFromStart) * 0.75;
+        if (pullingAway) {
           drag.mode = 'aim';
+          emitAimPreview(pt.x, pt.y);
           setDragTick((v) => v + 1);
         } else {
           drag.mode = 'slide';
@@ -621,9 +647,10 @@ export function CarromBoard({
       }
 
       if (drag.mode === 'slide') {
-        // Seamless single-gesture handoff: pull clearly behind baseline AND downward from start
-        if (backPull >= 36 && dyBack >= 20) {
+        // Seamless single-gesture handoff: pull clearly away from baseline in either direction
+        if (Math.abs(backPull) >= 36 && Math.abs(dyBack) >= 20) {
           drag.mode = 'aim';
+          emitAimPreview(pt.x, pt.y);
           setDragTick((v) => v + 1);
           return;
         }
@@ -633,24 +660,30 @@ export function CarromBoard({
         return;
       }
 
+      emitAimPreview(pt.x, pt.y);
       setDragTick((v) => v + 1);
     },
-    [clientToBoard],
+    [clientToBoard, emitAimPreview],
   );
 
   const finishDrag = useCallback(
     (pointerId: number, cancel: boolean) => {
       const drag = dragRef.current;
       if (!drag || drag.pointerId !== pointerId) return;
+      const wasAiming = drag.mode === 'aim';
       dragRef.current = null;
 
       const {
         pieces: curPieces,
         turnPhase: phase,
         isInputDisabled: disabled,
+        onAimPreviewChange: notifyAim,
         onShoot: shoot,
       } = latestRef.current;
-      if (!cancel && !disabled && drag.mode === 'aim' && phase === 'aiming') {
+      if (wasAiming) {
+        notifyAim?.(null);
+      }
+      if (!cancel && !disabled && wasAiming && phase === 'aiming') {
         const striker = curPieces.find((p) => p.kind === 'striker');
         if (striker) {
           const pullX = striker.x - drag.curX;
@@ -822,8 +855,15 @@ export function CarromBoard({
       // Forward directional aim arrow
       if (power >= MIN_SHOT_POWER) {
         const arrowLen = 62 + power * 210;
-        const tipX = striker.x + ux * arrowLen;
-        const tipY = striker.y + uy * arrowLen;
+        const pad = 16;
+        let clampedLen = arrowLen;
+        if (ux > 1e-4) clampedLen = Math.min(clampedLen, (BOARD_SIZE - pad - striker.x) / ux);
+        else if (ux < -1e-4) clampedLen = Math.min(clampedLen, (pad - striker.x) / ux);
+        if (uy > 1e-4) clampedLen = Math.min(clampedLen, (BOARD_SIZE - pad - striker.y) / uy);
+        else if (uy < -1e-4) clampedLen = Math.min(clampedLen, (pad - striker.y) / uy);
+        clampedLen = Math.max(striker.radius + 14, clampedLen);
+        const tipX = striker.x + ux * clampedLen;
+        const tipY = striker.y + uy * clampedLen;
 
         ctx.beginPath();
         ctx.moveTo(striker.x + ux * (striker.radius + 6), striker.y + uy * (striker.radius + 6));

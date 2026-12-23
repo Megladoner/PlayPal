@@ -283,3 +283,48 @@ test('custom avatar sanitization accepts valid JPEG data URLs and rejects invali
     undefined,
   );
 });
+
+test('validates live striker_preview updates, clamps bounds/power, and rejects wrong turn or spectator', () => {
+  const { engine } = createFullLobby();
+  assert.equal(engine.handleStartGame('white').ok, true);
+
+  // Wrong turn and spectator rejected
+  assert.equal(
+    engine.handleStrikerPreview('black', { strikerX: 250, aiming: false }).error?.code,
+    'wrong_turn',
+  );
+  assert.equal(
+    engine.handleStrikerPreview('spectator', { strikerX: 250, aiming: false }).error?.code,
+    'spectator_not_allowed',
+  );
+
+  // Valid white slide + aim preview updates in-memory striker position without advancing shot count
+  const move = engine.handleStrikerPreview('white', {
+    strikerX: 999, // clamped to baseline max
+    aiming: true,
+    angleRad: Math.PI / 2, // aiming back down under the baseline is allowed
+    power: 1.4, // clamped to 1
+  });
+  assert.equal(move.ok, true);
+  assert.ok(move.strikerPreview);
+  assert.equal(move.strikerPreview.side, 'white');
+  assert.equal(move.strikerPreview.strikerX, 436);
+  assert.equal(move.strikerPreview.aiming, true);
+  assert.equal(move.strikerPreview.power, 1);
+  assert.equal(move.strikerPreview.angleRad, Math.PI / 2);
+  assert.equal(engine.state?.gameState.shotCount, 0);
+  assert.equal(engine.state?.gameState.strikerX, 436);
+
+  // Clearing aim keeps updated strikerX
+  const clearAim = engine.handleStrikerPreview('white', {
+    strikerX: 240,
+    aiming: false,
+    angleRad: null,
+    power: null,
+  });
+  assert.equal(clearAim.ok, true);
+  assert.equal(clearAim.strikerPreview?.aiming, false);
+  assert.equal(clearAim.strikerPreview?.strikerX, 240);
+  assert.equal(clearAim.strikerPreview?.angleRad, null);
+  assert.equal(clearAim.strikerPreview?.power, null);
+});

@@ -58,6 +58,7 @@ import {
   sanitizeCarromRoomCode,
   type CarromOnlineRoomSnapshot,
   type CarromOnlineShotEvent,
+  type CarromOnlineStrikerPreview,
 } from './onlineProtocol';
 import { useOnlineCarromRoom } from './useOnlineCarromRoom';
 
@@ -267,6 +268,14 @@ export function CarromGame({
   const [statusTone, setStatusTone] = useState<CarromGameState['statusTone']>('neutral');
   const [aiBusy, setAiBusy] = useState(false);
   const [aiAimPreview, setAiAimPreview] = useState<{ angleRad: number; power: number } | null>(null);
+  const [remoteAimPreview, setRemoteAimPreview] = useState<{ angleRad: number; power: number } | null>(null);
+  const remoteStrikerTargetXRef = useRef<number | null>(null);
+  const previewSendTimerRef = useRef<number | null>(null);
+  const lastPreviewSendAtRef = useRef(0);
+  const pendingPreviewRef = useRef<{ strikerX: number; aim: { angleRad: number; power: number } | null } | null>(null);
+  const onlineSendStrikerPreviewRef = useRef<
+    (strikerX: number, aim?: { angleRad: number; power: number } | null) => boolean
+  >(() => false);
 
   const stageRef = useRef<HTMLElement | null>(null);
 
@@ -321,6 +330,8 @@ export function CarromGame({
       }
 
       pendingAuthStateRef.current = null;
+      remoteStrikerTargetXRef.current = null;
+      setRemoteAimPreview(null);
       pocketAnimsRef.current = [];
       gameRef.current = cloneGameState(snap.gameState);
       setScreen('playing');
@@ -328,6 +339,20 @@ export function CarromGame({
     },
     [syncHudFromState],
   );
+
+  const handleOnlineStrikerPreview = useCallback((preview: CarromOnlineStrikerPreview) => {
+    const g = gameRef.current;
+    if (pendingAuthStateRef.current || g.turnPhase !== 'aiming' || g.currentTurn !== preview.side) {
+      return;
+    }
+    remoteStrikerTargetXRef.current = preview.strikerX;
+    if (preview.aiming && preview.angleRad !== null && preview.power !== null) {
+      setRemoteAimPreview({ angleRad: preview.angleRad, power: preview.power });
+    } else {
+      setRemoteAimPreview(null);
+    }
+    setRenderVersion((v) => v + 1);
+  }, []);
 
   const handleOnlineShotEvent = useCallback(
     (shot: CarromOnlineShotEvent, snap: CarromOnlineRoomSnapshot) => {
@@ -366,6 +391,8 @@ export function CarromGame({
       nextState.statusMessage = null;
       nextState.result = null;
       gameRef.current = nextState;
+      remoteStrikerTargetXRef.current = null;
+      setRemoteAimPreview(null);
       pocketAnimsRef.current = [];
       setScreen('playing');
       carromAudio.playCoinHit(Math.min(1, 0.35 + shot.power * 0.65));
@@ -391,15 +418,63 @@ export function CarromGame({
     profile,
     delegateFatalRedirect: Boolean(onRoomUnavailable),
     onShotEvent: handleOnlineShotEvent,
+    onStrikerPreview: handleOnlineStrikerPreview,
     onSnapshotSync: handleOnlineSnapshotSync,
     onFatalExit: handleOnlineFatalExit,
   });
 
   const {
     snapshot: onlineSnapshot,
+    sendStrikerPreview: onlineSendStrikerPreview,
     sendShoot: onlineSendShoot,
     enterRoom: onlineEnterRoom,
   } = online;
+  onlineSendStrikerPreviewRef.current = onlineSendStrikerPreview;
+
+  const cancelPendingPreviewSend = useCallback(() => {
+    if (previewSendTimerRef.current !== null) {
+      window.clearTimeout(previewSendTimerRef.current);
+      previewSendTimerRef.current = null;
+    }
+    pendingPreviewRef.current = null;
+  }, []);
+
+  useEffect(() => cancelPendingPreviewSend, [cancelPendingPreviewSend]);
+
+  const queueStrikerPreview = useCallback(
+    (strikerX: number, aim: { angleRad: number; power: number } | null, immediate = false) => {
+      const PREVIEW_INTERVAL_MS = 35;
+      const now = performance.now();
+      const sendNow = () => {
+        lastPreviewSendAtRef.current = performance.now();
+        pendingPreviewRef.current = null;
+        if (previewSendTimerRef.current !== null) {
+          window.clearTimeout(previewSendTimerRef.current);
+          previewSendTimerRef.current = null;
+        }
+        onlineSendStrikerPreviewRef.current(strikerX, aim);
+      };
+
+      if (immediate || now - lastPreviewSendAtRef.current >= PREVIEW_INTERVAL_MS) {
+        sendNow();
+        return;
+      }
+
+      pendingPreviewRef.current = { strikerX, aim };
+      if (previewSendTimerRef.current === null) {
+        const waitMs = Math.max(8, PREVIEW_INTERVAL_MS - (now - lastPreviewSendAtRef.current));
+        previewSendTimerRef.current = window.setTimeout(() => {
+          previewSendTimerRef.current = null;
+          const pending = pendingPreviewRef.current;
+          if (!pending) return;
+          pendingPreviewRef.current = null;
+          lastPreviewSendAtRef.current = performance.now();
+          onlineSendStrikerPreviewRef.current(pending.strikerX, pending.aim);
+        }, waitMs);
+      }
+    },
+    [],
+  );
 
   const isOnlineSession = Boolean(online.activeRoom);
   const isOnlineSpectator = Boolean(
@@ -536,8 +611,22 @@ export function CarromGame({
     striker.y = by;
     striker.vx = 0;
     striker.vy = 0;
+    if (isOnlineSession) {
+      queueStrikerPreview(validX, null);
+    }
     setRenderVersion((v) => v + 1);
-  }, [isOnlineSession, onlineSnapshot]);
+  }, [isOnlineSession, onlineSnapshot, queueStrikerPreview]);
+
+  const handleAimPreviewChange = useCallback(
+    (aim: { angleRad: number; power: number } | null) => {
+      if (!isOnlineSession) return;
+      const g = gameRef.current;
+      if (g.turnPhase !== 'aiming') return;
+      if (!onlineSnapshot || onlineSnapshot.status !== 'playing' || onlineSnapshot.yourSide !== g.currentTurn) return;
+      queueStrikerPreview(g.strikerX, aim, aim === null);
+    },
+    [isOnlineSession, onlineSnapshot, queueStrikerPreview],
+  );
 
   const handleShoot = useCallback(
     (dirX: number, dirY: number, power: number) => {
@@ -547,6 +636,7 @@ export function CarromGame({
 
       if (isOnlineSession) {
         if (!onlineSnapshot || onlineSnapshot.status !== 'playing' || onlineSnapshot.yourSide !== g.currentTurn) return;
+        cancelPendingPreviewSend();
         const angleRad = Math.atan2(dirY, dirX);
         onlineSendShoot(g.strikerX, angleRad, power);
         return;
@@ -562,7 +652,7 @@ export function CarromGame({
         syncHudFromState();
       }
     },
-    [isOnlineSession, onlineSendShoot, onlineSnapshot, syncHudFromState],
+    [cancelPendingPreviewSend, isOnlineSession, onlineSendShoot, onlineSnapshot, syncHudFromState],
   );
 
   const handleShootRef = useRef(handleShoot);
@@ -688,6 +778,25 @@ export function CarromGame({
         }
       } else {
         accumulator = 0;
+        const remoteTargetX = remoteStrikerTargetXRef.current;
+        if (remoteTargetX !== null && g.turnPhase === 'aiming') {
+          const striker = ensureAimingStriker(g);
+          const by = getBaselineY(g.currentTurn);
+          const diff = remoteTargetX - striker.x;
+          if (Math.abs(diff) <= 0.35) {
+            striker.x = remoteTargetX;
+            striker.y = by;
+            g.strikerX = remoteTargetX;
+            remoteStrikerTargetXRef.current = null;
+          } else {
+            const blend = 1 - Math.exp(-Math.min(rawDt, MAX_FRAME_DT) * 24);
+            const nextX = striker.x + diff * blend;
+            striker.x = nextX;
+            striker.y = by;
+            g.strikerX = nextX;
+          }
+          dirty = true;
+        }
       }
 
       if (dirty) {
@@ -1082,8 +1191,9 @@ export function CarromGame({
           themeId={boardTheme}
           renderVersion={renderVersion}
           isInputDisabled={isBoardInputDisabled}
-          aiAimPreview={aiAimPreview}
+          aiAimPreview={aiAimPreview ?? remoteAimPreview}
           onSlideStriker={handleSlideStriker}
+          onAimPreviewChange={handleAimPreviewChange}
           onShoot={handleShoot}
         />
 
@@ -1104,7 +1214,7 @@ export function CarromGame({
             <div
               className="pointer-events-none absolute bottom-2 inset-x-3 mx-auto w-fit max-w-[92%] px-3 py-1 rounded-full bg-[#052654]/88 border border-white/20 text-[11px] font-medium text-blue-100 text-center shadow-md"
             >
-              Swipe striker sideways to slide · Pull back to shoot
+              Slide sideways · Drag up or down to aim &amp; shoot
             </div>
           )}
       </main>

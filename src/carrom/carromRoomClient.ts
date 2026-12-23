@@ -11,6 +11,7 @@ import {
   type CarromOnlineRoomNotice,
   type CarromOnlineRoomSnapshot,
   type CarromOnlineShotEvent,
+  type CarromOnlineStrikerPreview,
 } from './onlineProtocol';
 
 export type CarromConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'closed';
@@ -29,6 +30,7 @@ export interface CarromRoomClientCallbacks {
   onStatusChange: (status: CarromConnectionStatus) => void;
   onState: (snapshot: CarromOnlineRoomSnapshot) => void;
   onShot?: (shot: CarromOnlineShotEvent, snapshot: CarromOnlineRoomSnapshot) => void;
+  onStrikerPreview?: (preview: CarromOnlineStrikerPreview) => void;
   onChat: (message: CarromOnlineChatMessage) => void;
   onNotice?: (notice: CarromOnlineRoomNotice) => void;
   onError: (code: string, message: string, fatal: boolean) => void;
@@ -54,6 +56,7 @@ interface BcActionMessage {
     | 'set_mode'
     | 'swap_spectator'
     | 'carrom_shoot'
+    | 'striker_preview'
     | 'resign'
     | 'rematch'
     | 'chat'
@@ -66,9 +69,10 @@ interface BcActionMessage {
 interface BcEventMessage {
   kind: 'carrom_bc_event';
   targetToken?: string;
-  type: 'state' | 'shot' | 'chat' | 'notice' | 'error' | 'room_closed';
+  type: 'state' | 'shot' | 'striker_preview' | 'chat' | 'notice' | 'error' | 'room_closed';
   state?: CarromOnlineRoomSnapshot;
   shot?: CarromOnlineShotEvent;
+  preview?: CarromOnlineStrikerPreview;
   message?: CarromOnlineChatMessage;
   notice?: CarromOnlineRoomNotice;
   code?: string;
@@ -279,6 +283,11 @@ export class CarromRoomClient {
       return;
     }
 
+    if (type === 'striker_preview' && msg.preview) {
+      this.callbacks.onStrikerPreview?.(msg.preview as CarromOnlineStrikerPreview);
+      return;
+    }
+
     if (type === 'chat' && msg.message) {
       this.callbacks.onChat(msg.message as CarromOnlineChatMessage);
       return;
@@ -420,6 +429,8 @@ export class CarromRoomClient {
       } else {
         this.callbacks.onState(ev.state);
       }
+    } else if (ev.type === 'striker_preview' && ev.preview) {
+      this.callbacks.onStrikerPreview?.(ev.preview);
     } else if (ev.type === 'chat' && ev.message) {
       this.callbacks.onChat(ev.message);
     } else if (ev.type === 'notice' && ev.notice) {
@@ -511,6 +522,32 @@ export class CarromRoomClient {
       case 'swap_spectator':
         result = engine.handleSwapSpectator(participant.role, { spectatorId: payload.spectatorId });
         break;
+      case 'striker_preview': {
+        const previewRes = engine.handleStrikerPreview(participant.role, {
+          strikerX: payload.strikerX,
+          aiming: payload.aiming,
+          angleRad: payload.angleRad,
+          power: payload.power,
+        });
+        if (previewRes.ok && previewRes.strikerPreview && engine.state) {
+          const tokens: string[] = [];
+          if (engine.state.seats.white) tokens.push(engine.state.seats.white.token);
+          if (engine.state.seats.black) tokens.push(engine.state.seats.black.token);
+          for (const sp of engine.state.spectators) {
+            tokens.push(sp.token);
+          }
+          for (const token of tokens) {
+            if (token === actorToken) continue;
+            this.emitToToken(token, {
+              kind: 'carrom_bc_event',
+              targetToken: token,
+              type: 'striker_preview',
+              preview: previewRes.strikerPreview,
+            });
+          }
+        }
+        return;
+      }
       case 'carrom_shoot':
         result = engine.handleShoot(participant.role, {
           strikerX: payload.strikerX,
@@ -647,6 +684,22 @@ export class CarromRoomClient {
   public sendSwapSpectator(spectatorId: string): boolean {
     if (this.useLocalFallback) return this.postBcAction('swap_spectator', { spectatorId });
     return this.rawSend({ type: 'swap_spectator', spectatorId });
+  }
+
+  public sendStrikerPreview(
+    strikerX: number,
+    aim?: { angleRad: number; power: number } | null,
+  ): boolean {
+    const payload = {
+      strikerX,
+      aiming: Boolean(aim),
+      angleRad: aim ? aim.angleRad : null,
+      power: aim ? aim.power : null,
+    };
+    if (this.useLocalFallback) {
+      return this.postBcAction('striker_preview', payload);
+    }
+    return this.rawSend({ type: 'striker_preview', ...payload });
   }
 
   public sendShoot(strikerX: number, angleRad: number, power: number): boolean {

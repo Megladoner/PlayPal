@@ -61,6 +61,14 @@ export interface CarromOnlineShotEvent {
   shotAt: number;
 }
 
+export interface CarromOnlineStrikerPreview {
+  side: PlayerSide;
+  strikerX: number;
+  aiming: boolean;
+  angleRad: number | null;
+  power: number | null;
+}
+
 export interface CarromOnlineGameOver {
   winner: PlayerSide | 'draw';
   reason: 'cleared' | 'points' | 'resign' | 'disconnect';

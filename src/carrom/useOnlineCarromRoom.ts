@@ -15,6 +15,7 @@ import {
   type CarromOnlineRoomNotice,
   type CarromOnlineRoomSnapshot,
   type CarromOnlineShotEvent,
+  type CarromOnlineStrikerPreview,
 } from './onlineProtocol';
 
 export interface ActiveOnlineRoomConfig {
@@ -28,6 +29,7 @@ interface UseOnlineCarromRoomOptions {
   profile: UserProfile | null;
   delegateFatalRedirect?: boolean;
   onShotEvent: (shot: CarromOnlineShotEvent, snapshot: CarromOnlineRoomSnapshot) => void;
+  onStrikerPreview?: (preview: CarromOnlineStrikerPreview) => void;
   onSnapshotSync: (snapshot: CarromOnlineRoomSnapshot) => void;
   onFatalExit: (message: string) => void;
 }
@@ -36,6 +38,7 @@ export function useOnlineCarromRoom({
   profile,
   delegateFatalRedirect = false,
   onShotEvent,
+  onStrikerPreview,
   onSnapshotSync,
   onFatalExit,
 }: UseOnlineCarromRoomOptions) {
@@ -58,10 +61,12 @@ export function useOnlineCarromRoom({
 
   const delegateFatalRef = useRef(delegateFatalRedirect);
   const onShotEventRef = useRef(onShotEvent);
+  const onStrikerPreviewRef = useRef(onStrikerPreview);
   const onSnapshotSyncRef = useRef(onSnapshotSync);
   const onFatalExitRef = useRef(onFatalExit);
   delegateFatalRef.current = delegateFatalRedirect;
   onShotEventRef.current = onShotEvent;
+  onStrikerPreviewRef.current = onStrikerPreview;
   onSnapshotSyncRef.current = onSnapshotSync;
   onFatalExitRef.current = onFatalExit;
 
@@ -216,6 +221,9 @@ export function useOnlineCarromRoom({
           setErrorMessage(null);
           onShotEventRef.current(shot, nextSnap);
         },
+        onStrikerPreview: (preview) => {
+          onStrikerPreviewRef.current?.(preview);
+        },
         onChat: (msg) => {
           setMessages((prev) => {
             if (prev.some((m) => m.id === msg.id)) return prev;
@@ -270,6 +278,11 @@ export function useOnlineCarromRoom({
     (spectatorId: string) => clientRef.current?.sendSwapSpectator(spectatorId) ?? false,
     [],
   );
+  const sendStrikerPreview = useCallback(
+    (strikerX: number, aim?: { angleRad: number; power: number } | null) =>
+      clientRef.current?.sendStrikerPreview(strikerX, aim) ?? false,
+    [],
+  );
   const sendShoot = useCallback(
     (strikerX: number, angleRad: number, power: number) =>
       clientRef.current?.sendShoot(strikerX, angleRad, power) ?? false,
@@ -296,6 +309,7 @@ export function useOnlineCarromRoom({
       sendStartGame,
       sendSetMode,
       sendSwapSpectator,
+      sendStrikerPreview,
       sendShoot,
       sendResign,
       sendRematch,
@@ -317,6 +331,7 @@ export function useOnlineCarromRoom({
       sendSetMode,
       sendShoot,
       sendStartGame,
+      sendStrikerPreview,
       sendSwapSpectator,
       snapshot,
       unreadChat,

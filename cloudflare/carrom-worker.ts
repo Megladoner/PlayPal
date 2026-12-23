@@ -16,6 +16,7 @@ import {
   type CarromOnlineRole,
   type CarromOnlineRoomNotice,
   type CarromOnlineShotEvent,
+  type CarromOnlineStrikerPreview,
 } from '../src/carrom/onlineProtocol';
 
 export interface CarromWorkerEnv {
@@ -182,6 +183,14 @@ export class CarromRoom {
       for (const notice of notices) {
         this.sendJson(ws, { type: 'notice', notice });
       }
+    }
+  }
+
+  private broadcastStrikerPreview(preview: CarromOnlineStrikerPreview, excludeToken: string): void {
+    this.syncSessions();
+    for (const [token, ws] of this.socketsByToken.entries()) {
+      if (token === excludeToken) continue;
+      this.sendJson(ws, { type: 'striker_preview', preview });
     }
   }
 
@@ -414,6 +423,18 @@ export class CarromRoom {
           // ignore
         }
         break;
+      case 'striker_preview': {
+        const previewRes = this.engine.handleStrikerPreview(current.role, {
+          strikerX: parsed.strikerX,
+          aiming: parsed.aiming,
+          angleRad: parsed.angleRad,
+          power: parsed.power,
+        });
+        if (previewRes.ok && previewRes.strikerPreview) {
+          this.broadcastStrikerPreview(previewRes.strikerPreview, session.token);
+        }
+        return;
+      }
       case 'sync': {
         this.syncSessions();
         const snap = this.engine.getPublicSnapshotForToken(session.token);

@@ -1,6 +1,7 @@
 import {
   canPlaceStriker,
   createStrikerPiece,
+  findNearestValidStrikerX,
   getBaselineY,
   launchStriker,
   stepCarromPhysics,
@@ -34,6 +35,7 @@ import {
   type CarromOnlineSeatInfo,
   type CarromOnlineShotEvent,
   type CarromOnlineSpectatorInfo,
+  type CarromOnlineStrikerPreview,
 } from './onlineProtocol';
 
 export const WAITING_ABANDON_MS = 30 * 60_000;
@@ -89,6 +91,7 @@ export interface CarromEngineActionResult {
   closeRoom?: boolean;
   closeReason?: string;
   shotEvent?: CarromOnlineShotEvent;
+  strikerPreview?: CarromOnlineStrikerPreview;
   chatMessage?: CarromOnlineChatMessage;
   notices?: CarromOnlineRoomNotice[];
   role?: CarromOnlineRole;
@@ -740,6 +743,60 @@ export class CarromRoomEngine {
     this.state.updatedAt = now;
 
     return { ok: true, broadcastState: true };
+  }
+
+  public handleStrikerPreview(
+    actorRole: CarromOnlineRole,
+    payload: { strikerX?: unknown; aiming?: unknown; angleRad?: unknown; power?: unknown },
+  ): CarromEngineActionResult {
+    if (actorRole === 'spectator') {
+      return { ok: false, error: { code: 'spectator_not_allowed', message: 'Spectators cannot move the striker.' } };
+    }
+    if (!this.state || this.state.status !== 'playing') {
+      return { ok: false, error: { code: 'not_playing', message: 'Match is not active.' } };
+    }
+    const g = this.state.gameState;
+    if (g.turnPhase !== 'aiming') {
+      return { ok: false, error: { code: 'not_ready', message: 'Wait for pieces to stop.' } };
+    }
+    if (g.currentTurn !== actorRole) {
+      return { ok: false, error: { code: 'wrong_turn', message: "It's not your turn." } };
+    }
+
+    const rawStrikerX = Number(payload.strikerX);
+    if (!Number.isFinite(rawStrikerX)) {
+      return { ok: false, error: { code: 'invalid_preview', message: 'Invalid striker position.' } };
+    }
+
+    const baselineY = getBaselineY(actorRole);
+    const nonStriker = g.pieces.filter((p) => p.kind !== 'striker');
+    const validX = findNearestValidStrikerX(nonStriker, rawStrikerX, baselineY);
+
+    // Keep in-memory striker position in sync without bumping shotSeq or forcing durable storage writes
+    g.strikerX = validX;
+    const existingStriker = g.pieces.find((p) => p.kind === 'striker');
+    if (existingStriker) {
+      existingStriker.x = validX;
+      existingStriker.y = baselineY;
+      existingStriker.vx = 0;
+      existingStriker.vy = 0;
+    } else {
+      g.pieces.push(createStrikerPiece(validX, actorRole));
+    }
+
+    const rawAngle = payload.angleRad !== null && payload.angleRad !== undefined ? Number(payload.angleRad) : NaN;
+    const rawPower = payload.power !== null && payload.power !== undefined ? Number(payload.power) : NaN;
+    const aiming = Boolean(payload.aiming) && Number.isFinite(rawAngle) && Number.isFinite(rawPower);
+
+    const strikerPreview: CarromOnlineStrikerPreview = {
+      side: actorRole,
+      strikerX: validX,
+      aiming,
+      angleRad: aiming ? rawAngle : null,
+      power: aiming ? Math.max(0, Math.min(1, rawPower)) : null,
+    };
+
+    return { ok: true, strikerPreview };
   }
 
   public handleShoot(

@@ -49,22 +49,40 @@ export function FlappyRaceView({ snapshot, client, ghosts, finished = false }: P
     if (!el) return;
     const update = () => {
       const rect = el.getBoundingClientRect();
-      const w = Math.floor(Math.max(200, Math.min(rect.width, (rect.height * WORLD_WIDTH) / WORLD_HEIGHT)));
-      setSize({ w, h: Math.floor((w * WORLD_HEIGHT) / WORLD_WIDTH) });
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const availW = Math.max(120, Math.floor(rect.width - 4));
+      const availH = Math.max(160, Math.floor(rect.height - 4));
+      let w = availW;
+      let h = Math.floor((w * WORLD_HEIGHT) / WORLD_WIDTH);
+      if (h > availH) {
+        h = availH;
+        w = Math.floor((h * WORLD_WIDTH) / WORLD_HEIGHT);
+      }
+      w = Math.max(120, Math.floor(w));
+      h = Math.max(160, Math.floor(h));
+      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
     };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(el);
-    return () => observer.disconnect();
+    window.addEventListener('orientationchange', update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('orientationchange', update);
+    };
   }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const scale = Math.max(1, Math.min(3, Math.ceil((size.w * Math.min(window.devicePixelRatio || 1, 2)) / WORLD_WIDTH)));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const scale = Math.max(1, Math.min(3, Math.ceil((size.w * dpr) / WORLD_WIDTH)));
     canvas.width = WORLD_WIDTH * scale;
     canvas.height = WORLD_HEIGHT * scale;
-    canvas.getContext('2d')?.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.imageSmoothingEnabled = false;
     renderFrozenRef.current();
   }, [size]);
 
@@ -359,8 +377,18 @@ export function FlappyRaceView({ snapshot, client, ghosts, finished = false }: P
   const lineup = !finished && hud.wait > 3_000;
 
   return (
-    <div ref={areaRef} className="w-full flex-1 min-h-0 flex items-center justify-center overflow-hidden">
-      <div className="relative rounded-2xl overflow-hidden shadow-[0_14px_36px_rgba(4,22,54,0.62)]" style={{ width: size.w, height: size.h }}>
+    <div ref={areaRef} className="w-full h-full flex-1 min-h-0 flex items-center justify-center overflow-hidden">
+      <div
+        className="relative rounded-2xl overflow-hidden shadow-[0_14px_36px_rgba(4,22,54,0.62)] ring-1 ring-amber-300/35 shrink-0"
+        style={{
+          width: size.w,
+          height: size.h,
+          backgroundColor:
+            snapshot.map === 'night' || snapshot.map === 'snow' || snapshot.map === 'storm'
+              ? '#008793'
+              : '#4ec0ca',
+        }}
+      >
         <canvas
           ref={canvasRef}
           role="img"
@@ -375,10 +403,10 @@ export function FlappyRaceView({ snapshot, client, ghosts, finished = false }: P
           style={{ imageRendering: 'pixelated' }}
         />
         {!lineup && (
-          <ol className="pointer-events-none absolute top-2 left-2 rounded-lg bg-[#052654]/75 px-2 py-1 text-[11px] font-semibold text-white">
+          <ol className="pointer-events-none absolute top-2.5 left-2.5 sm:top-3 sm:left-3 rounded-xl bg-[#052654]/80 border border-white/15 px-2.5 py-1.5 text-xs font-semibold text-white shadow-md backdrop-blur-[2px]">
             {hud.rows.map((r) => (
-              <li key={r.id} className={`flex justify-between gap-3 ${r.id === snapshot.yourId ? 'text-amber-300' : ''} ${r.flying ? '' : 'opacity-55'}`}>
-                <span className="max-w-[90px] truncate">{r.rank}. {r.name}</span>
+              <li key={r.id} className={`flex justify-between gap-3 leading-snug ${r.id === snapshot.yourId ? 'text-amber-300' : ''} ${r.flying ? '' : 'opacity-55'}`}>
+                <span className="max-w-[116px] truncate">{r.rank}. {r.name}</span>
                 <span className="tabular-nums">{r.score}</span>
               </li>
             ))}

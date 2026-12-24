@@ -534,9 +534,17 @@ export function FlappyOnlineRoom({
   };
 
   return (
-    <div className="h-dvh w-full ludo-arena-bg flex flex-col items-center gap-2.5 px-3 sm:px-6 py-2.5 sm:py-4 overflow-hidden select-none">
+    <div
+      className={`h-dvh min-h-dvh w-full ludo-arena-bg flex flex-col items-center overflow-hidden select-none ${
+        showRaceView
+          ? 'gap-1.5 px-1.5 pt-2 pb-1.5 sm:gap-2.5 sm:px-6 sm:py-4'
+          : 'gap-2.5 px-3 py-2.5 sm:px-6 sm:py-4'
+      }`}
+    >
       {/* Unified Top Bar matching Carrom / Chess / Ludo */}
-      <header className={`w-full ${maxWidthClass} flex items-center justify-between gap-2 shrink-0`}>
+      <header
+        className={`w-full ${showRaceView ? 'max-w-[640px] px-0.5' : maxWidthClass} flex items-center justify-between gap-2 shrink-0`}
+      >
         <button
           type="button"
           onClick={leave}
@@ -599,9 +607,13 @@ export function FlappyOnlineRoom({
       )}
 
       {showRaceView && snapshot && client ? (
-        <div className="relative w-full flex-1 min-h-0 flex items-center justify-center overflow-hidden">
+        <div
+          className={`relative w-full flex-1 min-h-0 flex flex-col items-center justify-center overflow-hidden ${
+            effectiveFinishPhase !== 'results' ? 'touch-none' : ''
+          }`}
+        >
           <div
-            className={`w-full h-full flex items-center justify-center transition-[filter,transform] duration-300 ${
+            className={`w-full h-full flex-1 min-h-0 flex flex-col items-center justify-center transition-[filter,transform] duration-300 ${
               effectiveFinishPhase === 'banner'
                 ? 'flappy-finish-shake blur-[2px] brightness-[0.82]'
                 : effectiveFinishPhase === 'results'

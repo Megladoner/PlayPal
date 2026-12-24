@@ -98,21 +98,29 @@ export function FlappyGame({
     );
   }
 
-  const practice = (
-    <FlappyLiveGame
-      profile={profile}
-      onBackHome={onBackHome}
-      onOpenProfile={onOpenProfile}
-    />
-  );
   // Without a room server this build is Practice only, exactly as before.
-  if (!getFlappyWsBaseUrl()) return practice;
+  if (!getFlappyWsBaseUrl()) {
+    return (
+      <FlappyLiveGame
+        profile={profile}
+        onBackHome={onBackHome}
+        onOpenProfile={onOpenProfile}
+      />
+    );
+  }
   return (
     <FlappyOnline
       profile={profile}
       onBackHome={onBackHome}
       onOpenProfile={onOpenProfile}
-      practice={practice}
+      renderPractice={(onBackToHub) => (
+        <FlappyLiveGame
+          profile={profile}
+          onBackHome={onBackToHub}
+          backLabel="Back"
+          onOpenProfile={onOpenProfile}
+        />
+      )}
     />
   );
 }
@@ -121,7 +129,8 @@ function FlappyLiveGame({
   profile,
   onBackHome,
   onOpenProfile,
-}: Omit<FlappyGameProps, 'replayRun' | 'onExitReplay'>) {
+  backLabel = 'Home',
+}: Omit<FlappyGameProps, 'replayRun' | 'onExitReplay'> & { backLabel?: string }) {
   const initialData = useRef(loadFlappyPersistedData()).current;
 
   const [settings, setSettings] = useState<FlappySettings>(initialData.settings);
@@ -537,7 +546,7 @@ function FlappyLiveGame({
           className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-full bg-[#083875]/92 hover:bg-[#0b4ca0] border-2 border-amber-400/85 text-white font-display text-xs sm:text-sm font-semibold flex items-center gap-1 shadow-[0_4px_14px_rgba(4,22,54,0.45)] transition-colors cursor-pointer shrink-0"
         >
           <ArrowLeft className="w-4 h-4 shrink-0" />
-          <span>Home</span>
+          <span>{backLabel}</span>
         </button>
 
         <div className="flex items-center gap-1.5 min-w-0 shrink">

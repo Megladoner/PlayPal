@@ -84,9 +84,96 @@ test('1v1: seats, token auth, host-only controls, ranking and rematch', () => {
   assert.deepEqual(engine.state!.results!.map((r) => [r.id, r.place]), [['p2', 1], ['p1', 2]]);
   const seed = engine.state!.seed;
   assert.ok(engine.rematch(tokens[0]!).ok);
+  assert.equal(engine.state!.status, 'finished', 'host alone must not start rematch');
+  assert.deepEqual(engine.snapshot(tokens[0]!)!.rematchReadyIds, ['p1']);
+  assert.ok(engine.rematch(tokens[1]!).ok);
   assert.equal(engine.state!.status, 'playing');
   assert.equal(engine.state!.gameNumber, 2);
+  assert.deepEqual(engine.snapshot(tokens[0]!)!.rematchReadyIds, []);
   assert.notEqual(engine.state!.seed, seed);
+});
+
+test('mutual rematch: solo votes, cancel, double-vote, spectator, disconnect, and stale guards', () => {
+  const { engine, tokens, report, go } = room('duel', 3);
+  assert.ok(engine.start(tokens[0]!).ok);
+  go(15_000);
+  // Stale rematch vote during active match is rejected without changing state.
+  assert.equal(engine.rematch(tokens[0]!).error?.code, 'bad_state');
+  assert.equal(engine.state!.status, 'playing');
+
+  report(0, 4, 600);
+  report(1, 2, 500);
+  assert.equal(engine.state!.status, 'finished');
+  assert.deepEqual(engine.snapshot(tokens[0]!)!.rematchReadyIds, []);
+
+  // Spectator vote is rejected and does not affect readiness.
+  assert.equal(engine.rematch(tokens[2]!).error?.code, 'spectator_vote');
+  assert.deepEqual(engine.snapshot(tokens[0]!)!.rematchReadyIds, []);
+
+  // Non-host tapping rematch alone does not start the next round.
+  assert.ok(engine.rematch(tokens[1]!).ok);
+  assert.equal(engine.state!.status, 'finished');
+  assert.deepEqual(engine.snapshot(tokens[0]!)!.rematchReadyIds, ['p2']);
+
+  // Double-voting is a no-op.
+  const dup = engine.rematch(tokens[1]!);
+  assert.ok(dup.ok);
+  assert.equal(dup.changed, undefined);
+  assert.deepEqual(engine.snapshot(tokens[0]!)!.rematchReadyIds, ['p2']);
+
+  // Canceling clears the player's vote.
+  assert.ok(engine.rematch(tokens[1]!, false, { gameNumber: 1, cancel: true }).ok);
+  assert.deepEqual(engine.snapshot(tokens[0]!)!.rematchReadyIds, []);
+
+  // Host tapping alone does not start the next round.
+  assert.ok(engine.rematch(tokens[0]!, false, { gameNumber: 1 }).ok);
+  assert.equal(engine.state!.status, 'finished');
+  assert.deepEqual(engine.snapshot(tokens[1]!)!.rematchReadyIds, ['p1']);
+
+  // Stale gameNumber vote is silently ignored.
+  const stale = engine.rematch(tokens[1]!, false, { gameNumber: 0 });
+  assert.ok(stale.ok);
+  assert.equal(stale.changed, undefined);
+  assert.equal(engine.state!.status, 'finished');
+
+  // If the opponent disconnects mid-rematch check, stay in results (never start solo).
+  engine.disconnect(tokens[1]!);
+  assert.equal(engine.state!.status, 'finished');
+  assert.deepEqual(engine.snapshot(tokens[0]!)!.rematchReadyIds, ['p1']);
+
+  // Reconnecting restores opponent without carrying a ready vote; both voting starts round 2.
+  assert.ok(engine.join({ token: tokens[1]! }).ok);
+  assert.equal(engine.state!.status, 'finished');
+  assert.ok(engine.rematch(tokens[1]!, false, { gameNumber: 1 }).ok);
+  assert.equal(engine.state!.status, 'playing');
+  assert.equal(engine.state!.gameNumber, 2);
+  assert.deepEqual(engine.state!.rematchReadyIds, []);
+
+  // Stale vote from round 1 while round 2 is playing is rejected cleanly.
+  assert.equal(engine.rematch(tokens[0]!, false, { gameNumber: 1 }).error?.code, 'bad_state');
+});
+
+test('Bird Royale rematch waits for all connected active players and re-evaluates on disconnect', () => {
+  const { engine, tokens, report, go } = room('royale', 3);
+  assert.ok(engine.start(tokens[0]!).ok);
+  go(20_000);
+  report(0, 5, 600);
+  report(1, 3, 500);
+  report(2, 1, 400);
+  assert.equal(engine.state!.status, 'finished');
+
+  // 2/3 ready keeps match in finished state.
+  assert.ok(engine.rematch(tokens[0]!).ok);
+  assert.ok(engine.rematch(tokens[1]!).ok);
+  assert.equal(engine.state!.status, 'finished');
+  assert.deepEqual(engine.snapshot(tokens[2]!)!.rematchReadyIds, ['p1', 'p2']);
+
+  // When the unready 3rd player disconnects, remaining 2/2 are ready and round 2 starts.
+  engine.disconnect(tokens[2]!);
+  assert.equal(engine.state!.status, 'playing');
+  assert.equal(engine.state!.gameNumber, 2);
+  assert.equal(engine.state!.players.length, 2);
+  assert.deepEqual(engine.state!.rematchReadyIds, []);
 });
 
 test('Bird Royale holds 20 birds plus 5 spectators and ranks all of them', () => {

@@ -1,25 +1,29 @@
 import {
   ArrowLeft,
   Check,
+  CheckCircle2,
   Copy,
   Crown,
   Eye,
   Lock,
   MessageSquare,
   Play,
+  RotateCcw,
   Trophy,
   UserCheck,
   Users,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { PlayerAvatar } from '../components/PlayerAvatar';
 import { PlayPalLogo } from '../components/PlayPalLogo';
 import { loadProfile, type UserProfile } from '../profile/profileStore';
 import { FlappyChatDrawer } from './FlappyChatDrawer';
 import { FlappyRaceView } from './FlappyRaceView';
 import { FlappyRoomClient, type FlappyRoomConfig } from './flappyRoomClient';
+import { loadFlappyPersistedData } from './flappySettings';
 import { recordFlappyOnlineMatch } from './flappyStats';
 import { pushGhostSample, type GhostMap } from './ghostBirds';
 import {
@@ -37,6 +41,43 @@ export const secondaryButton =
   'min-h-11 px-3 rounded-xl bg-[#0b4ca0] hover:bg-[#115fc2] text-white font-display font-semibold border border-amber-300/60 cursor-pointer inline-flex items-center justify-center gap-1.5';
 const DOT = { yellow: 'bg-yellow-300', blue: 'bg-sky-400', red: 'bg-red-400' } as const;
 const LOBBY_IDLE_MS = 30 * 60_000;
+const FINISH_BEAT_MS = 1350;
+
+function playRematchConfirmSound(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (loadFlappyPersistedData().settings.muted) return;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.07);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.07);
+      gain.gain.linearRampToValueAtTime(0.08, now + idx * 0.07 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.07 + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.07);
+      osc.stop(now + idx * 0.07 + 0.2);
+    });
+    window.setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 550);
+  } catch {
+    // Ignore audio errors on locked browsers
+  }
+}
+
+function staggerStyle(delayMs: number): CSSProperties {
+  return { '--stagger-delay': `${delayMs}ms` } as CSSProperties;
+}
 
 export function FlappyOnlineRoom({
   config,
@@ -53,6 +94,7 @@ export function FlappyOnlineRoom({
   const [copied, setCopied] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [unreadChat, setUnreadChat] = useState(0);
+  const [finishPhase, setFinishPhase] = useState<'none' | 'banner' | 'results'>('none');
   const clientRef = useRef<FlappyRoomClient | null>(null);
   const ghosts = useRef<GhostMap>(new Map());
   const exitRef = useRef(onExit);
@@ -61,6 +103,10 @@ export function FlappyOnlineRoom({
   chatOpenRef.current = chatOpen;
   const seenChatCountRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number>(0);
+  const finishTimerRef = useRef<number>(0);
+  const activeGameRef = useRef<number>(-1);
+  const handledFinishGameRef = useRef<number>(-1);
+  const prevStatusRef = useRef<FlappyRoomSnapshot['status'] | null>(null);
 
   const profile = useMemo(
     () => (profileProp !== undefined ? profileProp : loadProfile()),
@@ -68,13 +114,21 @@ export function FlappyOnlineRoom({
   );
 
   useEffect(() => {
-    return () => window.clearTimeout(copyTimerRef.current);
+    return () => {
+      window.clearTimeout(copyTimerRef.current);
+      window.clearTimeout(finishTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
     let game = -1;
     seenChatCountRef.current = null;
     setUnreadChat(0);
+    window.clearTimeout(finishTimerRef.current);
+    activeGameRef.current = -1;
+    handledFinishGameRef.current = -1;
+    prevStatusRef.current = null;
+    setFinishPhase('none');
     const client = new FlappyRoomClient(config, {
       onState: (next) => {
         if (next.gameNumber !== game) {
@@ -116,6 +170,48 @@ export function FlappyOnlineRoom({
     }, LOBBY_IDLE_MS);
     return () => window.clearTimeout(timer);
   }, [snapshot]);
+
+  useEffect(() => {
+    const status = snapshot?.status;
+    const gameNumber = snapshot?.gameNumber ?? -1;
+    const prevStatus = prevStatusRef.current;
+
+    if (status === 'playing') {
+      window.clearTimeout(finishTimerRef.current);
+      if (prevStatus === 'finished') {
+        playRematchConfirmSound();
+      }
+      activeGameRef.current = gameNumber;
+      if (handledFinishGameRef.current !== gameNumber) {
+        handledFinishGameRef.current = -1;
+      }
+      setFinishPhase('none');
+    } else if (status === 'waiting') {
+      window.clearTimeout(finishTimerRef.current);
+      activeGameRef.current = -1;
+      handledFinishGameRef.current = -1;
+      setFinishPhase('none');
+    } else if (status === 'finished') {
+      if (handledFinishGameRef.current !== gameNumber) {
+        handledFinishGameRef.current = gameNumber;
+        const reducedMotion =
+          typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (activeGameRef.current === gameNumber && !reducedMotion) {
+          setFinishPhase('banner');
+          window.clearTimeout(finishTimerRef.current);
+          finishTimerRef.current = window.setTimeout(() => {
+            setFinishPhase('results');
+          }, FINISH_BEAT_MS);
+        } else {
+          setFinishPhase('results');
+        }
+      }
+    }
+
+    prevStatusRef.current = status ?? null;
+  }, [snapshot?.status, snapshot?.gameNumber]);
 
   useEffect(() => {
     if (snapshot?.status !== 'finished' || !snapshot.results || snapshot.isSpectator) return;
@@ -200,6 +296,243 @@ export function FlappyOnlineRoom({
     profile?.avatarType === 'custom' ? profile.customImageDataUrl : undefined;
   const maxWidthClass = snapshot?.status === 'waiting' ? 'max-w-[760px]' : 'max-w-[540px]';
 
+  const connectedPlayersList = snapshot ? snapshot.players.filter((p) => p.connected) : [];
+  const readyIds = new Set(snapshot?.rematchReadyIds ?? []);
+  const readyCount = connectedPlayersList.filter((p) => readyIds.has(p.id)).length;
+  const totalConnectedPlayers = connectedPlayersList.length;
+  const iAmReady = Boolean(snapshot && !snapshot.isSpectator && readyIds.has(snapshot.yourId));
+  const othersReady = snapshot
+    ? connectedPlayersList.filter((p) => p.id !== snapshot.yourId && readyIds.has(p.id))
+    : [];
+  const waitingForOpponents = totalConnectedPlayers < 2;
+
+  const isTie = results.length > 1 && results[1]?.place === 1;
+  const myResult = snapshot && !snapshot.isSpectator ? results.find((r) => r.id === snapshot.yourId) : undefined;
+  const didWin = Boolean(!isTie && myResult?.place === 1 && results.length > 1);
+  const finishBannerTitle = isTie
+    ? 'TIE!'
+    : snapshot?.isSpectator
+      ? 'FINISH!'
+      : didWin
+        ? 'YOU WIN!'
+        : snapshot?.mode === 'time_attack'
+          ? 'FINISH!'
+          : 'GAME OVER';
+  const finishBannerSub = isTie
+    ? '#1 DRAW'
+    : snapshot?.isSpectator
+      ? `${results[0]?.name ?? 'Race'} wins`
+      : myResult
+        ? `#${myResult.place} PLACE`
+        : 'RACE COMPLETE';
+  const finishBannerAccent =
+    isTie || didWin
+      ? 'text-amber-300 border-amber-300/80 shadow-[0_14px_38px_rgba(245,158,11,0.38)]'
+      : snapshot?.isSpectator || snapshot?.mode === 'time_attack'
+        ? 'text-sky-200 border-sky-300/75 shadow-[0_14px_38px_rgba(14,165,233,0.32)]'
+        : 'text-rose-200 border-rose-300/75 shadow-[0_14px_38px_rgba(244,63,94,0.32)]';
+
+  const showRaceView = Boolean(
+    snapshot &&
+      client &&
+      (snapshot.status === 'playing' ||
+        (snapshot.status === 'finished' && activeGameRef.current === snapshot.gameNumber)),
+  );
+  const effectiveFinishPhase =
+    snapshot?.status === 'finished'
+      ? finishPhase === 'none'
+        ? 'results'
+        : finishPhase
+      : 'none';
+
+  const renderResultsCard = (animatedOverlay: boolean) => {
+    if (!snapshot) return null;
+    const otherNamesText =
+      othersReady.length === 1
+        ? `${othersReady[0]!.name} wants a rematch!`
+        : `${othersReady.length} players want a rematch!`;
+    const missingCount = Math.max(0, totalConnectedPlayers - readyCount);
+
+    return (
+      <section
+        aria-label="Match results"
+        className={`${panel} w-full max-w-[440px] ${
+          animatedOverlay
+            ? 'flappy-results-card-in shadow-[0_20px_50px_rgba(2,12,34,0.78)] border-amber-300/85'
+            : 'ui-card-enter'
+        }`}
+      >
+        <div className="flappy-row-stagger flex flex-col items-center gap-0.5" style={staggerStyle(0)}>
+          <h2 className="font-display text-2xl sm:text-3xl font-bold text-amber-300 text-center leading-tight">
+            {isTie
+              ? 'It’s a tie!'
+              : didWin
+                ? 'You win!'
+                : `${results[0]?.name ?? 'Nobody'} wins`}
+          </h2>
+          <p className="text-xs font-semibold text-blue-100/80">
+            {activeMode.label}
+            {snapshot.isSpectator ? ' · Spectating' : myResult ? ` · You placed #${myResult.place}` : ''}
+          </p>
+        </div>
+
+        <div className="flex items-end justify-center gap-2 pt-1">
+          {podium.map((r, i) =>
+            r ? (
+              <div
+                key={r.id}
+                style={staggerStyle(i === 1 ? 60 : i === 0 ? 120 : 170)}
+                className={`flappy-row-stagger w-24 rounded-t-xl flex flex-col items-center justify-end pb-2 ${
+                  i === 1
+                    ? 'h-28 bg-amber-400 text-slate-950 shadow-md'
+                    : i === 0
+                      ? 'h-22 bg-slate-300 text-slate-950'
+                      : 'h-18 bg-orange-400 text-slate-950'
+                }`}
+              >
+                {i === 1 && <Trophy className="w-5 h-5 mb-0.5" />}
+                <span className="max-w-[88px] truncate text-xs font-bold">{r.name}</span>
+                <span className="font-display text-xl font-bold leading-none mt-0.5 tabular-nums">{r.score}</span>
+              </div>
+            ) : (
+              <div key={i} className="w-24" />
+            ),
+          )}
+        </div>
+
+        <ol className="text-sm rounded-xl bg-[#052654]/65 border border-white/10 px-2.5 py-1">
+          {results.map((r, idx) => {
+            const seat = snapshot.players.find((p) => p.id === r.id);
+            const playerReady = Boolean(seat?.connected && readyIds.has(r.id));
+            return (
+              <li
+                key={r.id}
+                style={staggerStyle(180 + Math.min(idx, 6) * 40)}
+                className={`flappy-row-stagger flex items-center gap-2 py-1.5 border-b last:border-b-0 border-white/10 ${
+                  r.id === snapshot.yourId ? 'text-amber-300 font-semibold' : ''
+                } ${seat && !seat.connected ? 'opacity-55' : ''}`}
+              >
+                <span className="w-6 tabular-nums">{r.place}.</span>
+                <span className="flex-1 truncate flex items-center gap-1.5 min-w-0">
+                  <span className="truncate">{r.name}</span>
+                  {playerReady && (
+                    <span
+                      title="Ready for rematch"
+                      aria-label={`${r.name} is ready for rematch`}
+                      className="inline-flex items-center shrink-0 text-emerald-300"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    </span>
+                  )}
+                  {seat && !seat.connected && (
+                    <span className="text-[10px] font-semibold uppercase text-amber-200/80 shrink-0">
+                      Offline
+                    </span>
+                  )}
+                </span>
+                <span className="tabular-nums shrink-0">
+                  {r.score} {r.score === 1 ? 'pipe' : 'pipes'}
+                </span>
+                {snapshot.mode !== 'time_attack' && (
+                  <span className="w-12 text-right tabular-nums shrink-0 text-xs text-blue-100/80">
+                    {(r.survivalMs / 1000).toFixed(1)}s
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+
+        <div className="flappy-row-stagger flex flex-col gap-2" style={staggerStyle(260)}>
+          {/* Live Rematch Status Strip */}
+          <div
+            role="status"
+            aria-live="polite"
+            className={`rounded-xl px-3 py-2 border text-xs font-semibold flex items-center justify-between gap-2 transition-colors ${
+              waitingForOpponents
+                ? 'bg-[#052654]/85 border-white/15 text-blue-100/85'
+                : othersReady.length > 0 && !iAmReady
+                  ? 'bg-amber-400/20 border-amber-300/80 text-amber-100'
+                  : iAmReady
+                    ? 'bg-emerald-500/15 border-emerald-300/60 text-emerald-100'
+                    : 'bg-[#052654]/85 border-white/15 text-blue-100'
+            }`}
+          >
+            <span className="min-w-0 truncate">
+              {waitingForOpponents
+                ? 'Waiting for an opponent to join or reconnect…'
+                : iAmReady
+                  ? `Waiting for ${missingCount === 1 ? 'opponent' : `${missingCount} players`}…`
+                  : othersReady.length > 0
+                    ? otherNamesText
+                    : snapshot.kind === 'duel'
+                      ? 'Both players must confirm to rematch'
+                      : 'All connected players must confirm'}
+            </span>
+            {!waitingForOpponents && (
+              <span className="px-2 py-0.5 rounded-full bg-[#041d42]/80 border border-white/20 text-[11px] font-bold tabular-nums shrink-0 text-white">
+                {readyCount}/{totalConnectedPlayers} ready
+              </span>
+            )}
+          </div>
+
+          {!snapshot.isSpectator ? (
+            <div className={snapshot.isHost ? 'grid grid-cols-2 gap-2' : 'flex flex-col'}>
+              {iAmReady ? (
+                <button
+                  type="button"
+                  disabled={!connected}
+                  onClick={() =>
+                    client?.send('rematch', {
+                      gameNumber: snapshot.gameNumber,
+                      cancel: true,
+                    })
+                  }
+                  className={`${secondaryButton} w-full transition-all border-emerald-300/75 bg-emerald-950/60 hover:bg-emerald-900/70 text-emerald-100`}
+                >
+                  <X className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Waiting… (Cancel)</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={waitingForOpponents || !connected}
+                  onClick={() =>
+                    client?.send('rematch', {
+                      gameNumber: snapshot.gameNumber,
+                    })
+                  }
+                  className={`${primaryButton} w-full inline-flex items-center justify-center gap-1.5 transition-all ${
+                    othersReady.length > 0 && !waitingForOpponents && connected
+                      ? 'flappy-rematch-pulse from-emerald-300 to-emerald-500 border-amber-200'
+                      : ''
+                  }`}
+                >
+                  <RotateCcw className="w-4 h-4 shrink-0" />
+                  <span>Rematch</span>
+                </button>
+              )}
+              {snapshot.isHost && (
+                <button
+                  type="button"
+                  disabled={!connected}
+                  onClick={() => client?.send('rematch', { toLobby: true })}
+                  className={`${secondaryButton} w-full disabled:opacity-50 disabled:cursor-default`}
+                >
+                  Change mode
+                </button>
+              )}
+            </div>
+          ) : (
+            <p className="text-center text-xs text-blue-100/85 py-1">
+              Spectating · Waiting for players to confirm rematch ({readyCount}/{totalConnectedPlayers} ready).
+            </p>
+          )}
+        </div>
+      </section>
+    );
+  };
+
   return (
     <div className="h-dvh w-full ludo-arena-bg flex flex-col items-center gap-2.5 px-3 sm:px-6 py-2.5 sm:py-4 overflow-hidden select-none">
       {/* Unified Top Bar matching Carrom / Chess / Ludo */}
@@ -265,47 +598,63 @@ export function FlappyOnlineRoom({
         </p>
       )}
 
-      {snapshot?.status === 'playing' && client ? (
-        <FlappyRaceView key={snapshot.gameNumber} snapshot={snapshot} client={client} ghosts={ghosts} />
-      ) : snapshot ? (
-        <main className={`w-full ${maxWidthClass} flex-1 min-h-0 overflow-y-auto flex flex-col gap-3 pb-3 text-white`}>
-          {snapshot.status === 'finished' ? (
-            <section className={panel}>
-              <h2 className="font-display text-2xl font-bold text-amber-300 text-center">
-                {results[1]?.place === 1 ? 'It’s a tie' : results[0]?.id === snapshot.yourId ? 'You win!' : `${results[0]?.name ?? 'Nobody'} wins`}
-              </h2>
-              <div className="flex items-end justify-center gap-2">
-                {podium.map((r, i) =>
-                  r ? (
-                    <div key={r.id} className={`w-24 rounded-t-xl flex flex-col items-center justify-end pb-2 ${i === 1 ? 'h-32 bg-amber-400 text-slate-950' : i === 0 ? 'h-24 bg-slate-300 text-slate-950' : 'h-20 bg-orange-400 text-slate-950'}`}>
-                      {i === 1 && <Trophy className="w-6 h-6" />}
-                      <span className="max-w-[88px] truncate text-xs font-bold">{r.name}</span>
-                      <span className="font-display text-xl font-bold">{r.score}</span>
-                    </div>
-                  ) : (
-                    <div key={i} className="w-24" />
-                  ),
-                )}
-              </div>
-              <ol className="text-sm">
-                {results.map((r) => (
-                  <li key={r.id} className={`flex gap-2 py-1 border-b border-white/10 ${r.id === snapshot.yourId ? 'text-amber-300' : ''}`}>
-                    <span className="w-6 tabular-nums">{r.place}.</span>
-                    <span className="flex-1 truncate">{r.name}</span>
-                    <span className="tabular-nums">{r.score} {r.score === 1 ? 'pipe' : 'pipes'}</span>
-                    {snapshot.mode !== 'time_attack' && <span className="w-12 text-right tabular-nums">{(r.survivalMs / 1000).toFixed(1)}s</span>}
-                  </li>
-                ))}
-              </ol>
-              {snapshot.isHost ? (
-                <div className="grid grid-cols-2 gap-2">
-                  <button type="button" className={primaryButton} onClick={() => client?.send('rematch')}>Rematch</button>
-                  <button type="button" className={secondaryButton} onClick={() => client?.send('rematch', { toLobby: true })}>Change mode</button>
+      {showRaceView && snapshot && client ? (
+        <div className="relative w-full flex-1 min-h-0 flex items-center justify-center overflow-hidden">
+          <div
+            className={`w-full h-full flex items-center justify-center transition-[filter,transform] duration-300 ${
+              effectiveFinishPhase === 'banner'
+                ? 'flappy-finish-shake blur-[2px] brightness-[0.82]'
+                : effectiveFinishPhase === 'results'
+                  ? 'blur-[5px] brightness-[0.65] scale-[0.985]'
+                  : ''
+            }`}
+          >
+            <FlappyRaceView
+              key={snapshot.gameNumber}
+              snapshot={snapshot}
+              client={client}
+              ghosts={ghosts}
+              finished={snapshot.status === 'finished'}
+            />
+          </div>
+
+          {effectiveFinishPhase === 'banner' && (
+            <>
+              <div
+                aria-hidden="true"
+                className="flappy-finish-flash pointer-events-none absolute inset-0 bg-white/80"
+              />
+              <div
+                role="status"
+                aria-live="assertive"
+                className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4"
+              >
+                <div
+                  className={`flappy-finish-banner-in rounded-3xl bg-[#052654]/92 border-2 px-7 py-4 flex flex-col items-center gap-1 backdrop-blur-xs ${finishBannerAccent}`}
+                >
+                  <span className="font-display text-4xl sm:text-5xl font-bold tracking-tight leading-none drop-shadow-[0_3px_0_#041838]">
+                    {finishBannerTitle}
+                  </span>
+                  <span className="font-mono text-xs sm:text-sm font-bold tracking-widest uppercase text-white/95">
+                    {finishBannerSub}
+                  </span>
                 </div>
-              ) : (
-                <p className="text-center text-xs text-blue-100">The host can start a rematch.</p>
-              )}
-            </section>
+              </div>
+            </>
+          )}
+
+          {effectiveFinishPhase === 'results' && (
+            <div className="flappy-results-backdrop-in absolute inset-0 z-20 flex items-center justify-center p-2 sm:p-3 overflow-y-auto bg-[#041838]/40">
+              <div className="w-full flex items-center justify-center my-auto text-white">
+                {renderResultsCard(true)}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : snapshot ? (
+        <main className={`w-full ${maxWidthClass} flex-1 min-h-0 overflow-y-auto flex flex-col items-center gap-3 pb-3 text-white`}>
+          {snapshot.status === 'finished' ? (
+            renderResultsCard(false)
           ) : (
             <section className="ui-card-enter w-full player-card-frame rounded-3xl p-3.5 sm:p-6 flex flex-col gap-3 sm:gap-4">
               {/* Header + Badges + Room Code Strip */}

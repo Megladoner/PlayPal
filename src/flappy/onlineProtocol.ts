@@ -87,6 +87,7 @@ export interface FlappyRoomSnapshot {
   gameNumber: number;
   startedAt: number | null;
   results: FlappyResult[] | null;
+  rematchReadyIds: string[];
   yourId: string;
   isSpectator: boolean;
   isHost: boolean;

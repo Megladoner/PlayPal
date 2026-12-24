@@ -27,16 +27,20 @@ interface Props {
   snapshot: FlappyRoomSnapshot;
   client: FlappyRoomClient;
   ghosts: MutableRefObject<GhostMap>;
+  finished?: boolean;
 }
 
 /** Mounted once per match (keyed by game number). */
-export function FlappyRaceView({ snapshot, client, ghosts }: Props) {
+export function FlappyRaceView({ snapshot, client, ghosts, finished = false }: Props) {
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
+  const finishedRef = useRef(finished);
+  finishedRef.current = finished;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const areaRef = useRef<HTMLDivElement | null>(null);
   const flapRef = useRef<() => void>(() => {});
   const resendRef = useRef<() => void>(() => {});
+  const renderFrozenRef = useRef<() => void>(() => {});
   const [size, setSize] = useState({ w: WORLD_WIDTH, h: WORLD_HEIGHT });
   const [hud, setHud] = useState<Hud>({ wait: 4_500, rows: [], note: '' });
 
@@ -61,6 +65,7 @@ export function FlappyRaceView({ snapshot, client, ghosts }: Props) {
     canvas.width = WORLD_WIDTH * scale;
     canvas.height = WORLD_HEIGHT * scale;
     canvas.getContext('2d')?.setTransform(scale, 0, 0, scale, 0, 0);
+    renderFrozenRef.current();
   }, [size]);
 
   useEffect(() => {
@@ -97,6 +102,15 @@ export function FlappyRaceView({ snapshot, client, ghosts }: Props) {
     let accumulator = 0;
     let previous = performance.now();
     let raf = 0;
+    let finishBeatAt = 0;
+    let freezeRendered = false;
+    let lastView = idle;
+    let lastWatching = false;
+    let lastLeaderId: string | null = null;
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     // Reloading mid-race loses the run: race modes end it, Time Attack starts a fresh one.
     const late = client.now() - (first.startedAt ?? 0) > 2_500;
@@ -153,11 +167,32 @@ export function FlappyRaceView({ snapshot, client, ghosts }: Props) {
     };
 
     flapRef.current = () => {
+      if (finishedRef.current) return;
       audio.unlockAndPreload();
       if (!playing || !run || run.state.phase !== 'playing') return;
       run.flap();
       audio.play('wing');
       sendPreview(performance.now(), true);
+    };
+
+    const drawFrame = (now: number, view: Run['state'], hideBird: boolean, leaderId: string | null) => {
+      const snap = snapshotRef.current;
+      renderFlappyFrame(ctx, assets, view, getWingFrameIndex(view), settings, effects, {
+        hideBird,
+        crowded: snap.players.length > 6,
+        underBird: (layer) =>
+          drawGhostBirds(layer, assets, ghosts.current, snap.players, {
+            now,
+            skipId: snap.isSpectator ? '' : snap.yourId,
+            leaderId,
+          }),
+      });
+    };
+
+    renderFrozenRef.current = () => {
+      if (freezeRendered) {
+        drawFrame(finishBeatAt || performance.now(), lastView, lastWatching, lastLeaderId);
+      }
     };
 
     const frame = (now: number) => {
@@ -166,6 +201,48 @@ export function FlappyRaceView({ snapshot, client, ghosts }: Props) {
       previous = now;
       accumulator += dt;
       const matchMs = client.now() - (snap.startedAt ?? 0);
+
+      if (finishedRef.current) {
+        if (!finishBeatAt) {
+          finishBeatAt = now;
+          playing = false;
+          const justHit = deadAt > 0 && now - deadAt < 450;
+          if (!justHit && !reducedMotion && settings.screenShake) {
+            lastView.shakeTime = Math.max(lastView.shakeTime, 0.22);
+          }
+          if (!justHit && !snap.isSpectator) {
+            audio.play(timeAttack ? 'swooshing' : 'die');
+          } else if (snap.isSpectator) {
+            audio.play('swooshing');
+          }
+        }
+        const settleElapsed = now - finishBeatAt;
+        const holdMs = reducedMotion ? 0 : 300;
+        if (settleElapsed < holdMs) {
+          while (accumulator >= FIXED_DT) {
+            accumulator -= FIXED_DT;
+            if (lastView === run?.state && run.state.phase === 'gameover') {
+              run.step();
+            }
+            const twist = first.mode === 'surprise' ? twistAt(first.seed, lastView.score) : null;
+            const weather = twist === 'rain' || twist === 'snow' || twist === 'storm' ? twist : settings.weather;
+            const crowded = snap.players.length > 6;
+            stepEffects(effects, lastView, weather, crowded ? 'none' : settings.birdTrail, FIXED_DT, 0, {
+              quality: settings.graphicsQuality,
+              crowded,
+              autoSky: settings.skyTheme === 'auto',
+            });
+          }
+          drawFrame(now, lastView, lastWatching, lastLeaderId);
+          raf = requestAnimationFrame(frame);
+        } else {
+          lastView.shakeTime = 0;
+          freezeRendered = true;
+          drawFrame(now, lastView, lastWatching, lastLeaderId);
+          raf = 0;
+        }
+        return;
+      }
 
       if (timeAttack && playing && matchMs >= FLAPPY_TIME_ATTACK_MS) {
         if (run && run.state.score > best) {
@@ -233,16 +310,10 @@ export function FlappyRaceView({ snapshot, client, ghosts }: Props) {
         });
       }
 
-      renderFlappyFrame(ctx, assets, view, getWingFrameIndex(view), settings, effects, {
-        hideBird: watching,
-        crowded: snap.players.length > 6,
-        underBird: (layer) =>
-          drawGhostBirds(layer, assets, ghosts.current, snap.players, {
-            now,
-            skipId: snap.isSpectator ? '' : snap.yourId,
-            leaderId: watching ? (leader?.id ?? null) : null,
-          }),
-      });
+      lastView = view;
+      lastWatching = watching;
+      lastLeaderId = watching ? (leader?.id ?? null) : null;
+      drawFrame(now, view, watching, lastLeaderId);
 
       if (now - lastHud > 100) {
         lastHud = now;
@@ -275,16 +346,17 @@ export function FlappyRaceView({ snapshot, client, ghosts }: Props) {
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      cancelAnimationFrame(raf);
+      if (raf) cancelAnimationFrame(raf);
       window.removeEventListener('keydown', onKey);
+      renderFrozenRef.current = () => {};
       audio.dispose();
     };
   }, [client, ghosts]);
 
   useEffect(() => resendRef.current(), [snapshot]);
 
-  const countdown = hud.wait > 0 ? Math.ceil(hud.wait / 1000) : hud.wait > -700 ? 'GO!' : null;
-  const lineup = hud.wait > 3_000;
+  const countdown = !finished && hud.wait > 0 ? Math.ceil(hud.wait / 1000) : !finished && hud.wait > -700 ? 'GO!' : null;
+  const lineup = !finished && hud.wait > 3_000;
 
   return (
     <div ref={areaRef} className="w-full flex-1 min-h-0 flex items-center justify-center overflow-hidden">
@@ -312,7 +384,7 @@ export function FlappyRaceView({ snapshot, client, ghosts }: Props) {
             ))}
           </ol>
         )}
-        {hud.note && !lineup && (
+        {hud.note && !lineup && !finished && (
           <p className="pointer-events-none absolute inset-x-2 bottom-3 text-center font-display font-bold text-white drop-shadow-[0_2px_0_#052654]">
             {hud.note}
           </p>

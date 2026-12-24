@@ -112,7 +112,10 @@ export class FlappyRoomClient {
       this.joined = true;
       this.attempts = 0;
       this.callbacks.onConnection(true);
-      this.callbacks.onState(msg.state);
+      this.callbacks.onState({
+        ...msg.state,
+        rematchReadyIds: Array.isArray(msg.state.rematchReadyIds) ? msg.state.rematchReadyIds : [],
+      });
     } else if (msg.type === 'pong') {
       const rtt = Date.now() - msg.sentAt;
       if (rtt >= 0 && rtt < this.bestRtt) {

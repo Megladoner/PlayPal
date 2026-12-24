@@ -741,6 +741,106 @@
   animation: ui-slide-right-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes flappy-finish-shake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  18% { transform: translate3d(-4px, 2px, 0); }
+  36% { transform: translate3d(4px, -2px, 0); }
+  54% { transform: translate3d(-3px, -1px, 0); }
+  72% { transform: translate3d(2px, 1px, 0); }
+}
+
+@keyframes flappy-finish-flash {
+  0% { opacity: 0.55; }
+  100% { opacity: 0; }
+}
+
+@keyframes flappy-finish-banner-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.68);
+  }
+  58% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes flappy-results-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes flappy-results-card-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.92);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes flappy-row-stagger-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes flappy-rematch-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.9), 0 6px 18px rgba(16, 185, 129, 0.38);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(253, 224, 71, 1), 0 8px 24px rgba(251, 191, 36, 0.52);
+  }
+}
+
+.flappy-finish-shake {
+  animation: flappy-finish-shake 280ms ease-out;
+}
+
+.flappy-finish-flash {
+  animation: flappy-finish-flash 320ms ease-out forwards;
+}
+
+.flappy-finish-banner-in {
+  animation: flappy-finish-banner-in 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.flappy-results-backdrop-in {
+  animation: flappy-results-backdrop-in 280ms ease-out both;
+}
+
+.flappy-results-card-in {
+  animation: flappy-results-card-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.flappy-row-stagger {
+  animation: flappy-row-stagger-in 260ms cubic-bezier(0.22, 1, 0.36, 1) var(--stagger-delay, 0ms) both;
+}
+
+.flappy-rematch-pulse {
+  animation: flappy-rematch-pulse 1.35s ease-in-out infinite;
+}
+
 /* Smooth CSS grid-row collapse/expand without JS height measurements */
 .ui-collapse {
   display: grid;
@@ -809,16 +909,27 @@
   .ui-menu-pop,
   .ui-toast-enter,
   .ui-slide-left,
-  .ui-slide-right {
+  .ui-slide-right,
+  .flappy-finish-shake,
+  .flappy-finish-flash,
+  .flappy-finish-banner-in,
+  .flappy-results-backdrop-in,
+  .flappy-results-card-in,
+  .flappy-row-stagger,
+  .flappy-rematch-pulse {
     animation: none !important;
   }
   .ui-collapse,
   .ui-sliding-pill-ready {
     transition: none !important;
   }
-  .chess-badge-pop {
+  .chess-badge-pop,
+  .flappy-row-stagger {
     opacity: 1;
-    transform: scale(1);
+    transform: none;
+  }
+  .flappy-finish-flash {
+    opacity: 0;
   }
   .burst-ring-once,
   .chess-capture-ring,

@@ -73,6 +73,7 @@ export class FlappyRoom {
           seat.disconnectedAt = now;
         }
       }
+      if (!Array.isArray(saved.rematchReadyIds)) saved.rematchReadyIds = [];
       this.engine.state = saved;
       this.engine.checkDeadlines();
       await this.persist();
@@ -271,7 +272,10 @@ export class FlappyRoom {
         result = this.engine.setMap(bound, msg.map);
         break;
       case 'rematch':
-        result = this.engine.rematch(bound, msg.toLobby === true);
+        result = this.engine.rematch(bound, msg.toLobby === true, {
+          gameNumber: msg.gameNumber,
+          cancel: msg.cancel === true,
+        });
         break;
       case 'die':
         result = this.engine.die(bound, msg);

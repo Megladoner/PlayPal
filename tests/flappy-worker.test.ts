@@ -117,3 +117,54 @@ test('health and routing', async () => {
   assert.equal((await worker.fetch(new Request('https://x/health'), env)).status, 200);
   assert.equal((await worker.fetch(new Request('https://x/ws?room=bad'), env)).status, 400);
 });
+
+test('mutual rematch flow broadcasts readiness and prevents instant host override', async () => {
+  const { room, say, socket, a, b } = await duel();
+  const spectator = socket();
+  await say(spectator, { type: 'join', token: 'spec-token-00000000', name: 'Watch' });
+
+  // Active-round rematch vote is rejected with bad_state.
+  await say(a, { type: 'rematch', gameNumber: 1 });
+  assert.equal(a.inbox.filter((m) => m.type === 'error').at(-1)?.code, 'bad_state');
+
+  clock.t += 30_000;
+  await say(a, { type: 'die', score: 2, tick: 300, gameNumber: 1 });
+  await say(b, { type: 'die', score: 3, tick: 400, gameNumber: 1 });
+
+  // Spectator vote is rejected.
+  await say(spectator, { type: 'rematch', gameNumber: 1 });
+  assert.equal(spectator.inbox.filter((m) => m.type === 'error').at(-1)?.code, 'spectator_vote');
+
+  // Host alone does not start round 2.
+  await say(a, { type: 'rematch', gameNumber: 1 });
+  let latestB = b.inbox.filter((m) => m.type === 'state').at(-1)?.state;
+  assert.equal(latestB.status, 'finished');
+  assert.deepEqual(latestB.rematchReadyIds, ['p1']);
+
+  // Host cancels vote cleanly.
+  await say(a, { type: 'rematch', gameNumber: 1, cancel: true });
+  latestB = b.inbox.filter((m) => m.type === 'state').at(-1)?.state;
+  assert.deepEqual(latestB.rematchReadyIds, []);
+
+  // Guest alone does not start round 2.
+  await say(b, { type: 'rematch', gameNumber: 1 });
+  let latestA = a.inbox.filter((m) => m.type === 'state').at(-1)?.state;
+  assert.equal(latestA.status, 'finished');
+  assert.deepEqual(latestA.rematchReadyIds, ['p2']);
+
+  // Disconnecting guest drops their vote and stays in results.
+  await room.handleDisconnect(b);
+  latestA = a.inbox.filter((m) => m.type === 'state').at(-1)?.state;
+  assert.equal(latestA.status, 'finished');
+  assert.deepEqual(latestA.rematchReadyIds, []);
+
+  // Reconnect guest and confirm both players must tap rematch.
+  const b2 = socket();
+  await say(b2, { type: 'join', token: 'guest-token-0000000', name: 'B' });
+  await say(a, { type: 'rematch', gameNumber: 1 });
+  await say(b2, { type: 'rematch', gameNumber: 1 });
+  latestA = a.inbox.filter((m) => m.type === 'state').at(-1)?.state;
+  assert.equal(latestA.status, 'playing');
+  assert.equal(latestA.gameNumber, 2);
+  assert.deepEqual(latestA.rematchReadyIds, []);
+});

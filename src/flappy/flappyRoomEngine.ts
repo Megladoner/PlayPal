@@ -160,6 +160,7 @@ export interface PersistedFlappyRoomState {
   startedAt: number | null;
   finishedAt: number | null;
   results: FlappyResult[] | null;
+  rematchReadyIds: string[];
 }
 
 export interface FlappyActionResult {
@@ -263,6 +264,7 @@ export class FlappyRoomEngine {
       startedAt: null,
       finishedAt: null,
       results: null,
+      rematchReadyIds: [],
     };
     this.state.players.push(this.asPlayer(this.makeSeat(input, token)));
     return { ok: true, changed: true };
@@ -338,6 +340,35 @@ export class FlappyRoomEngine {
     return this.beginMatch();
   }
 
+  private pruneRematchVotes(): string[] {
+    const s = this.state!;
+    if (!Array.isArray(s.rematchReadyIds)) s.rematchReadyIds = [];
+    const connectedIds = new Set(s.players.filter((p) => p.connected).map((p) => p.id));
+    s.rematchReadyIds = [...new Set(s.rematchReadyIds.filter((id) => connectedIds.has(id)))];
+    return s.rematchReadyIds;
+  }
+
+  private promoteWaitingSpectators(): void {
+    const s = this.state!;
+    s.players = s.players.filter((p) => p.connected);
+    while (s.players.length < FLAPPY_ROOM_CAPACITY[s.kind]) {
+      const index = s.spectators.findIndex((p) => p.connected);
+      if (index < 0) break;
+      s.players.push(this.asPlayer(s.spectators.splice(index, 1)[0]!));
+    }
+  }
+
+  private maybeStartRematch(): boolean {
+    const s = this.state!;
+    if (s.status !== 'finished') return false;
+    const ready = this.pruneRematchVotes();
+    const activeConnected = s.players.filter((p) => p.connected);
+    if (activeConnected.length < 2) return false;
+    if (!activeConnected.every((p) => ready.includes(p.id))) return false;
+    this.promoteWaitingSpectators();
+    return this.beginMatch().ok;
+  }
+
   private beginMatch(): FlappyActionResult {
     const s = this.state!;
     const ready = s.players.filter((p) => p.connected);
@@ -349,27 +380,52 @@ export class FlappyRoomEngine {
     s.startedAt = this.now() + FLAPPY_COUNTDOWN_MS;
     s.finishedAt = null;
     s.results = null;
+    s.rematchReadyIds = [];
     this.lastSeen.clear();
     return { ok: true, changed: true };
   }
 
-  rematch(token: string, toLobby = false): FlappyActionResult {
-    const denied = this.hostAction(token);
-    if (denied) return denied;
-    const s = this.state!;
+  rematch(
+    token: string,
+    toLobby = false,
+    options?: { gameNumber?: unknown; cancel?: unknown },
+  ): FlappyActionResult {
+    const s = this.state;
+    if (!s) return fail('room_not_found', 'That room does not exist.');
     if (s.status !== 'finished') return fail('bad_state', 'The match is still running.');
-    s.players = s.players.filter((p) => p.connected);
-    // Fill free seats with people who were watching.
-    while (s.players.length < FLAPPY_ROOM_CAPACITY[s.kind]) {
-      const index = s.spectators.findIndex((p) => p.connected);
-      if (index < 0) break;
-      s.players.push(this.asPlayer(s.spectators.splice(index, 1)[0]!));
+    if (options?.gameNumber !== undefined && options.gameNumber !== s.gameNumber) {
+      return { ok: true };
     }
-    if (!toLobby && s.players.length >= 2) return this.beginMatch();
-    s.status = 'waiting';
-    s.startedAt = null;
-    s.finishedAt = null;
-    s.results = null;
+
+    if (toLobby) {
+      const denied = this.hostAction(token);
+      if (denied) return denied;
+      this.promoteWaitingSpectators();
+      s.status = 'waiting';
+      s.startedAt = null;
+      s.finishedAt = null;
+      s.results = null;
+      s.rematchReadyIds = [];
+      return { ok: true, changed: true };
+    }
+
+    const player = s.players.find((p) => p.token === token);
+    if (!player) return fail('spectator_vote', 'Spectators cannot vote for a rematch.');
+    if (!player.connected) return fail('disconnected', 'Reconnect to vote for a rematch.');
+
+    const ready = this.pruneRematchVotes();
+    const cancel = options?.cancel === true;
+    const alreadyReady = ready.includes(player.id);
+
+    if (cancel) {
+      if (!alreadyReady) return { ok: true };
+      s.rematchReadyIds = ready.filter((id) => id !== player.id);
+      return { ok: true, changed: true };
+    }
+
+    if (alreadyReady) return { ok: true };
+    s.rematchReadyIds = [...ready, player.id];
+    this.maybeStartRematch();
     return { ok: true, changed: true };
   }
 
@@ -473,6 +529,7 @@ export class FlappyRoomEngine {
     for (const p of s.players) p.alive = false;
     s.status = 'finished';
     s.finishedAt = this.now();
+    s.rematchReadyIds = [];
     this.ensureHost();
     return true;
   }
@@ -501,6 +558,10 @@ export class FlappyRoomEngine {
 
   private remove(token: string): void {
     const s = this.state!;
+    const departingPlayer = s.players.find((p) => p.token === token);
+    if (departingPlayer && Array.isArray(s.rematchReadyIds)) {
+      s.rematchReadyIds = s.rematchReadyIds.filter((id) => id !== departingPlayer.id);
+    }
     s.spectators = s.spectators.filter((p) => p.token !== token);
     s.players = s.players.filter((p) => p.token !== token);
     this.lastSeen.delete(token);
@@ -518,6 +579,7 @@ export class FlappyRoomEngine {
     }
     this.ensureHost();
     if (s.status === 'playing') this.maybeFinish();
+    else if (s.status === 'finished') this.maybeStartRematch();
     return { ok: true, changed: true };
   }
 
@@ -526,7 +588,13 @@ export class FlappyRoomEngine {
     if (!found) return { ok: true };
     found.seat.connected = false;
     found.seat.disconnectedAt = this.now();
-    if (this.state!.status === 'finished') this.ensureHost();
+    if (this.state!.status === 'finished') {
+      if (Array.isArray(this.state!.rematchReadyIds)) {
+        this.state!.rematchReadyIds = this.state!.rematchReadyIds.filter((id) => id !== found.seat.id);
+      }
+      this.ensureHost();
+      this.maybeStartRematch();
+    }
     return { ok: true, changed: true };
   }
 
@@ -624,6 +692,7 @@ export class FlappyRoomEngine {
       gameNumber: s.gameNumber,
       startedAt: s.startedAt,
       results: s.results,
+      rematchReadyIds: s.status === 'finished' ? [...this.pruneRematchVotes()] : [],
       yourId: found.seat.id,
       isSpectator: found.spectator,
       isHost: found.seat.id === s.hostId,

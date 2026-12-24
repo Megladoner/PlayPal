@@ -1,0 +1,19 @@
+{
+  "name": "playpal-flappy-rooms",
+  "main": "flappy-worker.ts",
+  "compatibility_date": "2025-05-01",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "FLAPPY_ROOMS",
+        "class_name": "FlappyRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["FlappyRoom"]
+    }
+  ]
+}

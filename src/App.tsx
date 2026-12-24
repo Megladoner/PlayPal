@@ -139,7 +139,9 @@ function getQueryDefaults(): {
   const rawRoute = normalizeRoute(window.location.pathname);
   const carromRoomFromUrl =
     rawRoute === '/carrom' ? sanitizeCarromRoomCode(params.get('room') ?? params.get('game') ?? '') : '';
-  const roomFromUrl = rawRoute === '/carrom' ? '' : sanitizeRoomCode(params.get('room') ?? '');
+  // Carrom and Flappy read their own ?room= links; only other routes treat it as a Ludo invite
+  const roomFromUrl =
+    rawRoute === '/carrom' || rawRoute === '/flappy' ? '' : sanitizeRoomCode(params.get('room') ?? '');
   const chessGameFromUrl = sanitizeChessRoomCode(params.get('game') ?? '');
   const rawPlayers = params.get('players');
   const playersFromUrl = rawPlayers ? clampPlayerCount(rawPlayers) : null;
@@ -192,7 +194,7 @@ export default function App() {
   const queryDefaults = useMemo(() => getQueryDefaults(), []);
   const savedSession = useMemo(() => loadRoomSession(), []);
   const autoRejoinRoomCode = useMemo(() => {
-    if (queryDefaults.route === '/chess' || queryDefaults.route === '/carrom') return '';
+    if (['/chess', '/carrom', '/flappy'].includes(queryDefaults.route)) return '';
     if (queryDefaults.roomFromUrl) return queryDefaults.roomFromUrl;
     return isSessionFresh(savedSession) ? savedSession!.roomCode : '';
   }, [queryDefaults.roomFromUrl, queryDefaults.route, savedSession]);

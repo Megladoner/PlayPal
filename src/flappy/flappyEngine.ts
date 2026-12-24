@@ -94,20 +94,28 @@ function randomGapTop(maxGapTop: number, rng: () => number): number {
   return Math.floor(PIPE_MIN_GAP_TOP + rng() * (safeMax - PIPE_MIN_GAP_TOP + 1));
 }
 
+/** Optional online-room course overrides. Both must be pure so every device builds the same course. */
+export interface CourseRules {
+  speedAt(score: number): number;
+  gapAt(pipeId: number): number;
+}
+
 function spawnPipe(
   id: number,
   x: number,
   settings: FlappySettings,
   rng: () => number,
+  rules?: CourseRules,
 ): Pipe {
   const phys = getPhysicsConfig(settings);
-  const baseGapTop = randomGapTop(phys.maxGapTop, rng);
+  const gapSize = rules ? rules.gapAt(id) : phys.pipeGapPx;
+  const baseGapTop = randomGapTop(GROUND_Y - gapSize - 56, rng);
   return {
     id,
     x,
     gapTop: baseGapTop,
     baseGapTop,
-    gapSize: phys.pipeGapPx,
+    gapSize,
     movePhase: rng() * Math.PI * 2,
     moveAmp: settings.movingPipes ? 26 + rng() * 18 : 0,
     moveSpeed: settings.movingPipes ? 1.55 + rng() * 0.7 : 0,
@@ -271,6 +279,7 @@ export function stepFlappyState(
   dt: number = FIXED_DT,
   rng: () => number = Math.random,
   settings: FlappySettings = DEFAULT_SETTINGS,
+  rules?: CourseRules,
 ): FlappyEvent[] {
   const events: FlappyEvent[] = [];
 
@@ -279,7 +288,7 @@ export function stepFlappyState(
   }
 
   const phys = getPhysicsConfig(settings);
-  const scrollSpeed = SCROLL_SPEED * phys.speedMultiplier;
+  const scrollSpeed = SCROLL_SPEED * (rules ? rules.speedAt(state.score) : phys.speedMultiplier);
 
   state.elapsed += dt;
   state.flashAlpha = Math.max(0, state.flashAlpha - dt * 3.8);
@@ -327,11 +336,11 @@ export function stepFlappyState(
 
     // Pipe spawning
     if (state.pipes.length === 0) {
-      state.pipes.push(spawnPipe(state.nextPipeId++, WORLD_WIDTH + PIPE_START_OFFSET, settings, rng));
+      state.pipes.push(spawnPipe(state.nextPipeId++, WORLD_WIDTH + PIPE_START_OFFSET, settings, rng, rules));
     } else {
       const last = state.pipes[state.pipes.length - 1];
       if (last && last.x <= WORLD_WIDTH - PIPE_SPACING) {
-        state.pipes.push(spawnPipe(state.nextPipeId++, last.x + PIPE_SPACING, settings, rng));
+        state.pipes.push(spawnPipe(state.nextPipeId++, last.x + PIPE_SPACING, settings, rng, rules));
       }
     }
 

@@ -79,3 +79,15 @@ Set the corresponding `VITE_*_WS_URL=wss://<your-worker>.workers.dev` environmen
 ## Credits & Licenses
 
 Chess AI is powered by [Stockfish](https://stockfishchess.org/) via [stockfish.js](https://github.com/nmrugg/stockfish.js) (`stockfish` 19.0.2, lite single-threaded WebAssembly build), licensed under the **GPL-3.0** license. The `predev` and `prebuild` scripts copy the engine files and license (`Copying.txt`) from `node_modules/stockfish` into `public/stockfish/`.
+
+## Optional: Flappy Bird Online Rooms
+
+1 vs 1 and Bird Royale (up to 20 birds) with 6 modes. Deploy the room Worker, then build the site with its URL:
+
+```bash
+npx wrangler deploy --config cloudflare/flappy-wrangler.jsonc
+# .env
+VITE_FLAPPY_WS_URL=wss://playpal-flappy-rooms.<your-subdomain>.workers.dev
+```
+
+Leave `VITE_FLAPPY_WS_URL` empty to ship Practice only. For local testing, run `npx wrangler dev --config cloudflare/flappy-wrangler.jsonc` and use `ws://localhost:8787`.

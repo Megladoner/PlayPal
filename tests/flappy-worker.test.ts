@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import worker, { FlappyRoom } from '../cloudflare/flappy-worker.ts';
+import { MIN_ALARM_DELAY_MS } from '../src/flappy/flappyRoomEngine.ts';
+
+const realNow = Date.now;
+const clock = { t: 1_000_000 };
+test.before(() => (Date.now = () => clock.t));
+test.after(() => (Date.now = realNow));
+
+function setup() {
+  const log = { puts: 0, alarms: [] as Array<{ at: number; delay: number }>, pending: null as number | null };
+  let saved: unknown;
+  const ctx = {
+    storage: {
+      get: async <T>() => saved as T | undefined,
+      put: async (_k: string, v: unknown) => {
+        log.puts += 1;
+        saved = structuredClone(v);
+      },
+      deleteAll: async () => void (saved = undefined),
+      setAlarm: async (at: number) => {
+        log.alarms.push({ at, delay: at - clock.t });
+        log.pending = at;
+      },
+      deleteAlarm: async () => void (log.pending = null),
+    },
+    blockConcurrencyWhile: <T>(fn: () => Promise<T>) => fn(),
+  };
+  const room = new FlappyRoom(ctx);
+  const socket = () => {
+    const inbox: any[] = [];
+    return { readyState: 1, inbox, send: (d: string) => inbox.push(JSON.parse(d)), close() {} } as unknown as WebSocket & { inbox: any[] };
+  };
+  const say = (ws: WebSocket, msg: object) => room.handleMessage(ws, 'ABC234', JSON.stringify(msg));
+  return { room, ctx, log, socket, say };
+}
+
+async function duel() {
+  const s = setup();
+  const a = s.socket();
+  const b = s.socket();
+  await s.say(a, { type: 'create', token: 'host-token-00000000', name: 'A' });
+  await s.say(b, { type: 'join', token: 'guest-token-0000000', name: 'B' });
+  await s.say(a, { type: 'start' });
+  return { ...s, a, b };
+}
+
+test('connected play sets no alarms and previews never touch storage', async () => {
+  const { log, say, a, b } = await duel();
+  const puts = log.puts;
+  clock.t += 5_000;
+  for (let i = 1; i <= 100; i += 1) {
+    clock.t += 100;
+    await say(a, { type: 'bird_preview', y: 200, vy: 0, angle: 0, score: 0, alive: true, tick: i * 6, gameNumber: 1 });
+    await say(b, { type: 'bird_preview', y: 210, vy: 0, angle: 0, score: 0, alive: true, tick: i * 6, gameNumber: 1 });
+  }
+  assert.equal(log.puts, puts);
+  assert.equal(log.alarms.length, 0);
+  assert.equal(log.pending, null);
+  assert.equal(b.inbox.filter((m) => m.type === 'bird_preview').length, 100);
+});
+
+test('sockets without a seat cannot relay', async () => {
+  const { say, socket, b } = await duel();
+  await say(socket(), { type: 'bird_preview', gameNumber: 1, alive: true });
+  assert.equal(b.inbox.filter((m) => m.type === 'bird_preview').length, 0);
+});
+
+test('a disconnect holds one 90 s alarm; a reconnect removes it', async () => {
+  const { room, log, say, socket, b } = await duel();
+  await room.handleDisconnect(b);
+  assert.deepEqual(log.alarms.map((x) => x.delay), [90_000]);
+  await say(socket(), { type: 'join', token: 'guest-token-0000000' });
+  assert.equal(log.pending, null);
+});
+
+test('finished rooms schedule exactly one 30 minute cleanup, even after everyone leaves', async () => {
+  const { room, log, say, a, b } = await duel();
+  clock.t += 30_000;
+  await say(a, { type: 'die', score: 1, tick: 300, gameNumber: 1 });
+  await say(b, { type: 'die', score: 2, tick: 400, gameNumber: 1 });
+  await room.handleDisconnect(a);
+  await room.handleDisconnect(b);
+  assert.deepEqual(log.alarms.map((x) => x.delay), [30 * 60_000]);
+  clock.t += 30 * 60_000;
+  await room.alarm();
+  assert.equal(log.alarms.length, 1);
+  assert.deepEqual(await (await room.fetch(new Request('https://x/api/rooms/ABC234'))).json(), { exists: false });
+});
+
+test('near deadlines are floored at MIN_ALARM_DELAY_MS', async () => {
+  const { room, log, a, b } = await duel();
+  assert.ok(MIN_ALARM_DELAY_MS >= 5_000);
+  await room.handleDisconnect(a);
+  clock.t += 89_000;
+  await room.handleDisconnect(b);
+  clock.t += 1_000;
+  await room.alarm();
+  assert.ok(log.alarms.every((x) => x.delay >= MIN_ALARM_DELAY_MS), JSON.stringify(log.alarms));
+});
+
+test('an expired room is cleared as soon as the object wakes', async () => {
+  const { ctx, say, a, b, log } = await duel();
+  clock.t += 30_000;
+  await say(a, { type: 'die', score: 1, tick: 300, gameNumber: 1 });
+  await say(b, { type: 'die', score: 2, tick: 400, gameNumber: 1 });
+  clock.t += 31 * 60_000;
+  const woken = new FlappyRoom(ctx);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(await (await woken.fetch(new Request('https://x/api/rooms/ABC234'))).json(), { exists: false });
+  assert.equal(log.pending, null);
+});
+
+test('health and routing', async () => {
+  const env = {} as never;
+  assert.equal((await worker.fetch(new Request('https://x/health'), env)).status, 200);
+  assert.equal((await worker.fetch(new Request('https://x/ws?room=bad'), env)).status, 400);
+});

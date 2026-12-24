@@ -36,6 +36,9 @@ export interface FlappyStatsTotals {
   bestClassicScore: number;
   bestCustomScore: number;
   totalPipes: number;
+  onlineRuns: number;
+  onlineWins: number;
+  bestOnlineScore: number;
   medals: FlappyMedalCounts;
 }
 
@@ -98,6 +101,9 @@ export function emptyFlappyStatsTotals(): FlappyStatsTotals {
     bestClassicScore: 0,
     bestCustomScore: 0,
     totalPipes: 0,
+    onlineRuns: 0,
+    onlineWins: 0,
+    bestOnlineScore: 0,
     medals: {
       bronze: 0,
       silver: 0,
@@ -211,6 +217,9 @@ export function loadFlappyStats(storage?: FlappyStorageLike | null): FlappyStats
       bestClassicScore: toSafeCount(rawTotals.bestClassicScore),
       bestCustomScore: toSafeCount(rawTotals.bestCustomScore),
       totalPipes: toSafeCount(rawTotals.totalPipes),
+      onlineRuns: toSafeCount(rawTotals.onlineRuns),
+      onlineWins: toSafeCount(rawTotals.onlineWins),
+      bestOnlineScore: toSafeCount(rawTotals.bestOnlineScore),
       medals: {
         bronze: toSafeCount(rawMedals.bronze),
         silver: toSafeCount(rawMedals.silver),
@@ -333,6 +342,7 @@ export function recordFlappyRun(
   }
 
   const nextTotals: FlappyStatsTotals = {
+    ...current.totals,
     totalRuns: current.totals.totalRuns + 1,
     classicRuns: current.totals.classicRuns + (sanitized.isFair ? 1 : 0),
     customRuns: current.totals.customRuns + (sanitized.isFair ? 0 : 1),
@@ -368,6 +378,33 @@ export function recordFlappyRun(
   saveFlappyStats(nextStore, storage);
   notifyStatsUpdated();
   return { store: nextStore, recorded: true };
+}
+
+/**
+ * Counts one finished online match. Kept apart from Practice totals, bests and replays,
+ * because room modes use different speeds and gaps.
+ */
+export function recordFlappyOnlineMatch(
+  match: { id: string; score: number; won: boolean },
+  storage?: FlappyStorageLike | null,
+): boolean {
+  const current = loadFlappyStats(storage);
+  if (!match.id || current.recordedRunIds.includes(match.id)) return false;
+  saveFlappyStats(
+    {
+      ...current,
+      totals: {
+        ...current.totals,
+        onlineRuns: current.totals.onlineRuns + 1,
+        onlineWins: current.totals.onlineWins + (match.won ? 1 : 0),
+        bestOnlineScore: Math.max(current.totals.bestOnlineScore, toSafeCount(match.score)),
+      },
+      recordedRunIds: [match.id, ...current.recordedRunIds].slice(0, FLAPPY_MAX_RECORDED_IDS),
+    },
+    storage,
+  );
+  notifyStatsUpdated();
+  return true;
 }
 
 /**

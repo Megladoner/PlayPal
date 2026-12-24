@@ -29,6 +29,7 @@ import {
   togglePause,
   triggerFlap,
 } from './flappyEngine';
+import { FlappyOnline } from './FlappyOnlineHub';
 import { FlappyReplayView } from './FlappyReplayView';
 import {
   isClassicFair,
@@ -39,6 +40,7 @@ import {
 } from './flappySettings';
 import { FlappySettingsModal } from './FlappySettingsModal';
 import { FLAPPY_MIN_REPLAY_SCORE, recordFlappyRun, type SavedFlappyRun } from './flappyStats';
+import { getFlappyWsBaseUrl } from './onlineProtocol';
 import {
   FIXED_DT,
   MAX_FRAME_DT,
@@ -96,11 +98,21 @@ export function FlappyGame({
     );
   }
 
-  return (
+  const practice = (
     <FlappyLiveGame
       profile={profile}
       onBackHome={onBackHome}
       onOpenProfile={onOpenProfile}
+    />
+  );
+  // Without a room server this build is Practice only, exactly as before.
+  if (!getFlappyWsBaseUrl()) return practice;
+  return (
+    <FlappyOnline
+      profile={profile}
+      onBackHome={onBackHome}
+      onOpenProfile={onOpenProfile}
+      practice={practice}
     />
   );
 }

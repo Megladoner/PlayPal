@@ -673,6 +673,7 @@ export function renderFlappyFrame(
   wingFrame: 0 | 1 | 2,
   settings: FlappySettings = DEFAULT_SETTINGS,
   effects?: FlappyEffectsState,
+  online?: { underBird?: (ctx: CanvasRenderingContext2D) => void; hideBird?: boolean },
 ): void {
   ctx.imageSmoothingEnabled = false;
   ctx.save();
@@ -737,16 +738,20 @@ export function renderFlappyFrame(
     drawBirdTrail(ctx, effects, state);
   }
 
-  drawBird(
-    ctx,
-    assets,
-    state.birdColor,
-    state.birdX,
-    state.birdY,
-    state.birdRotation,
-    wingFrame,
-    state.birdScale,
-  );
+  online?.underBird?.(ctx);
+
+  if (!online?.hideBird) {
+    drawBird(
+      ctx,
+      assets,
+      state.birdColor,
+      state.birdX,
+      state.birdY,
+      state.birdRotation,
+      wingFrame,
+      state.birdScale,
+    );
+  }
 
   if (settings.showHitboxes) {
     drawHitboxOverlay(ctx, state);
@@ -763,7 +768,7 @@ export function renderFlappyFrame(
     drawReadyOverlay(ctx, assets);
   } else if (state.phase === 'playing' || state.phase === 'paused') {
     drawBigScore(ctx, assets, state.score, WORLD_WIDTH / 2, 46);
-  } else if (state.phase === 'gameover') {
+  } else if (state.phase === 'gameover' && !online) {
     drawGameOverOverlay(ctx, assets, state);
   }
 

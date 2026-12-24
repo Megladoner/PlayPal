@@ -340,6 +340,48 @@ export class FlappyRoomEngine {
     return this.beginMatch();
   }
 
+  swapSpectator(token: string, spectatorId: unknown): FlappyActionResult {
+    const s = this.state;
+    if (!s) return fail('room_not_found', 'That room does not exist.');
+    const denied = this.hostAction(token);
+    if (denied) return denied;
+    if (s.status !== 'waiting') return fail('not_waiting', 'Players can only be swapped before the match starts.');
+    const targetId = typeof spectatorId === 'string' ? spectatorId.trim() : '';
+    const specIdx = s.spectators.findIndex((sp) => sp.id === targetId);
+    if (specIdx < 0) return fail('spectator_not_found', 'Spectator not found.');
+
+    const [promoted] = s.spectators.splice(specIdx, 1);
+    const capacity = FLAPPY_ROOM_CAPACITY[s.kind];
+    if (s.players.length >= capacity) {
+      let oppIdx = s.players.findIndex((p) => p.id !== s.hostId && !p.connected);
+      if (oppIdx < 0) {
+        for (let i = s.players.length - 1; i >= 0; i -= 1) {
+          if (s.players[i]!.id !== s.hostId) {
+            oppIdx = i;
+            break;
+          }
+        }
+      }
+      if (oppIdx < 0) {
+        s.spectators.splice(specIdx, 0, promoted!);
+        return fail('no_opponent', 'No opponent seat is available to swap.');
+      }
+      const [demoted] = s.players.splice(oppIdx, 1, this.asPlayer(promoted!));
+      s.spectators.push({
+        id: demoted!.id,
+        token: demoted!.token,
+        name: demoted!.name,
+        ...(demoted!.avatarId ? { avatarId: demoted!.avatarId } : {}),
+        birdColor: demoted!.birdColor,
+        connected: demoted!.connected,
+        disconnectedAt: demoted!.disconnectedAt,
+      });
+    } else {
+      s.players.push(this.asPlayer(promoted!));
+    }
+    return { ok: true, changed: true };
+  }
+
   private pruneRematchVotes(): string[] {
     const s = this.state!;
     if (!Array.isArray(s.rematchReadyIds)) s.rematchReadyIds = [];
@@ -603,8 +645,16 @@ export class FlappyRoomEngine {
     const s = this.state;
     if (!s) return { ok: true };
     const now = this.now();
+    if (s.players.length === 0 && s.spectators.length === 0) {
+      this.state = null;
+      return { ok: true, closeRoom: true };
+    }
     if (s.status === 'finished') {
-      if (now >= (s.finishedAt ?? now) + FINISHED_ABANDON_MS) {
+      if (s.finishedAt === null || !Number.isFinite(s.finishedAt)) {
+        s.finishedAt = now;
+        return { ok: true, changed: true };
+      }
+      if (now >= s.finishedAt + FINISHED_ABANDON_MS) {
         this.state = null;
         return { ok: true, closeRoom: true };
       }
@@ -625,7 +675,11 @@ export class FlappyRoomEngine {
         changed = true;
       }
     } else {
-      const run = now - (s.startedAt ?? now);
+      if (s.startedAt === null || !Number.isFinite(s.startedAt)) {
+        s.startedAt = now;
+        changed = true;
+      }
+      const run = now - s.startedAt;
       const timeUp =
         run >= MATCH_MAX_MS || (s.mode === 'time_attack' && run >= FLAPPY_TIME_ATTACK_MS + TIME_ATTACK_SETTLE_MS);
       for (const p of s.players) {
@@ -633,7 +687,7 @@ export class FlappyRoomEngine {
         let stalled = false;
         if (s.mode !== 'time_attack' && p.connected && run > 0) {
           const seen = this.lastSeen.get(p.token);
-          if (seen === undefined) this.lastSeen.set(p.token, Math.max(now, s.startedAt ?? now));
+          if (seen === undefined) this.lastSeen.set(p.token, Math.max(now, s.startedAt));
           else stalled = now - seen >= STALL_MS;
         }
         if (expired(p) || stalled || timeUp) {
@@ -651,6 +705,7 @@ export class FlappyRoomEngine {
   getNextAlarmTime(): number | null {
     const s = this.state;
     if (!s) return null;
+    if (s.players.length === 0 && s.spectators.length === 0) return null;
     const now = this.now();
     let times: number[];
     if (s.status === 'finished') {
@@ -662,7 +717,7 @@ export class FlappyRoomEngine {
         .filter((p) => !p.connected && p.disconnectedAt !== null)
         .map((p) => p.disconnectedAt! + FLAPPY_DISCONNECT_GRACE_MS);
     }
-    const future = times.filter((t) => t > now);
+    const future = times.filter((t) => Number.isFinite(t) && t > now);
     return future.length ? Math.min(...future) : null;
   }
 
@@ -685,6 +740,13 @@ export class FlappyRoomEngine {
         connected: p.connected,
         alive: p.alive,
         score: p.score,
+      })),
+      spectators: s.spectators.map((sp) => ({
+        id: sp.id,
+        name: sp.name,
+        ...(sp.avatarId ? { avatarId: sp.avatarId } : {}),
+        birdColor: sp.birdColor,
+        connected: sp.connected,
       })),
       spectatorCount: s.spectators.length,
       chat: [...s.chat],

@@ -20,7 +20,7 @@ export interface FlappyRoomCallbacks {
   onConnection: (connected: boolean) => void;
   onError: (message: string) => void;
   /** The session is over and will not reconnect. */
-  onClosed: (reason: string) => void;
+  onClosed: (reason: string, code?: string) => void;
 }
 
 const FATAL = new Set(['room_not_found', 'room_full', 'code_taken', 'bad_token']);
@@ -46,6 +46,7 @@ function seatToken(roomCode: string): string {
 export class FlappyRoomClient {
   private ws: WebSocket | null = null;
   private pingTimer = 0;
+  private pingTimeouts: number[] = [];
   private retryTimer = 0;
   private attempts = 0;
   private joined = false;
@@ -77,13 +78,16 @@ export class FlappyRoomClient {
       });
       this.bestRtt = Infinity;
       this.ping();
-      window.setTimeout(() => this.ping(), 400);
-      window.setTimeout(() => this.ping(), 900);
+      this.clearPingTimers();
+      this.pingTimeouts = [
+        window.setTimeout(() => this.ping(), 400),
+        window.setTimeout(() => this.ping(), 900),
+      ];
       this.pingTimer = window.setInterval(() => this.ping(), 25_000);
     };
     ws.onmessage = (event) => this.receive(String(event.data));
     ws.onclose = (event) => {
-      window.clearInterval(this.pingTimer);
+      this.clearPingTimers();
       if (this.done || this.ws !== ws) return;
       this.callbacks.onConnection(false);
       if (event.code === 4001) return this.end('This seat was opened in another tab.');
@@ -114,6 +118,7 @@ export class FlappyRoomClient {
       this.callbacks.onConnection(true);
       this.callbacks.onState({
         ...msg.state,
+        spectators: Array.isArray(msg.state.spectators) ? msg.state.spectators : [],
         rematchReadyIds: Array.isArray(msg.state.rematchReadyIds) ? msg.state.rematchReadyIds : [],
       });
     } else if (msg.type === 'pong') {
@@ -123,10 +128,10 @@ export class FlappyRoomClient {
         this.clockOffset = msg.serverNow + rtt / 2 - Date.now();
       }
     } else if (msg.type === 'error') {
-      if (FATAL.has(msg.code)) this.end(msg.message);
+      if (FATAL.has(msg.code)) this.end(msg.message, msg.code);
       else this.callbacks.onError(msg.message);
     } else if (msg.type === 'room_closed') {
-      this.end(msg.message);
+      this.end(msg.message, 'room_closed');
     }
   }
 
@@ -134,19 +139,25 @@ export class FlappyRoomClient {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(payload));
   }
 
-  send(type: 'start' | 'mode' | 'map' | 'rematch' | 'die' | 'chat' | 'bird_preview', data: object = {}): void {
+  send(type: 'start' | 'mode' | 'map' | 'swap_spectator' | 'rematch' | 'die' | 'chat' | 'bird_preview', data: object = {}): void {
     this.raw({ ...data, type });
   }
 
-  private end(reason: string): void {
+  private end(reason: string, code?: string): void {
     this.disconnect();
-    this.callbacks.onClosed(reason);
+    this.callbacks.onClosed(reason, code);
+  }
+
+  private clearPingTimers(): void {
+    window.clearInterval(this.pingTimer);
+    for (const id of this.pingTimeouts) window.clearTimeout(id);
+    this.pingTimeouts = [];
   }
 
   /** Drop the socket but keep the seat (reload, navigation). */
   disconnect(): void {
     this.done = true;
-    window.clearInterval(this.pingTimer);
+    this.clearPingTimers();
     window.clearTimeout(this.retryTimer);
     this.ws?.close(1000);
   }

@@ -168,3 +168,121 @@ test('mutual rematch flow broadcasts readiness and prevents instant host overrid
   assert.equal(latestA.gameNumber, 2);
   assert.deepEqual(latestA.rematchReadyIds, []);
 });
+
+test('swap_spectator lets host promote a spectator and demote the opponent', async () => {
+  const { say, socket } = setup();
+  const a = socket();
+  const b = socket();
+  const c = socket();
+  await say(a, { type: 'create', token: 'host-token-00000000', name: 'Host' });
+  await say(b, { type: 'join', token: 'guest-token-0000000', name: 'Opp' });
+  await say(c, { type: 'join', token: 'spec-token-00000000', name: 'Spec' });
+
+  const hostLobby = a.inbox.filter((m) => m.type === 'state').at(-1)?.state;
+  assert.deepEqual(hostLobby.spectators.map((s: any) => s.id), ['p3']);
+
+  await say(b, { type: 'swap_spectator', spectatorId: 'p3' });
+  assert.equal(b.inbox.filter((m) => m.type === 'error').at(-1)?.code, 'not_host');
+
+  await say(a, { type: 'swap_spectator', spectatorId: 'p3' });
+  const bSnap = b.inbox.filter((m) => m.type === 'state').at(-1)?.state;
+  const cSnap = c.inbox.filter((m) => m.type === 'state').at(-1)?.state;
+  assert.equal(bSnap.isSpectator, true);
+  assert.equal(cSnap.isSpectator, false);
+  assert.deepEqual(cSnap.players.map((p: any) => p.id), ['p1', 'p3']);
+  assert.deepEqual(cSnap.spectators.map((s: any) => s.id), ['p2']);
+});
+
+test('dead probes write nothing and finished rooms with null finishedAt still terminate in one alarm cycle', async () => {
+  const { room, log } = setup();
+  let deletes = 0;
+  let deleteAlarms = 0;
+  let saved: any = undefined;
+  const ctx = {
+    storage: {
+      get: async <T>() => saved as T | undefined,
+      put: async (_k: string, v: unknown) => {
+        saved = structuredClone(v);
+      },
+      deleteAll: async () => {
+        deletes += 1;
+        saved = undefined;
+      },
+      setAlarm: async (at: number) => {
+        log.alarms.push({ at, delay: at - clock.t });
+        log.pending = at;
+      },
+      deleteAlarm: async () => {
+        deleteAlarms += 1;
+        log.pending = null;
+      },
+    },
+    blockConcurrencyWhile: <T>(fn: () => Promise<T>) => fn(),
+  };
+
+  // Dead room probe must never trigger storage writes or alarm operations.
+  assert.deepEqual(await (await room.fetch(new Request('https://x/api/rooms/DEAD01'))).json(), { exists: false });
+  assert.equal(log.puts, 0);
+  assert.equal(log.alarms.length, 0);
+
+  // Finished room with null finishedAt anchors finishedAt once and cleans up after 30 minutes.
+  saved = {
+    roomCode: 'LEGACY',
+    status: 'finished',
+    kind: 'duel',
+    mode: 'standard',
+    map: 'day',
+    hostId: 'p1',
+    players: [
+      { id: 'p1', token: 'host-token-00000000', name: 'A', birdColor: 'yellow', connected: false, disconnectedAt: clock.t - 120_000, alive: false, score: 1, ticks: 60 },
+    ],
+    spectators: [],
+    chat: [],
+    seed: 1,
+    gameNumber: 1,
+    nextId: 2,
+    startedAt: clock.t - 150_000,
+    finishedAt: null,
+    results: [],
+    rematchReadyIds: [],
+  };
+  const woken = new FlappyRoom(ctx);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(saved.finishedAt, clock.t);
+  assert.equal(log.alarms.length, 1);
+  assert.equal(log.alarms[0]!.delay, 30 * 60_000);
+
+  clock.t += 30 * 60_000;
+  await woken.alarm();
+  assert.equal(saved, undefined);
+  assert.equal(log.pending, null);
+  assert.equal(log.alarms.length, 1);
+  assert.ok(deletes >= 1);
+  assert.ok(deleteAlarms >= 1);
+
+  // Empty finished room closes immediately with zero alarms.
+  log.alarms.length = 0;
+  saved = {
+    roomCode: 'EMPTY1',
+    status: 'finished',
+    kind: 'duel',
+    mode: 'standard',
+    map: 'day',
+    hostId: 'p1',
+    players: [],
+    spectators: [],
+    chat: [],
+    seed: 1,
+    gameNumber: 1,
+    nextId: 1,
+    startedAt: null,
+    finishedAt: clock.t,
+    results: [],
+    rematchReadyIds: [],
+  };
+  const emptyRoom = new FlappyRoom(ctx);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(saved, undefined);
+  assert.equal(log.alarms.length, 0);
+  assert.deepEqual(await (await emptyRoom.fetch(new Request('https://x/api/rooms/EMPTY1'))).json(), { exists: false });
+});

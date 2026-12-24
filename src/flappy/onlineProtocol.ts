@@ -59,6 +59,14 @@ export interface FlappyPlayerInfo {
   score: number;
 }
 
+export interface FlappySpectatorInfo {
+  id: string;
+  name: string;
+  avatarId?: string;
+  birdColor: FlappyBirdColor;
+  connected: boolean;
+}
+
 export interface FlappyResult {
   id: string;
   name: string;
@@ -81,6 +89,7 @@ export interface FlappyRoomSnapshot {
   mode: FlappyRoomMode;
   map: FlappyMapId;
   players: FlappyPlayerInfo[];
+  spectators: FlappySpectatorInfo[];
   spectatorCount: number;
   chat: FlappyChatMessage[];
   seed: number;
@@ -111,4 +120,59 @@ export function sanitizeFlappyRoomCode(raw: unknown): string {
 export function getFlappyWsBaseUrl(): string {
   const raw = String(import.meta.env?.VITE_FLAPPY_WS_URL ?? '').trim().replace(/\/+$/, '');
   return raw.replace(/^http/i, 'ws');
+}
+
+export function getFlappyHttpBaseUrl(): string {
+  const wsBase = getFlappyWsBaseUrl();
+  if (!wsBase) return '';
+  if (wsBase.startsWith('wss://')) return `https://${wsBase.slice(6)}`;
+  if (wsBase.startsWith('ws://')) return `http://${wsBase.slice(5)}`;
+  return wsBase;
+}
+
+export function getFlappyRoomCodeFromUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const params = new URLSearchParams(window.location.search);
+  return sanitizeFlappyRoomCode(params.get('room') ?? params.get('game'));
+}
+
+export interface FlappyRoomProbeResult {
+  exists: boolean;
+  unreachable?: boolean;
+  unconfigured?: boolean;
+}
+
+export async function probeFlappyRoom(
+  roomCode: string,
+  timeoutMs = 2500,
+): Promise<FlappyRoomProbeResult> {
+  const clean = sanitizeFlappyRoomCode(roomCode);
+  if (!clean) return { exists: false };
+
+  const httpBase = getFlappyHttpBaseUrl();
+  if (!httpBase) {
+    return { exists: false, unconfigured: true };
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
+
+  try {
+    const res = await fetch(`${httpBase}/api/rooms/${encodeURIComponent(clean)}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller?.signal,
+    });
+    if (!res.ok) {
+      return { exists: false };
+    }
+    const data = (await res.json()) as Partial<FlappyRoomProbeResult>;
+    return { exists: Boolean(data.exists) };
+  } catch {
+    return { exists: false, unreachable: true };
+  } finally {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+    }
+  }
 }

@@ -30,6 +30,11 @@ import { ProfileModal } from './components/ProfileModal';
 import { RoomLobby } from './components/RoomLobby';
 import { TitleHub } from './components/TitleHub';
 import type { SavedFlappyRun } from './flappy/flappyStats';
+import {
+  getFlappyRoomCodeFromUrl,
+  probeFlappyRoom,
+  sanitizeFlappyRoomCode,
+} from './flappy/onlineProtocol';
 
 const CarromGame = lazy(() =>
   import('./carrom/CarromGame').then((m) => ({ default: m.CarromGame })),
@@ -122,6 +127,7 @@ function getQueryDefaults(): {
   roomFromUrl: string;
   chessGameFromUrl: string;
   carromRoomFromUrl: string;
+  flappyRoomFromUrl: string;
   playersFromUrl: 2 | 3 | 4 | null;
 } {
   if (typeof window === 'undefined') {
@@ -131,6 +137,7 @@ function getQueryDefaults(): {
       roomFromUrl: '',
       chessGameFromUrl: '',
       carromRoomFromUrl: '',
+      flappyRoomFromUrl: '',
       playersFromUrl: null,
     };
   }
@@ -139,6 +146,8 @@ function getQueryDefaults(): {
   const rawRoute = normalizeRoute(window.location.pathname);
   const carromRoomFromUrl =
     rawRoute === '/carrom' ? sanitizeCarromRoomCode(params.get('room') ?? params.get('game') ?? '') : '';
+  const flappyRoomFromUrl =
+    rawRoute === '/flappy' ? sanitizeFlappyRoomCode(params.get('room') ?? params.get('game') ?? '') : '';
   // Carrom and Flappy read their own ?room= links; only other routes treat it as a Ludo invite
   const roomFromUrl =
     rawRoute === '/carrom' || rawRoute === '/flappy' ? '' : sanitizeRoomCode(params.get('room') ?? '');
@@ -150,7 +159,15 @@ function getQueryDefaults(): {
   if (route === '/' && (roomFromUrl || autostart)) {
     route = '/ludo';
   }
-  return { route, autostart, roomFromUrl, chessGameFromUrl, carromRoomFromUrl, playersFromUrl };
+  return {
+    route,
+    autostart,
+    roomFromUrl,
+    chessGameFromUrl,
+    carromRoomFromUrl,
+    flappyRoomFromUrl,
+    playersFromUrl,
+  };
 }
 
 function makeRoomMember(peerId: string, profile: UserProfile, displayName?: string): Omit<RoomMember, 'isHost' | 'joinedAt'> {
@@ -214,7 +231,8 @@ export default function App() {
     !loadProfile() &&
     queryDefaults.roomFromUrl &&
     queryDefaults.route !== '/chess' &&
-    queryDefaults.route !== '/carrom'
+    queryDefaults.route !== '/carrom' &&
+    queryDefaults.route !== '/flappy'
       ? queryDefaults.roomFromUrl
       : null,
   );
@@ -233,7 +251,20 @@ export default function App() {
       ? queryDefaults.carromRoomFromUrl
       : null,
   );
-  const [checkingRoom, setCheckingRoom] = useState<boolean>(false);
+  const [pendingFlappyInvite, setPendingFlappyInvite] = useState<string | null>(() =>
+    !loadProfile() && queryDefaults.route === '/flappy' && queryDefaults.flappyRoomFromUrl
+      ? queryDefaults.flappyRoomFromUrl
+      : null,
+  );
+  const [activeFlappyInvite, setActiveFlappyInvite] = useState<string | null>(() =>
+    loadProfile() && queryDefaults.route === '/flappy' && queryDefaults.flappyRoomFromUrl
+      ? queryDefaults.flappyRoomFromUrl
+      : null,
+  );
+  const probedFlappyInviteRef = useRef<string | null>(null);
+  const [checkingRoom, setCheckingRoom] = useState<boolean>(() =>
+    Boolean(loadProfile() && queryDefaults.route === '/flappy' && queryDefaults.flappyRoomFromUrl),
+  );
   const [roomMissingNotice, setRoomMissingNotice] = useState<string | null>(null);
   const [roomLobby, setRoomLobby] = useState<RoomLobbyState | null>(null);
   const [localDraftPlayers, setLocalDraftPlayers] = useState<LocalPlayerInput[] | null>(null);
@@ -916,6 +947,37 @@ export default function App() {
     void joinExistingRoom(autoRejoinRoomCode, queryDefaults.playersFromUrl);
   }, [autoRejoinRoomCode, joinExistingRoom, profile, queryDefaults.playersFromUrl]);
 
+  // Verify returning users' Flappy Bird invite link before mounting the room client
+  useEffect(() => {
+    if (!profile || route !== '/flappy' || !activeFlappyInvite) return;
+    if (probedFlappyInviteRef.current === activeFlappyInvite) return;
+    const invitedCode = activeFlappyInvite;
+    probedFlappyInviteRef.current = invitedCode;
+    let cancelled = false;
+    let settled = false;
+    setCheckingRoom(true);
+    void probeFlappyRoom(invitedCode, 2500).then((result) => {
+      settled = true;
+      if (cancelled) return;
+      setCheckingRoom(false);
+      if (!result.exists) {
+        setActiveFlappyInvite(null);
+        redirectToHomeWithNotice(
+          result.unreachable || result.unconfigured
+            ? 'Could not reach the flappy server. Taking you to the home page…'
+            : `Room ${invitedCode} doesn't exist anymore. Taking you to the home page…`,
+          false,
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+      if (!settled && probedFlappyInviteRef.current === invitedCode) {
+        probedFlappyInviteRef.current = null;
+      }
+    };
+  }, [activeFlappyInvite, profile, redirectToHomeWithNotice, route]);
+
   const handleCreateRoom = useCallback(
     (rawCode: string) => {
       if (!profile) return;
@@ -1561,6 +1623,32 @@ export default function App() {
         return;
       }
 
+      if (pendingFlappyInvite) {
+        const invitedCode = pendingFlappyInvite;
+        setPendingFlappyInvite(null);
+        setCheckingRoom(true);
+        const result = await probeFlappyRoom(invitedCode, 2500);
+        setCheckingRoom(false);
+
+        if (!result.exists) {
+          redirectToHomeWithNotice(
+            result.unreachable || result.unconfigured
+              ? 'Could not reach the flappy server. Taking you to the home page…'
+              : `Room ${invitedCode} doesn't exist anymore. Taking you to the home page…`,
+            false,
+          );
+          return;
+        }
+
+        probedFlappyInviteRef.current = invitedCode;
+        setActiveFlappyInvite(invitedCode);
+        setRoute('/flappy');
+        if (typeof window !== 'undefined') {
+          window.history.replaceState(null, '', `/flappy?room=${encodeURIComponent(invitedCode)}`);
+        }
+        return;
+      }
+
       if (pendingInviteRoom) {
         const invitedCode = pendingInviteRoom;
         setPendingInviteRoom(null);
@@ -1572,6 +1660,7 @@ export default function App() {
       joinExistingRoom,
       pendingCarromInvite,
       pendingChessInvite,
+      pendingFlappyInvite,
       pendingInviteRoom,
       queryDefaults.playersFromUrl,
       redirectToHomeWithNotice,
@@ -1754,7 +1843,9 @@ export default function App() {
         <ProfileModal
           mode="onboarding"
           profile={null}
-          pendingRoomCode={pendingInviteRoom ?? pendingChessInvite ?? pendingCarromInvite}
+          pendingRoomCode={
+            pendingInviteRoom ?? pendingChessInvite ?? pendingCarromInvite ?? pendingFlappyInvite
+          }
           onSave={handleSaveOnboardingProfile}
         />
       </div>
@@ -1821,14 +1912,23 @@ export default function App() {
   }
 
   if (route === '/flappy') {
+    const inviteCode = activeFlappyInvite ?? getFlappyRoomCodeFromUrl();
     return (
       <>
         <Suspense fallback={gameRouteFallback}>
           <FlappyGame
             profile={profile}
+            initialOnlineRoomCode={inviteCode || undefined}
             replayRun={savedFlappyReplay}
             onExitReplay={() => navigateTo('/')}
-            onBackHome={() => navigateTo('/')}
+            onRoomUnavailable={(message) => {
+              setActiveFlappyInvite(null);
+              redirectToHomeWithNotice(message, false);
+            }}
+            onBackHome={() => {
+              setActiveFlappyInvite(null);
+              navigateTo('/');
+            }}
             onOpenProfile={() => setProfileMenuOpen(true)}
           />
         </Suspense>

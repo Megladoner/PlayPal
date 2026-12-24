@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  ArrowLeftRight,
   Check,
   CheckCircle2,
   Copy,
@@ -86,7 +87,7 @@ export function FlappyOnlineRoom({
 }: {
   config: FlappyRoomConfig;
   profile?: UserProfile | null;
-  onExit: (notice?: string) => void;
+  onExit: (notice?: string, code?: string) => void;
 }) {
   const [snapshot, setSnapshot] = useState<FlappyRoomSnapshot | null>(null);
   const [connected, setConnected] = useState(false);
@@ -154,7 +155,7 @@ export function FlappyOnlineRoom({
       onPreview: (from, preview) => pushGhostSample(ghosts.current, from, preview, performance.now()),
       onConnection: setConnected,
       onError: setError,
-      onClosed: (reason) => exitRef.current(reason),
+      onClosed: (reason, code) => exitRef.current(reason, code),
     });
     clientRef.current = client;
     client.connect();
@@ -859,69 +860,147 @@ export function FlappyOnlineRoom({
               </div>
 
               {/* Spectators Inset Box */}
-              <div className="rounded-2xl bg-[#052654]/80 border border-white/15 p-3 flex flex-col gap-1">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-blue-200/85">
-                  <Eye className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                  <span>Spectators ({snapshot.spectatorCount}/{FLAPPY_MAX_SPECTATORS})</span>
-                </span>
-                <p className="text-xs text-blue-200/65">
-                  {snapshot.spectatorCount === 0
-                    ? 'No spectators yet. Extra visitors joining via the link can watch here.'
-                    : `${snapshot.spectatorCount} ${snapshot.spectatorCount === 1 ? 'spectator is' : 'spectators are'} watching this room live.`}
-                </p>
-              </div>
-
-              {/* Match Settings Inset Box */}
-              <div className="rounded-2xl bg-[#052654] border border-white/15 p-3 flex flex-col gap-2.5">
-                <div className="inline-flex items-center gap-2 text-xs font-semibold text-blue-100/90">
-                  <Trophy className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
-                  <span>
-                    Match mode: <strong className="text-white">{activeMode.label}</strong>
+              <div
+                data-testid="flappy-lobby-spectators"
+                className="rounded-2xl bg-[#052654]/80 border border-white/15 p-3 flex flex-col gap-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-blue-200/85">
+                    <Eye className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                    <span>Spectators ({snapshot.spectatorCount}/{FLAPPY_MAX_SPECTATORS})</span>
                   </span>
+                  {snapshot.isHost && snapshot.spectators.length > 0 && (
+                    <span className="text-[11px] text-blue-200/70">
+                      {remainingSeats > 0 ? 'Pick an opponent' : 'Swap any spectator in'}
+                    </span>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Flappy match modes">
-                  {FLAPPY_MODES.map((m) => {
-                    const active = snapshot.mode === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        aria-pressed={active}
-                        disabled={!snapshot.isHost || !connected}
-                        onClick={() => client?.send('mode', { mode: m.id })}
-                        className={`min-h-9 px-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition-colors border cursor-pointer disabled:cursor-default truncate ${
-                          active
-                            ? 'bg-amber-400 text-slate-950 border-amber-200/80 shadow-sm'
-                            : 'bg-[#041d42] text-blue-100 border-white/10 hover:bg-white/10 disabled:hover:bg-[#041d42]'
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                {snapshot.spectators.length === 0 ? (
+                  <p className="text-xs text-blue-200/65">
+                    {snapshot.spectatorCount === 0
+                      ? 'No spectators yet. Extra visitors joining via the link can watch here.'
+                      : `${snapshot.spectatorCount} ${snapshot.spectatorCount === 1 ? 'spectator is' : 'spectators are'} watching this room live.`}
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {snapshot.spectators.map((sp) => {
+                      const isSelf = snapshot.isSpectator && snapshot.yourId === sp.id;
+                      const avatarId = (sp.avatarId ?? (isSelf ? profile?.avatarId : undefined) ?? 'explorer') as UserProfile['avatarId'];
+                      const imageUrl = isSelf ? localCustomAvatar : undefined;
+                      return (
+                        <div
+                          key={sp.id}
+                          data-testid={`flappy-lobby-spectator-${sp.id}`}
+                          className="rounded-xl bg-[#07346d] border border-white/15 px-3 py-2 flex items-center justify-between gap-2.5"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <div className="w-9 h-9 rounded-lg overflow-hidden bg-slate-100 border border-white/70 shrink-0">
+                              <PlayerAvatar
+                                avatarId={avatarId}
+                                imageUrl={imageUrl}
+                                name={sp.name}
+                              />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className={`w-2 h-2 rounded-full shrink-0 ${DOT[sp.birdColor]}`}
+                                  aria-hidden="true"
+                                />
+                                <span className="text-sm font-semibold text-white truncate">
+                                  {sp.name}
+                                </span>
+                                {isSelf && (
+                                  <span className="px-1.5 py-0.5 rounded bg-sky-400/20 border border-sky-300/40 text-[9px] font-bold text-sky-200 uppercase shrink-0">
+                                    You
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-blue-200/75 flex items-center gap-1 mt-0.5">
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    sp.connected ? 'bg-emerald-400' : 'bg-amber-400'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                <span>{sp.connected ? 'Online' : 'Offline'}</span>
+                              </div>
+                            </div>
+                          </div>
 
-                <p className="text-[11px] sm:text-xs text-blue-200/80 leading-snug">
-                  {activeMode.description}
-                </p>
-
-                <label className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 text-xs font-semibold text-blue-100">
-                  <span>Sky</span>
-                  <select
-                    value={snapshot.map}
-                    disabled={!snapshot.isHost || !connected}
-                    onChange={(e) => client?.send('map', { map: e.target.value })}
-                    className="h-9 rounded-xl bg-[#041d42] border border-white/20 px-2.5 text-xs font-semibold text-white focus:outline-none focus:ring-2 focus:ring-amber-300 disabled:opacity-75"
-                  >
-                    {FLAPPY_MAPS.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                          {snapshot.isHost && (
+                            <button
+                              type="button"
+                              data-testid={`flappy-swap-spectator-${sp.id}`}
+                              disabled={!connected}
+                              onClick={() => client?.send('swap_spectator', { spectatorId: sp.id })}
+                              className="h-8 px-2.5 rounded-lg bg-sky-400 hover:bg-sky-300 disabled:opacity-45 disabled:cursor-not-allowed text-slate-950 text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors whitespace-nowrap"
+                            >
+                              <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                              <span>Make opponent</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
+
+              {/* Match Settings Inset Box (Host only) */}
+              {snapshot.isHost && (
+                <div className="rounded-2xl bg-[#052654] border border-white/15 p-3 flex flex-col gap-2.5">
+                  <div className="inline-flex items-center gap-2 text-xs font-semibold text-blue-100/90">
+                    <Trophy className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+                    <span>
+                      Match mode: <strong className="text-white">{activeMode.label}</strong>
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Flappy match modes">
+                    {FLAPPY_MODES.map((m) => {
+                      const active = snapshot.mode === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          aria-pressed={active}
+                          disabled={!connected}
+                          onClick={() => client?.send('mode', { mode: m.id })}
+                          className={`min-h-9 px-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition-colors border cursor-pointer disabled:cursor-default truncate ${
+                            active
+                              ? 'bg-amber-400 text-slate-950 border-amber-200/80 shadow-sm'
+                              : 'bg-[#041d42] text-blue-100 border-white/10 hover:bg-white/10 disabled:hover:bg-[#041d42]'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <p className="text-[11px] sm:text-xs text-blue-200/80 leading-snug">
+                    {activeMode.description}
+                  </p>
+
+                  <label className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 text-xs font-semibold text-blue-100">
+                    <span>Sky</span>
+                    <select
+                      value={snapshot.map}
+                      disabled={!connected}
+                      onChange={(e) => client?.send('map', { map: e.target.value })}
+                      className="h-9 rounded-xl bg-[#041d42] border border-white/20 px-2.5 text-xs font-semibold text-white focus:outline-none focus:ring-2 focus:ring-amber-300 disabled:opacity-75"
+                    >
+                      {FLAPPY_MAPS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
 
               {/* Start Match CTA / Waiting Banner */}
               {snapshot.isHost ? (

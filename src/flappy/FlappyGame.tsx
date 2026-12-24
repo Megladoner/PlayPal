@@ -61,6 +61,8 @@ interface FlappyGameProps {
   profile: UserProfile | null;
   onBackHome: () => void;
   onOpenProfile: () => void;
+  initialOnlineRoomCode?: string;
+  onRoomUnavailable?: (message: string) => void;
   replayRun?: SavedFlappyRun | null;
   onExitReplay?: () => void;
 }
@@ -90,9 +92,19 @@ export function FlappyGame({
   profile,
   onBackHome,
   onOpenProfile,
+  initialOnlineRoomCode,
+  onRoomUnavailable,
   replayRun = null,
   onExitReplay,
 }: FlappyGameProps) {
+  const hasWsServer = Boolean(getFlappyWsBaseUrl());
+
+  useEffect(() => {
+    if (!replayRun && !hasWsServer && initialOnlineRoomCode && onRoomUnavailable) {
+      onRoomUnavailable('Could not reach the flappy server. Taking you to the home page…');
+    }
+  }, [hasWsServer, initialOnlineRoomCode, onRoomUnavailable, replayRun]);
+
   if (replayRun) {
     return (
       <FlappyReplayView
@@ -105,7 +117,7 @@ export function FlappyGame({
   }
 
   // Without a room server this build is Practice only, exactly as before.
-  if (!getFlappyWsBaseUrl()) {
+  if (!hasWsServer) {
     return (
       <FlappyLiveGame
         profile={profile}
@@ -117,6 +129,8 @@ export function FlappyGame({
   return (
     <FlappyOnline
       profile={profile}
+      initialOnlineRoomCode={initialOnlineRoomCode}
+      onRoomUnavailable={onRoomUnavailable}
       onBackHome={onBackHome}
       onOpenProfile={onOpenProfile}
       renderPractice={(onBackToHub) => (

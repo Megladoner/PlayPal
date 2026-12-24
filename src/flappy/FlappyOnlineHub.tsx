@@ -34,6 +34,7 @@ import { loadFlappyStats, loadReconciledFlappyData } from './flappyStats';
 import type { BirdColorChoice } from './flappyTypes';
 import {
   generateFlappyRoomCode,
+  getFlappyRoomCodeFromUrl,
   sanitizeFlappyRoomCode,
   type FlappyRoomKind,
 } from './onlineProtocol';
@@ -42,6 +43,8 @@ type FlappyHubTab = 'practice' | 'online';
 
 interface Props {
   profile: UserProfile | null;
+  initialOnlineRoomCode?: string;
+  onRoomUnavailable?: (message: string) => void;
   onBackHome: () => void;
   onOpenProfile: () => void;
   practice?: ReactNode;
@@ -70,17 +73,19 @@ const KINDS: Array<{ id: FlappyRoomKind; label: string; hint: string }> = [
 
 export function FlappyOnline({
   profile,
+  initialOnlineRoomCode,
+  onRoomUnavailable,
   onBackHome,
   onOpenProfile,
   practice,
   renderPractice,
 }: Props) {
-  const inviteCode = () =>
-    sanitizeFlappyRoomCode(new URLSearchParams(window.location.search).get('room'));
+  const resolveInviteCode = () =>
+    sanitizeFlappyRoomCode(initialOnlineRoomCode ?? '') || getFlappyRoomCodeFromUrl();
 
   const [persisted, setPersisted] = useState(() => loadReconciledFlappyData());
   const [stats, setStats] = useState(() => loadFlappyStats());
-  const [tab, setTab] = useState<FlappyHubTab>(() => (inviteCode() ? 'online' : 'practice'));
+  const [tab, setTab] = useState<FlappyHubTab>(() => (resolveInviteCode() ? 'online' : 'practice'));
   const [onlineAction, setOnlineAction] = useState<'create' | 'join'>('create');
   const [playerName, setPlayerName] = useState(() => profile?.name ?? '');
   const [kind, setKind] = useState<FlappyRoomKind>('duel');
@@ -102,9 +107,10 @@ export function FlappyOnline({
     birdColor: resolveBirdColor(persisted.settings.birdColor),
   });
 
-  const [room, setRoom] = useState<FlappyRoomConfig | null>(() =>
-    inviteCode() ? seatConfig('join', inviteCode(), 'duel') : null,
-  );
+  const [room, setRoom] = useState<FlappyRoomConfig | null>(() => {
+    const invited = resolveInviteCode();
+    return invited ? seatConfig('join', invited, 'duel') : null;
+  });
 
   const refreshLocalData = () => {
     setPersisted(loadReconciledFlappyData());
@@ -136,7 +142,20 @@ export function FlappyOnline({
       <FlappyOnlineRoom
         config={room}
         profile={profile}
-        onExit={(message) => {
+        onExit={(message, code) => {
+          const exitedRoomCode = room.roomCode;
+          if (
+            onRoomUnavailable &&
+            (code === 'room_not_found' || code === 'room_closed' || code === 'room_full')
+          ) {
+            setRoom(null);
+            onRoomUnavailable(
+              code === 'room_full'
+                ? `Room ${exitedRoomCode} is full. Taking you to the home page…`
+                : `Room ${exitedRoomCode} doesn't exist anymore. Taking you to the home page…`,
+            );
+            return;
+          }
           window.history.replaceState(null, '', '/flappy');
           refreshLocalData();
           setTab('online');

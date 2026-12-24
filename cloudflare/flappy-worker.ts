@@ -88,7 +88,7 @@ export class FlappyRoom {
 
   private async schedule(): Promise<void> {
     const next = this.engine.getNextAlarmTime();
-    if (next === null) return this.clearAlarm();
+    if (next === null || !Number.isFinite(next)) return this.clearAlarm();
     const now = Date.now();
     const target = Math.max(now + MIN_ALARM_DELAY_MS, Math.ceil(next));
     const current = this.lastScheduledAlarmMs;
@@ -100,7 +100,8 @@ export class FlappyRoom {
 
   private async persist(): Promise<void> {
     if (!this.engine.state) {
-      await this.clearAlarm();
+      this.lastScheduledAlarmMs = null;
+      await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       return;
     }
@@ -270,6 +271,9 @@ export class FlappyRoom {
         break;
       case 'map':
         result = this.engine.setMap(bound, msg.map);
+        break;
+      case 'swap_spectator':
+        result = this.engine.swapSpectator(bound, msg.spectatorId);
         break;
       case 'rematch':
         result = this.engine.rematch(bound, msg.toLobby === true, {

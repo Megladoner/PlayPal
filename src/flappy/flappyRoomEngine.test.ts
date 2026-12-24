@@ -176,6 +176,38 @@ test('Bird Royale rematch waits for all connected active players and re-evaluate
   assert.deepEqual(engine.state!.rematchReadyIds, []);
 });
 
+test('host can swap a spectator into the opponent seat and demote the opponent to spectator', () => {
+  const { engine, tokens } = room('duel', 3);
+  assert.equal(engine.state!.players.length, 2);
+  assert.equal(engine.state!.spectators.length, 1);
+
+  const specId = engine.state!.spectators[0]!.id;
+  // Non-host and spectator cannot swap.
+  assert.equal(engine.swapSpectator(tokens[1]!, specId).error?.code, 'not_host');
+  assert.equal(engine.swapSpectator(tokens[2]!, specId).error?.code, 'not_host');
+  // Unknown spectator fails cleanly.
+  assert.equal(engine.swapSpectator(tokens[0]!, 'missing').error?.code, 'spectator_not_found');
+
+  // Host swaps spectator in: old opponent (p2) becomes spectator, spectator (p3) becomes player.
+  assert.ok(engine.swapSpectator(tokens[0]!, specId).ok);
+  assert.deepEqual(engine.state!.players.map((p) => p.id), ['p1', 'p3']);
+  assert.deepEqual(engine.state!.spectators.map((s) => s.id), ['p2']);
+  assert.equal(engine.snapshot(tokens[2]!)!.isSpectator, false);
+  assert.equal(engine.snapshot(tokens[1]!)!.isSpectator, true);
+  assert.ok(!JSON.stringify(engine.snapshot(tokens[0]!)).includes(tokens[2]!));
+
+  // If the opponent leaves so a seat is open, promoting a spectator fills it without demoting anyone.
+  engine.leave(tokens[2]!);
+  assert.equal(engine.state!.players.length, 1);
+  assert.ok(engine.swapSpectator(tokens[0]!, 'p2').ok);
+  assert.deepEqual(engine.state!.players.map((p) => p.id), ['p1', 'p2']);
+  assert.equal(engine.state!.spectators.length, 0);
+
+  // Swapping is disallowed once a match has started.
+  assert.ok(engine.start(tokens[0]!).ok);
+  assert.equal(engine.swapSpectator(tokens[0]!, 'p3').error?.code, 'not_waiting');
+});
+
 test('Bird Royale holds 20 birds plus 5 spectators and ranks all of them', () => {
   const { engine, tokens, report, go } = room('royale', 25);
   assert.equal(engine.state!.players.length, 20);

@@ -61,6 +61,8 @@ const CHAT_RATE_WINDOW_MS = 3_000;
 const CHAT_RATE_MAX_COUNT = 5;
 const WS_OPEN_STATE = 1;
 const ROOM_STATE_KEY = 'roomState';
+// Hard safety floor so a coarse timer can never degenerate into a tight retry loop.
+const MIN_ALARM_DELAY_MS = 5_000;
 
 export interface SeatInternal {
   token: string;
@@ -1444,11 +1446,14 @@ export class ChessRoomEngine {
   public getNextAlarmTime(): number | null {
     if (!this.state || this.state.status === 'closed') return null;
     const s = this.state;
+    const now = this.nowFn();
     const candidates: number[] = [];
 
-    for (const sp of this.getSpectators()) {
-      if (!sp.connected && sp.disconnectedAt !== null) {
-        candidates.push(sp.disconnectedAt + DISCONNECT_GRACE_MS);
+    if (s.status === 'waiting' || s.status === 'playing') {
+      for (const sp of this.getSpectators()) {
+        if (!sp.connected && sp.disconnectedAt !== null) {
+          candidates.push(sp.disconnectedAt + DISCONNECT_GRACE_MS);
+        }
       }
     }
 
@@ -1478,8 +1483,9 @@ export class ChessRoomEngine {
       candidates.push(refTime + FINISHED_ABANDON_MS);
     }
 
-    if (candidates.length === 0) return null;
-    return Math.min(...candidates);
+    const future = candidates.filter((t) => Number.isFinite(t) && t > now);
+    if (future.length === 0) return null;
+    return Math.min(...future);
   }
 
   private applyFlagFall(flaggedColor: Color, now: number, chess: Chess): void {
@@ -1516,6 +1522,7 @@ export class ChessRoom {
   private readonly engine: ChessRoomEngine;
   private sessions = new Map<WebSocket, SessionInfo>();
   private socketsByToken = new Map<string, WebSocket>();
+  private lastScheduledAlarmMs: number | null = null;
 
   constructor(ctx: DurableObjectStateLike, _env: ChessWorkerEnv) {
     this.ctx = ctx;
@@ -1543,6 +1550,14 @@ export class ChessRoom {
           }
         }
         this.engine.state = saved;
+        const deadlineRes = this.engine.checkDeadlines(now);
+        if (deadlineRes.deleteStorage) {
+          this.engine.state = null;
+          this.lastScheduledAlarmMs = null;
+          await this.ctx.storage.deleteAlarm();
+          await this.ctx.storage.deleteAll();
+          return;
+        }
         await this.persistAndSchedule();
       }
     });
@@ -1550,15 +1565,22 @@ export class ChessRoom {
 
   private async persistAndSchedule(): Promise<void> {
     if (!this.engine.state || this.engine.state.status === 'closed') {
+      this.lastScheduledAlarmMs = null;
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       return;
     }
+    const now = Date.now();
     await this.ctx.storage.put(ROOM_STATE_KEY, this.engine.state);
     const nextAlarm = this.engine.getNextAlarmTime();
-    if (nextAlarm !== null) {
-      await this.ctx.storage.setAlarm(Math.max(Date.now() + 50, nextAlarm));
+    if (nextAlarm !== null && Number.isFinite(nextAlarm)) {
+      const target = Math.max(now + MIN_ALARM_DELAY_MS, Math.ceil(nextAlarm));
+      if (this.lastScheduledAlarmMs !== target) {
+        this.lastScheduledAlarmMs = target;
+        await this.ctx.storage.setAlarm(target);
+      }
     } else {
+      this.lastScheduledAlarmMs = null;
       await this.ctx.storage.deleteAlarm();
     }
   }
@@ -1625,6 +1647,7 @@ export class ChessRoom {
   }
 
   public async alarm(): Promise<void> {
+    this.lastScheduledAlarmMs = null;
     const result = this.engine.checkDeadlines(Date.now());
     if (result.closeRoom) {
       this.closeAllSockets(1000, result.closeReason ?? 'Room closed.');
@@ -1636,6 +1659,7 @@ export class ChessRoom {
     }
     if (result.deleteStorage) {
       this.engine.state = null;
+      this.lastScheduledAlarmMs = null;
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       return;
@@ -1647,8 +1671,9 @@ export class ChessRoom {
     const url = new URL(request.url);
 
     if (url.pathname.startsWith('/api/rooms/')) {
+      const hadState = Boolean(this.engine.state && this.engine.state.status !== 'closed');
       this.engine.checkDeadlines(Date.now());
-      if (!this.engine.state || this.engine.state.status === 'closed') {
+      if (hadState && (!this.engine.state || this.engine.state.status === 'closed')) {
         await this.persistAndSchedule();
       }
       return new Response(JSON.stringify(this.engine.getRoomProbe()), {
@@ -1885,6 +1910,7 @@ export class ChessRoom {
     }
     if (res.deleteStorage) {
       this.engine.state = null;
+      this.lastScheduledAlarmMs = null;
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       return;

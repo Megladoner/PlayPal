@@ -250,8 +250,9 @@ export class CarromRoom {
     const url = new URL(request.url);
 
     if (url.pathname.startsWith('/api/rooms/')) {
+      const hadState = Boolean(this.engine.state && this.engine.state.status !== 'closed');
       this.engine.checkDeadlines(Date.now());
-      if (!this.engine.state || this.engine.state.status === 'closed') {
+      if (hadState && (!this.engine.state || this.engine.state.status === 'closed')) {
         await this.persistAndSchedule();
       }
       return new Response(JSON.stringify(this.engine.getRoomProbe()), {

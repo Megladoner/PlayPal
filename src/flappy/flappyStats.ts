@@ -1,6 +1,8 @@
 import { createInitialState, createSeededRng, stepFlappyState, triggerFlap } from './flappyEngine';
 import {
   DEFAULT_SETTINGS,
+  loadFlappyPersistedData,
+  type FlappyPersistedData,
   sanitizeSettings,
   type FlappySettings,
   type PipeStyle,
@@ -280,6 +282,15 @@ export function loadFlappyStats(storage?: FlappyStorageLike | null): FlappyStats
   } catch {
     return emptyFlappyStatsStore();
   }
+}
+
+/** Local data with Best raised to the synced Classic best. Never lowers either side. */
+export function loadReconciledFlappyData(
+  local: FlappyPersistedData = loadFlappyPersistedData(),
+  storage?: FlappyStorageLike | null,
+): FlappyPersistedData {
+  const synced = loadFlappyStats(storage).totals.bestClassicScore;
+  return { ...local, bestScore: Math.max(local.bestScore, synced) };
 }
 
 export function saveFlappyStats(

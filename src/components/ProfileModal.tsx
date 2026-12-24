@@ -36,7 +36,7 @@ import {
   type ProfileInput,
   type UserProfile,
 } from '../profile/profileStore';
-import { STATS_MERGED_EVENT } from '../sync/events';
+import { STATS_MERGED_EVENT, STATS_UPDATED_EVENT } from '../sync/events';
 import { adoptAccount, isSyncConfigured, type AccountResult } from '../sync/syncClient';
 import { AccountFields, AccountPanel, useAccountForm } from './AccountSync';
 import { PlayerAvatar } from './PlayerAvatar';
@@ -97,7 +97,11 @@ export function ProfileModal({
       setCarromStats(loadCarromStats());
     };
     window.addEventListener(STATS_MERGED_EVENT, onMerged);
-    return () => window.removeEventListener(STATS_MERGED_EVENT, onMerged);
+    window.addEventListener(STATS_UPDATED_EVENT, onMerged);
+    return () => {
+      window.removeEventListener(STATS_MERGED_EVENT, onMerged);
+      window.removeEventListener(STATS_UPDATED_EVENT, onMerged);
+    };
   }, []);
 
   const replayGroups = useMemo(() => {
@@ -646,6 +650,26 @@ export function ProfileModal({
                   </span>
                   <div className="text-[9px] text-blue-200/75 leading-tight">Platinum</div>
                 </div>
+              </div>
+
+              <div
+                className="grid grid-cols-3 gap-2 pt-1 border-t border-white/10 text-center"
+                data-testid="stat-flappy-online"
+              >
+                {(
+                  [
+                    ['Online runs', flappyStats.totals.onlineRuns, 'runs'],
+                    ['Online wins', flappyStats.totals.onlineWins, 'wins'],
+                    ['Best online', flappyStats.totals.bestOnlineScore, 'best'],
+                  ] as const
+                ).map(([label, value, id]) => (
+                  <div key={id}>
+                    <div className="text-sm font-bold text-sky-200 tabular-nums" data-testid={`stat-flappy-online-${id}`}>
+                      {value}
+                    </div>
+                    <div className="text-[10px] text-blue-200/80">{label}</div>
+                  </div>
+                ))}
               </div>
 
               <button

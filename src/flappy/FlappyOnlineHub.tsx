@@ -25,13 +25,12 @@ import {
   FLAPPY_PRESETS,
   getActivePresetId,
   isClassicFair,
-  loadFlappyPersistedData,
   saveFlappyPersistedData,
   type FlappySettings,
   type PresetId,
   type SkyChoice,
 } from './flappySettings';
-import { loadFlappyStats } from './flappyStats';
+import { loadFlappyStats, loadReconciledFlappyData } from './flappyStats';
 import type { BirdColorChoice } from './flappyTypes';
 import {
   generateFlappyRoomCode,
@@ -79,7 +78,7 @@ export function FlappyOnline({
   const inviteCode = () =>
     sanitizeFlappyRoomCode(new URLSearchParams(window.location.search).get('room'));
 
-  const [persisted, setPersisted] = useState(() => loadFlappyPersistedData());
+  const [persisted, setPersisted] = useState(() => loadReconciledFlappyData());
   const [stats, setStats] = useState(() => loadFlappyStats());
   const [tab, setTab] = useState<FlappyHubTab>(() => (inviteCode() ? 'online' : 'practice'));
   const [onlineAction, setOnlineAction] = useState<'create' | 'join'>('create');
@@ -108,7 +107,7 @@ export function FlappyOnline({
   );
 
   const refreshLocalData = () => {
-    setPersisted(loadFlappyPersistedData());
+    setPersisted(loadReconciledFlappyData());
     setStats(loadFlappyStats());
   };
 

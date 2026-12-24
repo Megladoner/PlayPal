@@ -13,6 +13,7 @@ export type GameSpeed = 0.75 | 1 | 1.25 | 1.5;
 export type PipeGapChoice = 'tight' | 'classic' | 'wide';
 export type GravityFeel = 'floaty' | 'classic' | 'heavy';
 export type BirdSizeChoice = 'tiny' | 'classic' | 'giant';
+export type GraphicsQuality = 'classic' | 'high' | 'xhigh';
 export type PresetId = 'classic' | 'chill' | 'fast' | 'chaos';
 
 export interface FlappySettings {
@@ -25,6 +26,7 @@ export interface FlappySettings {
   screenShake: boolean;
   showHitboxes: boolean;
   showFps: boolean;
+  graphicsQuality: GraphicsQuality;
   muted: boolean;
   vibration: boolean;
   // Gameplay
@@ -66,6 +68,7 @@ export const DEFAULT_SETTINGS: FlappySettings = {
   screenShake: true,
   showHitboxes: false,
   showFps: false,
+  graphicsQuality: 'classic',
   muted: false,
   vibration: true,
   gameSpeed: 1,
@@ -169,6 +172,36 @@ export function applyPreset(current: FlappySettings, presetId: PresetId): Flappy
   return sanitizeSettings({ ...current, ...preset.patch });
 }
 
+/**
+ * The faithful 2013 look, physics and sound. Settings only: stats, replays and
+ * sync live elsewhere. Screen shake and vibration stay the player's choice.
+ */
+export const LIKE_2013_PATCH: Partial<FlappySettings> = {
+  ...FLAPPY_PRESETS.classic.patch,
+  birdColor: 'random',
+  birdTrail: 'none',
+  skyTheme: 'day',
+  weather: 'clear',
+  pipeStyle: 'green',
+  graphicsQuality: 'classic',
+  showHitboxes: false,
+  showFps: false,
+  muted: false,
+};
+
+export function applyLike2013(current: FlappySettings): FlappySettings {
+  return sanitizeSettings({ ...current, ...LIKE_2013_PATCH });
+}
+
+/** Quality is fixed from the first flap until the next round. */
+export function resolveRenderQuality(
+  phase: 'ready' | 'playing' | 'paused' | 'gameover',
+  selected: GraphicsQuality,
+  lockedAtRoundStart: GraphicsQuality,
+): GraphicsQuality {
+  return phase === 'ready' ? selected : lockedAtRoundStart;
+}
+
 export function resetSettingsToClassic(): FlappySettings {
   return { ...DEFAULT_SETTINGS };
 }
@@ -220,6 +253,7 @@ export function sanitizeSettings(raw: unknown): FlappySettings {
     showFps: pickBool(src.showFps, DEFAULT_SETTINGS.showFps),
     muted: pickBool(src.muted, DEFAULT_SETTINGS.muted),
     vibration: pickBool(src.vibration, DEFAULT_SETTINGS.vibration),
+    graphicsQuality: pickEnum(src.graphicsQuality, ['classic', 'high', 'xhigh'] as const, DEFAULT_SETTINGS.graphicsQuality),
     gameSpeed: clampGameSpeed(src.gameSpeed),
     pipeGap: pickEnum(src.pipeGap, ['tight', 'classic', 'wide'] as const, DEFAULT_SETTINGS.pipeGap),
     gravityFeel: pickEnum(src.gravityFeel, ['floaty', 'classic', 'heavy'] as const, DEFAULT_SETTINGS.gravityFeel),

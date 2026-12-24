@@ -15,9 +15,13 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { getCachedFlappyAssets, renderFlappyFrame } from './flappyAssets';
+import { createEffectsState, stepEffects } from './flappyEffects';
+import { createInitialState } from './flappyEngine';
 import { SlidingPillGroup } from '../components/SlidingPill';
 import {
+  applyLike2013,
   applyPreset,
   DEFAULT_SETTINGS,
   FLAPPY_PRESETS,
@@ -27,6 +31,7 @@ import {
   type BirdSizeChoice,
   type BirdTrail,
   type FlappySettings,
+  type GraphicsQuality,
   type GravityFeel,
   type PipeGapChoice,
   type PipeStyle,
@@ -34,7 +39,7 @@ import {
   type SkyChoice,
   type WeatherType,
 } from './flappySettings';
-import type { BirdColorChoice } from './flappyTypes';
+import { FIXED_DT, WORLD_HEIGHT, WORLD_WIDTH, type BirdColorChoice } from './flappyTypes';
 
 type SettingsTab = 'visuals' | 'gameplay' | 'fun' | 'about';
 const TAB_ORDER: SettingsTab[] = ['visuals', 'gameplay', 'fun', 'about'];
@@ -174,6 +179,58 @@ const SIZE_OPTIONS: Array<{ id: BirdSizeChoice; label: string }> = [
   { id: 'giant', label: 'Giant' },
 ];
 
+const QUALITIES: Array<{ id: GraphicsQuality; label: string }> = [
+  { id: 'classic', label: 'Classic' },
+  { id: 'high', label: 'High' },
+  { id: 'xhigh', label: 'XHigh' },
+];
+
+/** A still scene with drifting clouds and weather, drawn by the game's own renderer. */
+function GraphicsPreview({ settings }: { settings: FlappySettings }) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    const assets = getCachedFlappyAssets();
+    if (!canvas || !ctx || !assets) return;
+    canvas.width = WORLD_WIDTH;
+    canvas.height = WORLD_HEIGHT;
+    const scene = { ...settings, showFps: false, upsideDown: false, drunkMode: false };
+    const state = createInitialState({
+      birdColor: settings.birdColor === 'random' ? 'yellow' : settings.birdColor,
+      settings: scene,
+    });
+    state.phase = 'paused';
+    state.pipes = [
+      { id: 1, x: 170, gapTop: 150, baseGapTop: 150, gapSize: 100, movePhase: 0, moveAmp: 0, moveSpeed: 0, passed: false },
+    ];
+    const effects = createEffectsState();
+    let raf = 0;
+    const frame = () => {
+      state.elapsed += FIXED_DT;
+      // Effects get a "ready" copy so weather keeps falling; the frame hides the Ready overlay.
+      stepEffects(effects, { ...state, phase: 'ready' }, scene.weather, 'none', FIXED_DT, 1, {
+        quality: scene.graphicsQuality,
+      });
+      renderFlappyFrame(ctx, assets, state, 1, scene, effects);
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  }, [settings]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      role="img"
+      aria-label="Graphics preview"
+      data-testid="flappy-graphics-preview"
+      className="self-center w-36 aspect-[9/16] rounded-xl border border-white/15"
+    />
+  );
+}
+
 function countChangedSettings(settings: FlappySettings): number {
   let changed = 0;
   for (const key of Object.keys(DEFAULT_SETTINGS) as Array<keyof FlappySettings>) {
@@ -290,6 +347,37 @@ export function FlappySettingsModal({
           <div key={tab} className={`flex flex-col gap-3.5 ${panelMotionClass}`}>
           {tab === 'visuals' && (
             <>
+              <button
+                type="button"
+                data-testid="flappy-preset-2013"
+                onClick={() => onChange(applyLike2013(settings))}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display text-sm font-bold cursor-pointer"
+              >
+                Play it like 2013
+              </button>
+
+              <SettingSection label="Graphics Quality">
+                <SlidingPillGroup
+                  activeKey={settings.graphicsQuality}
+                  pillClassName="bg-amber-400 shadow-sm"
+                  className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#052654] border border-white/15"
+                  role="group"
+                  ariaLabel="Graphics quality"
+                >
+                  {QUALITIES.map((opt) => (
+                    <PillButton
+                      key={opt.id}
+                      active={settings.graphicsQuality === opt.id}
+                      onClick={() => patch({ graphicsQuality: opt.id })}
+                    >
+                      {opt.label}
+                    </PillButton>
+                  ))}
+                </SlidingPillGroup>
+                <GraphicsPreview settings={settings} />
+                <p className="text-[11px] text-center text-blue-200/70">Changes apply from your next round.</p>
+              </SettingSection>
+
               <SettingSection label="Bird Color">
                 <SlidingPillGroup
                   activeKey={settings.birdColor}
@@ -436,7 +524,7 @@ export function FlappySettingsModal({
                 />
                 <ToggleRow
                   label="Screen Shake"
-                  hint="Brief impact shake on collision"
+                  hint="Brief shake on crashes and lightning"
                   checked={settings.screenShake}
                   onToggle={() => patch({ screenShake: !settings.screenShake })}
                 />

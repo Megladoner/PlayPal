@@ -70,7 +70,11 @@ export function FlappyRaceView({ snapshot, client, ghosts }: Props) {
 
     const first = snapshotRef.current;
     const prefs = loadFlappyPersistedData().settings;
-    const settings = roomSettings(first.map, prefs);
+    const settings = {
+      ...roomSettings(first.map, prefs),
+      graphicsQuality: prefs.graphicsQuality,
+      screenShake: prefs.screenShake,
+    };
     const timeAttack = first.mode === 'time_attack';
     const me = first.players.find((p) => p.id === first.yourId);
     const color = me?.birdColor ?? 'yellow';
@@ -220,12 +224,18 @@ export function FlappyRaceView({ snapshot, client, ghosts }: Props) {
         else if (view === run?.state && run.state.phase === 'gameover') run.step();
         const twist = first.mode === 'surprise' ? twistAt(first.seed, view.score) : null;
         const weather = twist === 'rain' || twist === 'snow' || twist === 'storm' ? twist : settings.weather;
-        const trail = snap.players.length > 6 ? 'none' : settings.birdTrail;
-        stepEffects(effects, view, weather, trail, FIXED_DT, settings.gameSpeed);
+        const crowded = snap.players.length > 6;
+        const trail = crowded ? 'none' : settings.birdTrail;
+        stepEffects(effects, view, weather, trail, FIXED_DT, settings.gameSpeed, {
+          quality: settings.graphicsQuality,
+          crowded,
+          autoSky: settings.skyTheme === 'auto',
+        });
       }
 
       renderFlappyFrame(ctx, assets, view, getWingFrameIndex(view), settings, effects, {
         hideBird: watching,
+        crowded: snap.players.length > 6,
         underBird: (layer) =>
           drawGhostBirds(layer, assets, ghosts.current, snap.players, {
             now,

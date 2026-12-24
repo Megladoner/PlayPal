@@ -33,13 +33,19 @@ import { FlappyOnline } from './FlappyOnlineHub';
 import { FlappyReplayView } from './FlappyReplayView';
 import {
   isClassicFair,
-  loadFlappyPersistedData,
   resetSettingsToClassic,
+  resolveRenderQuality,
   saveFlappyPersistedData,
   type FlappySettings,
 } from './flappySettings';
 import { FlappySettingsModal } from './FlappySettingsModal';
-import { FLAPPY_MIN_REPLAY_SCORE, recordFlappyRun, type SavedFlappyRun } from './flappyStats';
+import {
+  FLAPPY_MIN_REPLAY_SCORE,
+  loadReconciledFlappyData,
+  recordFlappyRun,
+  type SavedFlappyRun,
+} from './flappyStats';
+import { STATS_MERGED_EVENT } from '../sync/events';
 import { getFlappyWsBaseUrl } from './onlineProtocol';
 import {
   FIXED_DT,
@@ -131,7 +137,7 @@ function FlappyLiveGame({
   onOpenProfile,
   backLabel = 'Home',
 }: Omit<FlappyGameProps, 'replayRun' | 'onExitReplay'> & { backLabel?: string }) {
-  const initialData = useRef(loadFlappyPersistedData()).current;
+  const initialData = useState(() => loadReconciledFlappyData())[0];
 
   const [settings, setSettings] = useState<FlappySettings>(initialData.settings);
   const [phase, setPhase] = useState<FlappyPhase>('ready');
@@ -182,6 +188,31 @@ function FlappyLiveGame({
       bestCustomScore: stateRef.current.bestCustomScore,
       settings: nextSettings ?? settingsRef.current,
     });
+  }, []);
+
+  useEffect(() => {
+    const onMerged = () => {
+      const current = stateRef.current;
+      const { bestScore: next } = loadReconciledFlappyData();
+      if (next <= current.bestScore) return;
+      current.bestScore = next;
+      setBestScore(next);
+      persistAll();
+    };
+    onMerged(); // a sync may have finished between first render and this subscription
+    window.addEventListener(STATS_MERGED_EVENT, onMerged);
+    return () => window.removeEventListener(STATS_MERGED_EVENT, onMerged);
+  }, [persistAll]);
+
+  /** Current settings with quality held at its round-start value. */
+  const getRenderSettings = useCallback((): FlappySettings => {
+    const current = settingsRef.current;
+    const graphicsQuality = resolveRenderQuality(
+      stateRef.current.phase,
+      current.graphicsQuality,
+      runSettingsSnapshotRef.current.graphicsQuality,
+    );
+    return { ...current, graphicsQuality };
   }, []);
 
   const commitFinishedRun = useCallback(() => {
@@ -390,10 +421,10 @@ function FlappyLiveGame({
       assetsRef.current,
       stateRef.current,
       getWingFrameIndex(stateRef.current),
-      settingsRef.current,
+      getRenderSettings(),
       effectsRef.current,
     );
-  }, [stageSize]);
+  }, [getRenderSettings, stageSize]);
 
   useEffect(() => {
     const audio = new FlappyAudio(settingsRef.current.muted);
@@ -449,6 +480,7 @@ function FlappyLiveGame({
           curSettings.birdTrail,
           FIXED_DT,
           curSettings.gameSpeed,
+          { quality: getRenderSettings().graphicsQuality, autoSky: curSettings.skyTheme === 'auto' },
         );
         if (events.length > 0) {
           handleEvents(events);
@@ -468,7 +500,7 @@ function FlappyLiveGame({
         assetsRef.current,
         stateRef.current,
         getWingFrameIndex(stateRef.current),
-        curSettings,
+        getRenderSettings(),
         effectsRef.current,
       );
       rafId = window.requestAnimationFrame(tick);
@@ -476,7 +508,7 @@ function FlappyLiveGame({
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [handleEvents]);
+  }, [getRenderSettings, handleEvents]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

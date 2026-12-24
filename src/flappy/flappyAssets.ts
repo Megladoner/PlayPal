@@ -3,8 +3,10 @@ import {
   drawFpsCounter,
   drawHitboxOverlay,
   drawWeatherEffects,
+  drawFeathers,
   type FlappyEffectsState,
 } from './flappyEffects';
+import { drawGroundDepth, drawPipeShading, drawSkyExtras } from './flappyScenery';
 import { DEFAULT_SETTINGS, type FlappySettings, type PipeStyle } from './flappySettings';
 import {
   GROUND_Y,
@@ -673,7 +675,7 @@ export function renderFlappyFrame(
   wingFrame: 0 | 1 | 2,
   settings: FlappySettings = DEFAULT_SETTINGS,
   effects?: FlappyEffectsState,
-  online?: { underBird?: (ctx: CanvasRenderingContext2D) => void; hideBird?: boolean },
+  online?: { underBird?: (ctx: CanvasRenderingContext2D) => void; hideBird?: boolean; crowded?: boolean },
 ): void {
   ctx.imageSmoothingEnabled = false;
   ctx.save();
@@ -716,12 +718,27 @@ export function renderFlappyFrame(
     ctx.translate(-WORLD_WIDTH / 2, -WORLD_HEIGHT / 2);
   }
 
-  drawBackground(ctx, assets, state.skyTheme);
+  const fancy = settings.graphicsQuality !== 'classic';
+  const night = effects?.skyBlend ?? (state.skyTheme === 'night' ? 1 : 0);
+  if (night > 0 && night < 1) {
+    drawBackground(ctx, assets, 'day');
+    ctx.save();
+    ctx.globalAlpha = night;
+    drawBackground(ctx, assets, 'night');
+    ctx.restore();
+  } else {
+    drawBackground(ctx, assets, state.skyTheme);
+  }
+  if (fancy) {
+    drawSkyExtras(ctx, settings.graphicsQuality, night, state.elapsed, Boolean(online?.crowded));
+  }
 
   // Impact shake shifts only gameplay layers so sky edges stay rock solid
-  const doShake = settings.screenShake && state.shakeTime > 0;
-  const shakeX = doShake ? Math.round((Math.random() * 2 - 1) * 4 * (state.shakeTime / 0.22)) : 0;
-  const shakeY = doShake ? Math.round((Math.random() * 2 - 1) * 4 * (state.shakeTime / 0.22)) : 0;
+  const impact = state.shakeTime > 0 ? 4 * (state.shakeTime / 0.22) : 0;
+  const thunder = state.phase !== 'paused' && effects && effects.quake > 0 ? 3 * (effects.quake / 0.18) : 0;
+  const strength = settings.screenShake ? Math.max(impact, thunder) : 0;
+  const shakeX = strength ? Math.round((Math.random() * 2 - 1) * strength) : 0;
+  const shakeY = strength ? Math.round((Math.random() * 2 - 1) * strength) : 0;
 
   ctx.save();
   if (shakeX !== 0 || shakeY !== 0) {
@@ -730,9 +747,11 @@ export function renderFlappyFrame(
 
   for (const pipe of state.pipes) {
     drawPipePair(ctx, assets, pipe.x, pipe.gapTop, pipe.gapSize, settings.pipeStyle);
+    if (fancy) drawPipeShading(ctx, pipe.x, pipe.gapTop, pipe.gapSize);
   }
 
   drawGround(ctx, assets, state.groundX);
+  if (fancy) drawGroundDepth(ctx);
 
   if (effects) {
     drawBirdTrail(ctx, effects, state);
@@ -751,6 +770,7 @@ export function renderFlappyFrame(
       wingFrame,
       state.birdScale,
     );
+    if (effects && fancy && !online?.crowded) drawFeathers(ctx, effects);
   }
 
   if (settings.showHitboxes) {

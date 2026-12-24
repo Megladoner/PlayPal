@@ -103,6 +103,7 @@ export function FlappyReplayView({
           settings.birdTrail,
           FIXED_DT,
           settings.gameSpeed,
+          { quality: settings.graphicsQuality, autoSky: settings.skyTheme === 'auto' },
         );
       }
       runnerRef.current = rebuilt;
@@ -218,6 +219,7 @@ export function FlappyReplayView({
             settings.birdTrail,
             FIXED_DT,
             settings.gameSpeed,
+            { quality: settings.graphicsQuality, autoSky: settings.skyTheme === 'auto' },
           );
           if (events.length > 0 && speedRef.current <= 1) {
             playEvents(events);

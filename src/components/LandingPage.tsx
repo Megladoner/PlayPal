@@ -232,11 +232,90 @@ function GameCardArt({ gameId }: { gameId: string }) {
     );
   }
 
+  if (gameId === 'pool') {
+    return (
+      <div
+        className="w-16 h-16 sm:w-24 sm:h-24 rounded-2xl sm:rounded-3xl bg-[#052654] border-2 border-emerald-300/65 flex items-center justify-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_8px_20px_rgba(0,0,0,0.3)] transition-transform duration-200 group-hover:scale-105 p-1.5 sm:p-2.5"
+        aria-hidden="true"
+      >
+        <svg
+          viewBox="0 0 80 80"
+          className="w-full h-full drop-shadow-[0_4px_8px_rgba(0,0,0,0.5)]"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <defs>
+            <radialGradient id="pool-felt-glow" cx="50%" cy="50%" r="55%">
+              <stop offset="0%" stopColor="#14915f" />
+              <stop offset="70%" stopColor="#0b5c3b" />
+              <stop offset="100%" stopColor="#053020" />
+            </radialGradient>
+            <radialGradient id="pool-8ball-body" cx="35%" cy="30%" r="70%">
+              <stop offset="0%" stopColor="#525b6b" />
+              <stop offset="32%" stopColor="#1e2430" />
+              <stop offset="72%" stopColor="#0c0f14" />
+              <stop offset="100%" stopColor="#040507" />
+            </radialGradient>
+          </defs>
+          {/* Felt disc backdrop */}
+          <circle cx="40" cy="40" r="33" fill="url(#pool-felt-glow)" stroke="#0f7a50" strokeWidth="1.5" />
+          {/* Contact shadow */}
+          <ellipse cx="42" cy="61" rx="18" ry="5" fill="rgba(0,0,0,0.45)" />
+          {/* 8-ball sphere */}
+          <circle cx="40" cy="39" r="22" fill="url(#pool-8ball-body)" stroke="#020305" strokeWidth="1" />
+          {/* White number circle */}
+          <circle cx="40" cy="37" r="10.2" fill="#f8fafc" />
+          <text
+            x="40"
+            y="38.2"
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill="#0f172a"
+            fontSize="14.5"
+            fontWeight="900"
+            fontFamily="system-ui, -apple-system, sans-serif"
+          >
+            8
+          </text>
+          {/* Crisp top-left specular highlight */}
+          <ellipse
+            cx="30"
+            cy="24.5"
+            rx="6.2"
+            ry="3.1"
+            transform="rotate(-32 30 24.5)"
+            fill="rgba(255,255,255,0.42)"
+          />
+          {/* Subtle bottom felt bounce rim light */}
+          <path
+            d="M27 54 A19 19 0 0 0 53 54"
+            stroke="rgba(52, 211, 153, 0.28)"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+        </svg>
+      </div>
+    );
+  }
+
   return null;
 }
 
+const POOL_GAME_TILE: ArcadeGameTile = {
+  id: 'pool',
+  title: '8 Ball Pool',
+  route: '/pool',
+  players: '2 Players',
+  status: 'live',
+  accent: '#10b981',
+  description: 'Local 2-player 8 Ball Pool with crisp physics, angled pocket jaws & 3 table themes.',
+};
+
 export function LandingPage({ profile, onOpenProfile, onOpenGame }: LandingPageProps) {
-  const activeGames: ArcadeGameTile[] = ARCADE_GAMES.filter((g) => g.status === 'live');
+  const activeGames: ArcadeGameTile[] = [
+    ...ARCADE_GAMES.filter((g) => g.status === 'live'),
+    POOL_GAME_TILE,
+  ];
   const isSingle = activeGames.length === 1;
   const isDouble = activeGames.length === 2;
   const isQuad = activeGames.length === 4;
@@ -265,7 +344,7 @@ export function LandingPage({ profile, onOpenProfile, onOpenGame }: LandingPageP
                 ? 'gap-3 sm:gap-6 grid-cols-2 max-w-[440px] sm:max-w-[700px]'
                 : isDouble
                   ? 'gap-4 sm:gap-6 grid-cols-1 sm:grid-cols-2 max-w-[340px] sm:max-w-[700px]'
-                  : 'gap-4 sm:gap-6 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 max-w-[340px] sm:max-w-[700px] lg:max-w-[960px]'
+                  : 'gap-3 sm:gap-6 grid-cols-2 lg:grid-cols-3 max-w-[440px] sm:max-w-[700px] lg:max-w-[960px]'
           }`}
         >
           {activeGames.map((game, idx) => (

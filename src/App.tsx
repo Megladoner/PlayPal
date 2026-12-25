@@ -45,6 +45,9 @@ const ChessGame = lazy(() =>
 const FlappyGame = lazy(() =>
   import('./flappy/FlappyGame').then((m) => ({ default: m.FlappyGame })),
 );
+const PoolGame = lazy(() =>
+  import('./pool/PoolGame').then((m) => ({ default: m.PoolGame })),
+);
 import { COLOR_THEME, getTokenBoardPosition } from './game/boardGeometry';
 import {
   applyDiceRoll,
@@ -148,9 +151,11 @@ function getQueryDefaults(): {
     rawRoute === '/carrom' ? sanitizeCarromRoomCode(params.get('room') ?? params.get('game') ?? '') : '';
   const flappyRoomFromUrl =
     rawRoute === '/flappy' ? sanitizeFlappyRoomCode(params.get('room') ?? params.get('game') ?? '') : '';
-  // Carrom and Flappy read their own ?room= links; only other routes treat it as a Ludo invite
+  // Carrom, Flappy, and Pool do not treat ?room= as a Ludo invite
   const roomFromUrl =
-    rawRoute === '/carrom' || rawRoute === '/flappy' ? '' : sanitizeRoomCode(params.get('room') ?? '');
+    rawRoute === '/carrom' || rawRoute === '/flappy' || rawRoute === '/pool'
+      ? ''
+      : sanitizeRoomCode(params.get('room') ?? '');
   const chessGameFromUrl = sanitizeChessRoomCode(params.get('game') ?? '');
   const rawPlayers = params.get('players');
   const playersFromUrl = rawPlayers ? clampPlayerCount(rawPlayers) : null;
@@ -211,7 +216,7 @@ export default function App() {
   const queryDefaults = useMemo(() => getQueryDefaults(), []);
   const savedSession = useMemo(() => loadRoomSession(), []);
   const autoRejoinRoomCode = useMemo(() => {
-    if (['/chess', '/carrom', '/flappy'].includes(queryDefaults.route)) return '';
+    if (['/chess', '/carrom', '/flappy', '/pool'].includes(queryDefaults.route)) return '';
     if (queryDefaults.roomFromUrl) return queryDefaults.roomFromUrl;
     return isSessionFresh(savedSession) ? savedSession!.roomCode : '';
   }, [queryDefaults.roomFromUrl, queryDefaults.route, savedSession]);
@@ -232,7 +237,8 @@ export default function App() {
     queryDefaults.roomFromUrl &&
     queryDefaults.route !== '/chess' &&
     queryDefaults.route !== '/carrom' &&
-    queryDefaults.route !== '/flappy'
+    queryDefaults.route !== '/flappy' &&
+    queryDefaults.route !== '/pool'
       ? queryDefaults.roomFromUrl
       : null,
   );
@@ -1954,6 +1960,21 @@ export default function App() {
               setActiveCarromInvite(null);
               navigateTo('/');
             }}
+            onOpenProfile={() => setProfileMenuOpen(true)}
+          />
+        </Suspense>
+        {profileModal}
+      </>
+    );
+  }
+
+  if (route === '/pool') {
+    return (
+      <>
+        <Suspense fallback={gameRouteFallback}>
+          <PoolGame
+            profile={profile}
+            onBackHome={() => navigateTo('/')}
             onOpenProfile={() => setProfileMenuOpen(true)}
           />
         </Suspense>

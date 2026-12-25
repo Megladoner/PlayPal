@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useSuppressThemeMusic } from '../audio/themeMusic';
 import { PlayerAvatar } from '../components/PlayerAvatar';
 import { PlayPalLogo } from '../components/PlayPalLogo';
 import { loadProfile, type UserProfile } from '../profile/profileStore';
@@ -332,6 +333,9 @@ export function FlappyOnlineRoom({
       : snapshot?.isSpectator || snapshot?.mode === 'time_attack'
         ? 'text-sky-200 border-sky-300/75 shadow-[0_14px_38px_rgba(14,165,233,0.32)]'
         : 'text-rose-200 border-rose-300/75 shadow-[0_14px_38px_rgba(244,63,94,0.32)]';
+
+  const isOnlineRaceLive = snapshot?.status === 'playing';
+  useSuppressThemeMusic(isOnlineRaceLive);
 
   const showRaceView = Boolean(
     snapshot &&

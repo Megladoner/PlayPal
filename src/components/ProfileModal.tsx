@@ -1,5 +1,6 @@
-import { Check, Upload, X } from 'lucide-react';
+import { Check, Music, Upload, VolumeX, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { themeMusic, type ThemeMusicSettings } from '../audio/themeMusic';
 import {
   PRESET_AVATARS,
   resizeImageFileToDataUrl,
@@ -37,11 +38,19 @@ export function ProfileModal({
   const [error, setError] = useState<string>('');
   const [uploading, setUploading] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [musicSettings, setMusicSettings] = useState<ThemeMusicSettings>(() =>
+    themeMusic.getSettings(),
+  );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   // Accounts exist only when a sync server is configured; otherwise the gate is unchanged.
   const account = useAccountForm('register');
   const needsAccount = isOnboarding && isSyncConfigured();
   const isLogin = needsAccount && account.kind === 'login';
+
+  useEffect(() => {
+    setMusicSettings(themeMusic.getSettings());
+    return themeMusic.subscribe(setMusicSettings);
+  }, []);
 
   useEffect(() => {
     if (isOnboarding || !onClose) return;
@@ -280,6 +289,89 @@ export function ProfileModal({
             )}
           </button>
         </form>
+
+        {!isOnboarding && (
+          <div className="pt-3 border-t border-white/15">
+            <div className="rounded-2xl bg-[#052654]/90 border border-amber-300/35 p-3.5 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`w-8 h-8 rounded-xl flex items-center justify-center border shrink-0 transition-colors ${
+                      musicSettings.enabled
+                        ? 'bg-amber-400/15 border-amber-300/50 text-amber-300'
+                        : 'bg-slate-800/70 border-white/15 text-blue-200/60'
+                    }`}
+                  >
+                    {musicSettings.enabled ? (
+                      <Music className="w-4 h-4" />
+                    ) : (
+                      <VolumeX className="w-4 h-4" />
+                    )}
+                  </span>
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-sm font-semibold text-white leading-tight">
+                      Theme Music
+                    </span>
+                    <span className="text-[11px] text-blue-200/70 leading-tight">
+                      {musicSettings.enabled ? 'Plays on menus & lobbies' : 'Muted'}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={musicSettings.enabled}
+                  aria-label="Toggle theme music"
+                  data-testid="theme-music-toggle"
+                  onClick={() => themeMusic.setEnabled(!musicSettings.enabled)}
+                  className={`h-8 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer shrink-0 inline-flex items-center gap-1.5 ${
+                    musicSettings.enabled
+                      ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 border-amber-200 shadow-sm'
+                      : 'bg-[#083875] hover:bg-[#0b4ca0] text-blue-100 border-white/20'
+                  }`}
+                >
+                  {musicSettings.enabled ? (
+                    <>
+                      <Music className="w-3.5 h-3.5" />
+                      <span>On</span>
+                    </>
+                  ) : (
+                    <>
+                      <VolumeX className="w-3.5 h-3.5" />
+                      <span>Off</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div
+                className={`flex items-center gap-3 transition-opacity ${
+                  musicSettings.enabled ? 'opacity-100' : 'opacity-45'
+                }`}
+              >
+                <input
+                  id="theme-music-volume"
+                  data-testid="theme-music-volume"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  disabled={!musicSettings.enabled}
+                  value={Math.round(musicSettings.volume * 100)}
+                  onChange={(e) => themeMusic.setVolume(Number(e.target.value) / 100)}
+                  aria-label="Theme music volume"
+                  className="flex-1 h-2 rounded-lg appearance-none bg-[#0b3c7d] accent-amber-400 cursor-pointer disabled:cursor-not-allowed"
+                />
+                <span
+                  data-testid="theme-music-volume-label"
+                  className="w-10 text-right font-mono text-xs font-semibold text-amber-200 tabular-nums shrink-0"
+                >
+                  {Math.round(musicSettings.volume * 100)}%
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

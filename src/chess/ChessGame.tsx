@@ -21,6 +21,7 @@ import {
   type SquareRenderer,
 } from 'react-chessboard';
 import { soundEngine } from '../audio/soundEngine';
+import { useSuppressThemeMusic } from '../audio/themeMusic';
 import { PlayPalLogo } from '../components/PlayPalLogo';
 import type { UserProfile } from '../profile/profileStore';
 import {
@@ -2282,6 +2283,10 @@ export function ChessGame({
       },
     ];
   }, [boardTheme.bestMoveArrowColor, reviewBestArrowUci]);
+
+  const inActiveChessMatch =
+    Boolean(matchConfig) && !onlinePendingRoom && !isGameEnded && !reviewMode && !savedGame;
+  useSuppressThemeMusic(inActiveChessMatch);
 
   if (onlinePendingRoom) {
     return (

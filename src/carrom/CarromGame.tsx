@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PlayerAvatar } from '../components/PlayerAvatar';
+import { useSuppressThemeMusic } from '../audio/themeMusic';
 import { ProfileButton } from '../components/ProfileButton';
 import type { UserProfile } from '../profile/profileStore';
 import { carromAudio } from './carromAudio';
@@ -931,12 +932,16 @@ export function CarromGame({
     </div>
   ) : null;
 
-  // Online Waiting Lobby
-  if (
+  const isInOnlineWaitingLobby =
     isOnlineSession &&
     online.activeRoom &&
-    (!online.snapshot || online.snapshot.status === 'waiting')
-  ) {
+    (!online.snapshot || online.snapshot.status === 'waiting');
+  const inActiveCarromMatch =
+    !isInOnlineWaitingLobby && screen === 'playing' && turnPhase !== 'gameover';
+  useSuppressThemeMusic(inActiveCarromMatch);
+
+  // Online Waiting Lobby
+  if (isInOnlineWaitingLobby && online.activeRoom) {
     return (
       <>
         <OnlineCarromLobby

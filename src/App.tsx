@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
+import { themeMusic, useSuppressThemeMusic } from './audio/themeMusic';
 import {
   getCarromRoomCodeFromUrl,
   hasSavedCarromSeatToken,
@@ -506,6 +507,11 @@ export default function App() {
       window.history.replaceState(null, '', `/ludo${window.location.search}`);
     }
   }, [route]);
+
+  // Initialize site-wide ambient theme music (auto-unlocks on first interaction if blocked)
+  useEffect(() => {
+    themeMusic.init();
+  }, []);
 
   // Sync document.body.dataset.state for accessibility & automated state inspection
   useEffect(() => {
@@ -1753,6 +1759,12 @@ export default function App() {
     (gameState.turnNumber > 1 ||
       Object.values(gameState.stats).some((s) => s.totalRolls > 0) ||
       gameState.tokens.some((t) => t.progress >= 0));
+
+  const suppressThemeMusicForLudo =
+    isLudoRoute &&
+    (screen === 'playing' || screen === 'paused') &&
+    gameState.turnPhase !== 'finished';
+  useSuppressThemeMusic(suppressThemeMusicForLudo);
 
   // Warn before accidentally refreshing/closing an active local/AI Ludo match
   useEffect(() => {

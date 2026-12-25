@@ -1,5 +1,6 @@
 import { ArrowLeft, BarChart3, Info, Pause, Play, RotateCcw, Settings, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useSuppressThemeMusic } from '../audio/themeMusic';
 import { ProfileButton } from '../components/ProfileButton';
 import type { UserProfile } from '../profile/profileStore';
 import {
@@ -173,6 +174,7 @@ function FlappyLiveGame({
   const [ignoredScoreNotice, setIgnoredScoreNotice] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [statsOpen, setStatsOpen] = useState<boolean>(false);
+  useSuppressThemeMusic(phase === 'playing' || phase === 'paused');
   const [assetsReady, setAssetsReady] = useState<boolean>(() => Boolean(getCachedFlappyAssets()?.ready));
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({
     w: WORLD_WIDTH,

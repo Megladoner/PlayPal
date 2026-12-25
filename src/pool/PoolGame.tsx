@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useSuppressThemeMusic } from '../audio/themeMusic';
 import { ProfileButton } from '../components/ProfileButton';
 import type { UserProfile } from '../profile/profileStore';
 import { OnlinePoolLobby } from './OnlinePoolLobby';
@@ -1248,8 +1249,17 @@ export function PoolGame({
     }
   };
 
+  const isInOnlineWaitingLobby = Boolean(
+    online.activeRoom && (!online.snapshot || online.snapshot.status === 'waiting'),
+  );
+  const inActivePoolMatch =
+    !isInOnlineWaitingLobby &&
+    !(screen === 'hub' && !online.activeRoom) &&
+    gameRef.current.turnPhase !== 'gameover';
+  useSuppressThemeMusic(inActivePoolMatch);
+
   // Online Lobby View (before match starts)
-  if (online.activeRoom && (!online.snapshot || online.snapshot.status === 'waiting')) {
+  if (isInOnlineWaitingLobby && online.activeRoom) {
     return (
       <OnlinePoolLobby
         roomCode={online.activeRoom.roomCode}

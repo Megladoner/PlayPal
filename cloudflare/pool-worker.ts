@@ -45,6 +45,7 @@ export const MAX_MESSAGE_LENGTH = 8_192;
 export const MAX_CREATE_JOIN_MESSAGE_LENGTH = 64_000;
 const WS_OPEN_STATE = 1;
 const ROOM_STATE_KEY = 'poolRoomState';
+const AVATAR_KEY_PREFIX = 'poolAvatar:';
 // Hard safety floor so a coarse timer can never degenerate into a tight retry loop.
 const MIN_ALARM_DELAY_MS = POOL_MIN_ALARM_DELAY_MS;
 const MIN_AIM_PREVIEW_GAP_MS = 35;
@@ -94,6 +95,7 @@ export class PoolRoom {
   private sessions = new Map<WebSocket, SessionInfo>();
   private socketsByToken = new Map<string, WebSocket>();
   private lastAimPreviewAt = new Map<string, number>();
+  private persistedAvatars = new Map<string, string>();
   // undefined = unknown after wake, null = explicitly cleared, number = scheduled timestamp (ms)
   private lastScheduledAlarmMs: number | null | undefined = undefined;
 
@@ -110,7 +112,19 @@ export class PoolRoom {
 
       const now = Date.now();
       const normalized = this.engine.normalizePersistedState(saved);
+      // Restore per-participant custom avatars stored outside the main room state key
       for (const participant of normalized.participants) {
+        if (!participant.avatarUrl) {
+          const storedAvatar = await this.ctx.storage.get<string>(
+            `${AVATAR_KEY_PREFIX}${participant.id}`,
+          );
+          if (typeof storedAvatar === 'string' && storedAvatar.length > 0) {
+            participant.avatarUrl = storedAvatar;
+            this.persistedAvatars.set(participant.id, storedAvatar);
+          }
+        } else {
+          this.persistedAvatars.set(participant.id, participant.avatarUrl);
+        }
         if (participant.connected) {
           participant.connected = false;
           participant.disconnectedAt = participant.disconnectedAt ?? now;
@@ -131,6 +145,7 @@ export class PoolRoom {
     this.engine.state = null;
     this.lastScheduledAlarmMs = null;
     this.lastAimPreviewAt.clear();
+    this.persistedAvatars.clear();
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
   }
@@ -162,7 +177,27 @@ export class PoolRoom {
       await this.destroyRoomStorage();
       return;
     }
-    await this.ctx.storage.put(ROOM_STATE_KEY, this.engine.state);
+    // Keep custom avatar data URLs in per-participant keys so poolRoomState never exceeds
+    // Cloudflare Durable Object's 128 KiB single-value storage limit.
+    const avatarWrites: Promise<unknown>[] = [];
+    const strippedState: PersistedPoolRoomState = {
+      ...this.engine.state,
+      participants: this.engine.state.participants.map((p) => {
+        if (p.avatarUrl) {
+          if (this.persistedAvatars.get(p.id) !== p.avatarUrl) {
+            this.persistedAvatars.set(p.id, p.avatarUrl);
+            avatarWrites.push(this.ctx.storage.put(`${AVATAR_KEY_PREFIX}${p.id}`, p.avatarUrl));
+          }
+          const { avatarUrl: _omit, ...rest } = p;
+          return rest;
+        }
+        return p;
+      }),
+    };
+    await Promise.all([
+      this.ctx.storage.put(ROOM_STATE_KEY, strippedState),
+      ...avatarWrites,
+    ]);
     await this.schedule(now);
   }
 
@@ -318,13 +353,31 @@ export class PoolRoom {
     (server as unknown as { accept(): void }).accept();
 
     server.addEventListener('message', (event: MessageEvent) => {
-      void this.handleMessage(server, roomCode, event.data);
+      void this.handleMessage(server, roomCode, event.data).catch((err) => {
+        console.error('[PoolRoom] uncaught handleMessage error', roomCode, err);
+        this.sendJson(server, {
+          type: 'error',
+          code: 'server_error',
+          message: 'Server error while processing request.',
+        });
+      });
     });
-    server.addEventListener('close', () => {
-      void this.handleDisconnect(server);
+    server.addEventListener('close', (event: CloseEvent) => {
+      if (event && typeof event.code === 'number' && event.code !== 1000 && event.code !== 1001) {
+        console.warn('[PoolRoom] socket closed abnormally', roomCode, {
+          code: event.code,
+          reason: event.reason ?? '',
+        });
+      }
+      void this.handleDisconnect(server).catch((err) => {
+        console.error('[PoolRoom] handleDisconnect error', roomCode, err);
+      });
     });
-    server.addEventListener('error', () => {
-      void this.handleDisconnect(server);
+    server.addEventListener('error', (event: Event) => {
+      console.warn('[PoolRoom] socket error', roomCode, event?.type ?? 'error');
+      void this.handleDisconnect(server).catch((err) => {
+        console.error('[PoolRoom] handleDisconnect error on socket error', roomCode, err);
+      });
     });
 
     return new Response(null, {
@@ -545,19 +598,29 @@ export class PoolRoom {
       case 'chat':
         res = this.engine.handleChatByToken(session.token, { text: parsed.text });
         break;
-      case 'leave':
+      case 'leave': {
+        const leavingParticipant = this.engine.findParticipantByToken(session.token);
         res = this.engine.handleLeaveByToken(session.token);
         this.sessions.delete(ws);
         if (this.socketsByToken.get(session.token) === ws) {
           this.socketsByToken.delete(session.token);
         }
         this.lastAimPreviewAt.delete(session.token);
+        if (leavingParticipant && !res.deleteStorage) {
+          this.persistedAvatars.delete(leavingParticipant.id);
+          try {
+            await this.ctx.storage.delete(`${AVATAR_KEY_PREFIX}${leavingParticipant.id}`);
+          } catch {
+            // Best-effort cleanup
+          }
+        }
         try {
           ws.close(1000, 'Left room');
         } catch {
           // ignore
         }
         break;
+      }
       default:
         this.sendJson(ws, { type: 'error', code: 'unknown_type', message: 'Unknown action.' });
         return;

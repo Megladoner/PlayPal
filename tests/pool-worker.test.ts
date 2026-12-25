@@ -223,3 +223,145 @@ test('PoolRoom worker: wake backfills rematchReadyIds and enforces non-host reje
   await room2.alarm();
   assert.equal(stats.puts, putsBefore);
 });
+
+test('PoolRoom worker: large custom avatars stay outside poolRoomState key and restore on wake', async () => {
+  const { ctx, data } = createFakeStorage();
+  const room1 = new PoolRoom(ctx, dummyEnv);
+  await Promise.resolve();
+
+  const makeAvatar = (tag: string) => `data:image/jpeg;base64,${tag.repeat(20_000)}`; // ~40 KB each
+
+  const connectAndSend = async (msg: Record<string, unknown>) => {
+    const ws = createFakeSocket();
+    const restore = installWebSocketPair(ws);
+    await room1.fetch(new Request('https://example.com/ws?room=AVTR1', { headers: { Upgrade: 'websocket' } }));
+    restore();
+    ws.emit('message', { data: JSON.stringify(msg) });
+    await new Promise((r) => setTimeout(r, 15));
+    return ws;
+  };
+
+  await connectAndSend({
+    type: 'create',
+    name: 'Host',
+    matchMode: '2v2',
+    avatarUrl: makeAvatar('aa'),
+    token: tok(10),
+  });
+  await connectAndSend({
+    type: 'join',
+    name: 'P2',
+    avatarUrl: makeAvatar('bb'),
+    token: tok(11),
+  });
+  await connectAndSend({
+    type: 'join',
+    name: 'P3',
+    avatarUrl: makeAvatar('cc'),
+    token: tok(12),
+  });
+  const wsP4 = await connectAndSend({
+    type: 'join',
+    name: 'P4',
+    avatarUrl: makeAvatar('dd'),
+    token: tok(13),
+  });
+  assert.equal(wsP4.sent.some((m) => m.type === 'state'), true);
+
+  // Main poolRoomState key stays well under Cloudflare DO 128 KiB value limit
+  const storedState = data.get('poolRoomState') as PersistedPoolRoomState;
+  const serializedSize = JSON.stringify(storedState).length;
+  assert.ok(serializedSize < 30_000, `expected poolRoomState < 30KB, got ${serializedSize}`);
+  assert.equal(storedState.participants.every((p) => p.avatarUrl === undefined), true);
+
+  // Wake a fresh DO instance and verify avatars are restored in snapshots
+  const room2 = new PoolRoom(ctx, dummyEnv);
+  await new Promise((r) => setTimeout(r, 15));
+  const wsRejoin = createFakeSocket();
+  const restoreRejoin = installWebSocketPair(wsRejoin);
+  await room2.fetch(new Request('https://example.com/ws?room=AVTR1', { headers: { Upgrade: 'websocket' } }));
+  restoreRejoin();
+  wsRejoin.emit('message', {
+    data: JSON.stringify({ type: 'join', name: 'Host', token: tok(10) }),
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  const lastState = [...wsRejoin.sent].reverse().find((m) => m.type === 'state') as
+    | { state?: { participants?: Array<{ name: string; avatarUrl?: string }> } }
+    | undefined;
+  assert.ok(lastState?.state?.participants?.length === 4);
+  assert.equal(
+    lastState?.state?.participants?.every((p) => Boolean(p.avatarUrl?.startsWith('data:image/jpeg;base64,'))),
+    true,
+  );
+});
+
+test('PoolRoom worker: spectator reconnect resumes existing slot when cap is full and receives aim_preview', async () => {
+  const { ctx } = createFakeStorage();
+  const room = new PoolRoom(ctx, dummyEnv);
+  await Promise.resolve();
+
+  const openSock = async () => {
+    const ws = createFakeSocket();
+    const restore = installWebSocketPair(ws);
+    await room.fetch(new Request('https://example.com/ws?room=SPEC1', { headers: { Upgrade: 'websocket' } }));
+    restore();
+    return ws;
+  };
+
+  const wsP1 = await openSock();
+  wsP1.emit('message', { data: JSON.stringify({ type: 'create', name: 'P1', matchMode: '1v1', token: tok(20) }) });
+  await new Promise((r) => setTimeout(r, 10));
+
+  const wsP2 = await openSock();
+  wsP2.emit('message', { data: JSON.stringify({ type: 'join', name: 'P2', token: tok(21) }) });
+  await new Promise((r) => setTimeout(r, 10));
+
+  wsP1.emit('message', { data: JSON.stringify({ type: 'start_game' }) });
+  await new Promise((r) => setTimeout(r, 10));
+
+  // Fill all 5 spectator slots
+  const specSockets: FakeSocket[] = [];
+  for (let i = 0; i < 5; i += 1) {
+    const ws = await openSock();
+    ws.emit('message', { data: JSON.stringify({ type: 'join', name: `Spec${i}`, token: tok(30 + i) }) });
+    await new Promise((r) => setTimeout(r, 10));
+    specSockets.push(ws);
+  }
+
+  // Spectator 0 disconnects and reconnects with same token while cap (5/5) is full
+  specSockets[0].emit('close');
+  await new Promise((r) => setTimeout(r, 10));
+
+  const wsSpecReconnect = await openSock();
+  wsSpecReconnect.emit('message', {
+    data: JSON.stringify({ type: 'join', name: 'Spec0', token: tok(30) }),
+  });
+  await new Promise((r) => setTimeout(r, 15));
+
+  const rejoinedState = [...wsSpecReconnect.sent].reverse().find((m) => m.type === 'state') as
+    | { state?: { yourRole?: string; status?: string } }
+    | undefined;
+  assert.equal(rejoinedState?.state?.yourRole, 'spectator');
+  assert.equal(rejoinedState?.state?.status, 'playing');
+
+  // Shooter sends live aim_preview -> reconnected spectator receives it without error
+  wsP1.emit('message', {
+    data: JSON.stringify({ type: 'aim_preview', angle: 0.42, power: 0.5 }),
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(
+    wsSpecReconnect.sent.some((m) => m.type === 'aim_preview'),
+    true,
+  );
+  assert.equal(wsSpecReconnect.closed, false);
+
+  // Brand-new 6th spectator is rejected with room_full
+  const wsExtra = await openSock();
+  wsExtra.emit('message', { data: JSON.stringify({ type: 'join', name: 'Extra', token: tok(99) }) });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(
+    wsExtra.sent.some((m) => m.type === 'error' && m.code === 'room_full'),
+    true,
+  );
+});
+

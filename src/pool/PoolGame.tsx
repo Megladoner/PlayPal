@@ -849,9 +849,16 @@ export function PoolGame({
       const snap = onlineSnapshotRef.current;
       if (!snap || snap.status !== 'playing' || onlineShotInFlightRef.current) return;
       if (preview.shooterId === snap.yourId) return;
+      if (!Number.isFinite(preview.angle)) return;
       setAimAngle(preview.angle);
-      setRemotePower(preview.power);
-      if (preview.ballInHand) {
+      setRemotePower(
+        preview.power !== null && Number.isFinite(preview.power) ? preview.power : null,
+      );
+      if (
+        preview.ballInHand &&
+        Number.isFinite(preview.cueX) &&
+        Number.isFinite(preview.cueY)
+      ) {
         const cue = getBallById(gameRef.current.balls, CUE_BALL_ID);
         if (cue) {
           cue.x = preview.cueX;
@@ -1630,8 +1637,8 @@ export function PoolGame({
         />
       </section>
 
-      {/* Reconnecting Banner (online) */}
-      {isOnline && online.connectionStatus === 'reconnecting' && (
+      {/* Reconnecting Banner (online, delayed ~1.5s to prevent brief flicker) */}
+      {isOnline && online.showReconnectingBanner && (
         <div
           role="status"
           className="w-full max-w-[980px] px-3 py-1 rounded-full bg-amber-500/20 border border-amber-300/60 text-[11px] font-semibold text-amber-100 inline-flex items-center justify-center gap-1.5 shrink-0"
@@ -1695,10 +1702,11 @@ export function PoolGame({
             (isAiTurn || (isOnline && !isMyOnlineTurn)) && g.turnPhase === 'aiming'
           }
           externalStrike={externalStrike}
+          hidePowerBar={isOnlineSpectator}
           statusHint={
             isAiTurn
               ? aiStatus ?? 'AI turn…'
-              : isOnline && !isMyOnlineTurn
+              : isOnline && !isMyOnlineTurn && g.turnPhase === 'aiming'
                 ? `${activeShooter?.name ?? 'Opponent'} is aiming…`
                 : undefined
           }

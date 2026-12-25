@@ -70,6 +70,7 @@ interface PoolBoardProps {
   showGuideWhenDisabled?: boolean;
   externalStrike?: { id: number; angle: number; power: number } | null;
   statusHint?: string;
+  hidePowerBar?: boolean;
   onAimChange: (angle: number) => void;
   onPlaceCueBall: (x: number, y: number) => void;
   onShoot: (angle: number, power: number) => void;
@@ -669,6 +670,7 @@ export function PoolBoard({
   showGuideWhenDisabled = false,
   externalStrike = null,
   statusHint,
+  hidePowerBar = false,
   onAimChange,
   onPlaceCueBall,
   onShoot,
@@ -1199,97 +1201,113 @@ export function PoolBoard({
         />
       </div>
 
-      {/* Dedicated Power Pull Bar (aim on table, drag here to shoot!) */}
-      <div
-        className="w-full shrink-0 flex items-center gap-2.5 px-1"
-        style={{ maxWidth: `${Math.max(260, Math.min(layout.w, 640))}px` }}
-      >
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-100/90 shrink-0">
-          {ballInHand !== 'none' && canShootNow ? (
-            <Hand className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
-          ) : (
-            <Crosshair className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
-          )}
-          <span className="tabular-nums w-8">
-            {isPullingPower ? `${powerPct}%` : 'Power'}
-          </span>
-        </div>
-
+      {/* Bottom Power Pull Bar (or clean status bar for spectators) */}
+      {hidePowerBar ? (
         <div
-          ref={powerTrackRef}
-          role="slider"
-          aria-label="Pull to set shot power and release to shoot"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={powerPct}
-          aria-disabled={!canShootNow}
-          data-testid="pool-power-slider"
-          onPointerDown={handlePowerPointerDown}
-          onPointerMove={handlePowerPointerMove}
-          onPointerUp={handlePowerPointerEnd}
-          onPointerCancel={handlePowerPointerEnd}
-          className={`relative flex-1 h-11 rounded-2xl border-2 touch-none select-none flex items-center px-1.5 overflow-hidden transition-opacity ${
-            canShootNow
-              ? 'bg-[#041d42]/95 border-amber-300/65 shadow-[inset_0_2px_10px_rgba(0,0,0,0.65)] cursor-ew-resize'
-              : 'bg-[#041d42]/60 border-white/15 opacity-55 cursor-not-allowed'
-          }`}
+          data-testid="pool-spectator-status-bar"
+          className="w-full shrink-0 flex items-center justify-center px-1"
+          style={{ maxWidth: `${Math.max(260, Math.min(layout.w, 640))}px` }}
         >
-          {/* Minimum cancel threshold marker */}
-          <div
-            className="absolute top-1.5 bottom-1.5 w-px bg-white/30 pointer-events-none"
-            style={{ left: `${MIN_SHOT_POWER * 100}%` }}
-            aria-hidden="true"
-          />
-
-          {/* Fill bar */}
-          <div
-            className={`absolute inset-y-1 left-1 rounded-xl bg-gradient-to-r ${powerBarTone} pointer-events-none`}
-            style={{
-              width: pullPower > 0 ? `calc(${Math.max(4, powerPct)}% - 4px)` : '0%',
-              opacity: pullPower > 0 ? 0.92 : 0,
-            }}
-          />
-
-          {/* Cue-tip draggable handle */}
-          <div
-            className={`relative z-10 w-9 h-8 rounded-xl border-2 flex items-center justify-center shadow-lg pointer-events-none transition-transform ${
-              isPullingPower
-                ? 'bg-amber-300 border-white scale-105'
-                : 'bg-gradient-to-b from-amber-200 to-amber-400 border-amber-100'
-            }`}
-            style={{
-              position: 'absolute',
-              left: `calc(6px + ${pullPower} * (100% - 48px))`,
-            }}
-          >
-            <span className="flex items-center gap-0.5">
-              <span className="w-0.5 h-3.5 rounded-full bg-slate-900/70" />
-              <span className="w-0.5 h-3.5 rounded-full bg-slate-900/70" />
-              <span className="w-0.5 h-3.5 rounded-full bg-slate-900/70" />
+          <div className="w-full h-11 rounded-2xl bg-[#041d42]/75 border border-white/15 flex items-center justify-center px-4 text-xs font-semibold text-blue-100/85">
+            {statusHint
+              ? statusHint
+              : turnPhase === 'moving'
+                ? 'Balls in motion…'
+                : 'Match over'}
+          </div>
+        </div>
+      ) : (
+        <div
+          className="w-full shrink-0 flex items-center gap-2.5 px-1"
+          style={{ maxWidth: `${Math.max(260, Math.min(layout.w, 640))}px` }}
+        >
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-100/90 shrink-0">
+            {ballInHand !== 'none' && canShootNow ? (
+              <Hand className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
+            ) : (
+              <Crosshair className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+            )}
+            <span className="tabular-nums w-8">
+              {isPullingPower ? `${powerPct}%` : 'Power'}
             </span>
           </div>
 
-          {/* Center hint label */}
-          <span
-            className={`w-full text-center text-[11px] font-semibold pointer-events-none transition-opacity ${
-              isPullingPower ? 'opacity-0' : 'text-blue-100/75 opacity-100'
+          <div
+            ref={powerTrackRef}
+            role="slider"
+            aria-label="Pull to set shot power and release to shoot"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={powerPct}
+            aria-disabled={!canShootNow}
+            data-testid="pool-power-slider"
+            onPointerDown={handlePowerPointerDown}
+            onPointerMove={handlePowerPointerMove}
+            onPointerUp={handlePowerPointerEnd}
+            onPointerCancel={handlePowerPointerEnd}
+            className={`relative flex-1 h-11 rounded-2xl border-2 touch-none select-none flex items-center px-1.5 overflow-hidden transition-opacity ${
+              canShootNow
+                ? 'bg-[#041d42]/95 border-amber-300/65 shadow-[inset_0_2px_10px_rgba(0,0,0,0.65)] cursor-ew-resize'
+                : 'bg-[#041d42]/60 border-white/15 opacity-55 cursor-not-allowed'
             }`}
           >
-            {canShootNow
-              ? 'Pull & release to shoot'
-              : statusHint
-                ? statusHint
-                : turnPhase === 'moving'
-                  ? 'Balls in motion…'
-                  : 'Match over'}
-          </span>
-          {isPullingPower && pullPower < MIN_SHOT_POWER && (
-            <span className="absolute right-3 text-[10px] font-bold text-rose-200 pointer-events-none">
-              Release to cancel
+            {/* Minimum cancel threshold marker */}
+            <div
+              className="absolute top-1.5 bottom-1.5 w-px bg-white/30 pointer-events-none"
+              style={{ left: `${MIN_SHOT_POWER * 100}%` }}
+              aria-hidden="true"
+            />
+
+            {/* Fill bar */}
+            <div
+              className={`absolute inset-y-1 left-1 rounded-xl bg-gradient-to-r ${powerBarTone} pointer-events-none`}
+              style={{
+                width: pullPower > 0 ? `calc(${Math.max(4, powerPct)}% - 4px)` : '0%',
+                opacity: pullPower > 0 ? 0.92 : 0,
+              }}
+            />
+
+            {/* Cue-tip draggable handle */}
+            <div
+              className={`relative z-10 w-9 h-8 rounded-xl border-2 flex items-center justify-center shadow-lg pointer-events-none transition-transform ${
+                isPullingPower
+                  ? 'bg-amber-300 border-white scale-105'
+                  : 'bg-gradient-to-b from-amber-200 to-amber-400 border-amber-100'
+              }`}
+              style={{
+                position: 'absolute',
+                left: `calc(6px + ${pullPower} * (100% - 48px))`,
+              }}
+            >
+              <span className="flex items-center gap-0.5">
+                <span className="w-0.5 h-3.5 rounded-full bg-slate-900/70" />
+                <span className="w-0.5 h-3.5 rounded-full bg-slate-900/70" />
+                <span className="w-0.5 h-3.5 rounded-full bg-slate-900/70" />
+              </span>
+            </div>
+
+            {/* Center hint label */}
+            <span
+              className={`w-full text-center text-[11px] font-semibold pointer-events-none transition-opacity ${
+                isPullingPower ? 'opacity-0' : 'text-blue-100/75 opacity-100'
+              }`}
+            >
+              {canShootNow
+                ? 'Pull & release to shoot'
+                : statusHint
+                  ? statusHint
+                  : turnPhase === 'moving'
+                    ? 'Balls in motion…'
+                    : 'Match over'}
             </span>
-          )}
+            {isPullingPower && pullPower < MIN_SHOT_POWER && (
+              <span className="absolute right-3 text-[10px] font-bold text-rose-200 pointer-events-none">
+                Release to cancel
+              </span>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

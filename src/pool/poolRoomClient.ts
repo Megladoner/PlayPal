@@ -134,6 +134,7 @@ export class PoolRoomClient {
   private reconnectTimer: number | null = null;
   private reconnectAttempts = 0;
   private hasEverConnected = false;
+  private awaitingInitialSnapshot = false;
   private manualClose = false;
   private roomClosed = false;
   private useLocalFallback = false;
@@ -173,10 +174,22 @@ export class PoolRoomClient {
 
   private openSocket(): void {
     if (this.manualClose || this.roomClosed) return;
+    if (
+      this.ws &&
+      (this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.OPEN)
+    ) {
+      return;
+    }
     const wsBase = getPoolWsBaseUrl();
     if (!wsBase) return;
 
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+
     const url = `${wsBase}/ws?room=${encodeURIComponent(this.config.roomCode)}`;
+    this.awaitingInitialSnapshot = true;
     this.callbacks.onStatusChange(this.hasEverConnected ? 'reconnecting' : 'connecting');
 
     let ws: WebSocket;
@@ -195,11 +208,10 @@ export class PoolRoomClient {
 
     ws.addEventListener('open', () => {
       if (this.ws !== ws || this.manualClose) return;
-      this.reconnectAttempts = 0;
       const shouldJoin = this.hasEverConnected || this.config.mode === 'join';
-      this.hasEverConnected = true;
-      this.callbacks.onStatusChange('connected');
 
+      // Keep status in connecting/reconnecting until a real snapshot arrives so a
+      // rapid drop-after-open loop cannot flash "connected" on and off.
       if (shouldJoin) {
         this.rawSend({
           type: 'join',
@@ -241,9 +253,10 @@ export class PoolRoomClient {
       this.handleServerMessage(parsed);
     });
 
-    ws.addEventListener('close', () => {
+    ws.addEventListener('close', (event) => {
       if (this.ws !== ws) return;
       this.ws = null;
+      this.awaitingInitialSnapshot = false;
       if (this.pingTimer !== null) {
         window.clearInterval(this.pingTimer);
         this.pingTimer = null;
@@ -252,11 +265,54 @@ export class PoolRoomClient {
         this.callbacks.onStatusChange('closed');
         return;
       }
+
+      const code = event?.code ?? 1006;
+      const reason = typeof event?.reason === 'string' ? event.reason : '';
+      if (code !== 1000 || reason) {
+        console.warn('[PoolWS] closed', {
+          roomCode: this.config.roomCode,
+          code,
+          reason,
+          attempt: this.reconnectAttempts,
+        });
+      }
+
+      // Never reconnect in a ping-pong loop when replaced by another tab/session
+      // or explicitly rejected by policy.
+      if (reason === 'Replaced by reconnect') {
+        this.roomClosed = true;
+        this.clearTimers();
+        this.callbacks.onStatusChange('closed');
+        this.callbacks.onError(
+          'replaced',
+          'This room was opened in another tab or window.',
+          false,
+        );
+        return;
+      }
+      if (reason === 'Left room' || code === 1008) {
+        this.roomClosed = true;
+        this.clearTimers();
+        this.callbacks.onStatusChange('closed');
+        if (code === 1008) {
+          this.callbacks.onError(
+            reason || 'room_closed',
+            formatPoolOnlineError(reason || 'room_closed'),
+            true,
+          );
+        }
+        return;
+      }
+
       this.scheduleReconnect();
     });
 
-    ws.addEventListener('error', () => {
-      // Handled by the close event
+    ws.addEventListener('error', (event) => {
+      if (this.ws !== ws || this.manualClose) return;
+      console.warn('[PoolWS] socket error', {
+        roomCode: this.config.roomCode,
+        type: event?.type ?? 'error',
+      });
     });
   }
 
@@ -274,7 +330,9 @@ export class PoolRoomClient {
     }
 
     this.reconnectAttempts += 1;
-    const delayMs = Math.min(8000, 600 * 1.6 ** (this.reconnectAttempts - 1));
+    const expDelay = Math.min(15_000, 1000 * 1.75 ** (this.reconnectAttempts - 1));
+    const jitter = 0.75 + Math.random() * 0.5;
+    const delayMs = Math.max(800, Math.min(15_000, Math.round(expDelay * jitter)));
     this.callbacks.onStatusChange('reconnecting');
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
@@ -282,16 +340,27 @@ export class PoolRoomClient {
     }, delayMs);
   }
 
+  private confirmSnapshotConnected(): void {
+    this.reconnectAttempts = 0;
+    if (!this.hasEverConnected || this.awaitingInitialSnapshot) {
+      this.hasEverConnected = true;
+      this.awaitingInitialSnapshot = false;
+      this.callbacks.onStatusChange('connected');
+    }
+  }
+
   private handleServerMessage(msg: Record<string, unknown>): void {
     const type = String(msg.type ?? '');
     if (type === 'pong') return;
 
     if (type === 'state' && msg.state) {
+      this.confirmSnapshotConnected();
       this.callbacks.onState(normalizeSnapshot(msg.state as PoolOnlineRoomSnapshot));
       return;
     }
 
     if (type === 'shot' && msg.shot && msg.state) {
+      this.confirmSnapshotConnected();
       const shot = msg.shot as PoolOnlineShotEvent;
       const snapshot = normalizeSnapshot(msg.state as PoolOnlineRoomSnapshot);
       if (this.callbacks.onShot) {

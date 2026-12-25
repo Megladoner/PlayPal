@@ -33,6 +33,7 @@ interface UseOnlinePoolRoomOptions {
 }
 
 const AIM_PREVIEW_THROTTLE_MS = 45;
+const RECONNECT_BANNER_DELAY_MS = 1500;
 
 export function useOnlinePoolRoom({
   profile,
@@ -45,6 +46,7 @@ export function useOnlinePoolRoom({
   const [activeRoom, setActiveRoom] = useState<ActiveOnlinePoolRoomConfig | null>(null);
   const [snapshot, setSnapshot] = useState<PoolOnlineRoomSnapshot | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<PoolConnectionStatus>('closed');
+  const [showReconnectingBanner, setShowReconnectingBanner] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [fatalNotice, setFatalNotice] = useState<string | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
@@ -57,14 +59,17 @@ export function useOnlinePoolRoom({
   const lastChatCountRef = useRef(0);
   const noticeTimerRef = useRef<number | null>(null);
   const fatalTimerRef = useRef<number | null>(null);
+  const reconnectBannerTimerRef = useRef<number | null>(null);
   const fatalHandledRef = useRef(false);
   const lastPreviewSentRef = useRef(0);
 
+  const profileRef = useRef(profile);
   const delegateFatalRef = useRef(delegateFatalRedirect);
   const onShotEventRef = useRef(onShotEvent);
   const onAimPreviewRef = useRef(onAimPreview);
   const onSnapshotSyncRef = useRef(onSnapshotSync);
   const onFatalExitRef = useRef(onFatalExit);
+  profileRef.current = profile;
   delegateFatalRef.current = delegateFatalRedirect;
   onShotEventRef.current = onShotEvent;
   onAimPreviewRef.current = onAimPreview;
@@ -87,6 +92,13 @@ export function useOnlinePoolRoom({
     if (fatalTimerRef.current !== null) {
       window.clearTimeout(fatalTimerRef.current);
       fatalTimerRef.current = null;
+    }
+  }, []);
+
+  const clearReconnectBannerTimer = useCallback(() => {
+    if (reconnectBannerTimerRef.current !== null) {
+      window.clearTimeout(reconnectBannerTimerRef.current);
+      reconnectBannerTimerRef.current = null;
     }
   }, []);
 
@@ -153,6 +165,7 @@ export function useOnlinePoolRoom({
     fatalHandledRef.current = false;
     clearNoticeTimer();
     clearFatalTimer();
+    clearReconnectBannerTimer();
     clearLastOnlinePoolRoom();
     if (clientRef.current) {
       clientRef.current.leave();
@@ -161,6 +174,7 @@ export function useOnlinePoolRoom({
     setActiveRoom(null);
     setSnapshot(null);
     setConnectionStatus('closed');
+    setShowReconnectingBanner(false);
     setErrorMessage(null);
     setFatalNotice(null);
     setMessages([]);
@@ -170,17 +184,18 @@ export function useOnlinePoolRoom({
     if (typeof window !== 'undefined' && window.location.search.includes('room=')) {
       window.history.replaceState(null, '', '/pool');
     }
-  }, [clearFatalTimer, clearNoticeTimer]);
+  }, [clearFatalTimer, clearNoticeTimer, clearReconnectBannerTimer]);
 
   useEffect(() => {
     if (!activeRoom) return;
 
     const cleanCode = activeRoom.roomCode;
     const token = getOrCreatePoolSeatToken(cleanCode);
+    const currentProfile = profileRef.current;
     const avatarUrl =
-      profile?.avatarType === 'custom' &&
-      profile.customImageDataUrl?.startsWith(POOL_AVATAR_URL_PREFIX)
-        ? profile.customImageDataUrl
+      currentProfile?.avatarType === 'custom' &&
+      currentProfile.customImageDataUrl?.startsWith(POOL_AVATAR_URL_PREFIX)
+        ? currentProfile.customImageDataUrl
         : undefined;
 
     if (typeof window !== 'undefined') {
@@ -194,9 +209,9 @@ export function useOnlinePoolRoom({
         roomCode: cleanCode,
         name:
           activeRoom.playerName.trim().slice(0, 18) ||
-          profile?.name.trim().slice(0, 18) ||
+          currentProfile?.name.trim().slice(0, 18) ||
           'Player',
-        avatarId: profile?.avatarId,
+        avatarId: currentProfile?.avatarId,
         avatarUrl,
         token,
         matchMode: activeRoom.matchMode,
@@ -204,8 +219,21 @@ export function useOnlinePoolRoom({
       {
         onStatusChange: (status) => {
           setConnectionStatus(status);
+          if (status === 'reconnecting') {
+            if (reconnectBannerTimerRef.current === null) {
+              reconnectBannerTimerRef.current = window.setTimeout(() => {
+                reconnectBannerTimerRef.current = null;
+                setShowReconnectingBanner(true);
+              }, RECONNECT_BANNER_DELAY_MS);
+            }
+          } else if (status !== 'connected') {
+            clearReconnectBannerTimer();
+            setShowReconnectingBanner(false);
+          }
         },
         onState: (nextSnap) => {
+          clearReconnectBannerTimer();
+          setShowReconnectingBanner(false);
           setSnapshot(nextSnap);
           setMessages(nextSnap.chat);
           if (nextSnap.chat.length > lastChatCountRef.current) {
@@ -218,6 +246,8 @@ export function useOnlinePoolRoom({
           onSnapshotSyncRef.current(nextSnap);
         },
         onShot: (shot, nextSnap) => {
+          clearReconnectBannerTimer();
+          setShowReconnectingBanner(false);
           setSnapshot(nextSnap);
           setErrorMessage(null);
           onShotEventRef.current(shot, nextSnap);
@@ -256,19 +286,22 @@ export function useOnlinePoolRoom({
     client.connect();
 
     return () => {
+      clearReconnectBannerTimer();
+      setShowReconnectingBanner(false);
       client.disconnect();
       if (clientRef.current === client) {
         clientRef.current = null;
       }
     };
-  }, [activeRoom, profile, showNotice, triggerFatalRedirect]);
+  }, [activeRoom, clearReconnectBannerTimer, showNotice, triggerFatalRedirect]);
 
   useEffect(() => {
     return () => {
       clearNoticeTimer();
       clearFatalTimer();
+      clearReconnectBannerTimer();
     };
-  }, [clearFatalTimer, clearNoticeTimer]);
+  }, [clearFatalTimer, clearNoticeTimer, clearReconnectBannerTimer]);
 
   const sendSetMode = useCallback(
     (mode: PoolMatchMode) => clientRef.current?.sendSetMode(mode) ?? false,
@@ -311,6 +344,7 @@ export function useOnlinePoolRoom({
       activeRoom,
       snapshot,
       connectionStatus,
+      showReconnectingBanner,
       errorMessage,
       fatalNotice,
       chatOpen,
@@ -349,6 +383,7 @@ export function useOnlinePoolRoom({
       sendSetMode,
       sendShoot,
       sendStartGame,
+      showReconnectingBanner,
       snapshot,
       unreadChat,
     ],

@@ -232,21 +232,6 @@ function GameCardArt({ gameId }: { gameId: string }) {
     );
   }
 
-  if (gameId === 'pool') {
-    return (
-      <div
-        className="w-16 h-16 sm:w-24 sm:h-24 rounded-2xl sm:rounded-3xl bg-[#052654] border-2 border-amber-300/60 flex items-center justify-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_8px_20px_rgba(0,0,0,0.3)] transition-transform duration-200 group-hover:scale-105"
-        aria-hidden="true"
-      >
-        <div className="w-11 h-11 sm:w-16 sm:h-16 rounded-full bg-[radial-gradient(circle_at_35%_28%,#6b6b6b,#161616_45%,#000)] flex items-center justify-center shadow-lg">
-          <span className="w-5 h-5 sm:w-7 sm:h-7 rounded-full bg-[#f6f1e3] text-slate-900 text-xs sm:text-base font-bold flex items-center justify-center">
-            8
-          </span>
-        </div>
-      </div>
-    );
-  }
-
   return null;
 }
 
@@ -254,7 +239,7 @@ export function LandingPage({ profile, onOpenProfile, onOpenGame }: LandingPageP
   const activeGames: ArcadeGameTile[] = ARCADE_GAMES.filter((g) => g.status === 'live');
   const isSingle = activeGames.length === 1;
   const isDouble = activeGames.length === 2;
-  const isQuad = activeGames.length >= 4;
+  const isQuad = activeGames.length === 4;
 
   return (
     <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center px-3.5 py-4 sm:px-6 sm:py-6">

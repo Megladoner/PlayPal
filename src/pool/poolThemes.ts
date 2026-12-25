@@ -34,7 +34,7 @@ export interface PoolThemeDefinition {
 export const POOL_THEMES: ReadonlyArray<PoolThemeDefinition> = [
   {
     id: 'classic-green',
-    label: 'Classic Green',
+    label: 'Forest',
     subtitle: 'Mahogany & Brass',
     feltCenter: '#138255',
     feltMid: '#0d6340',
@@ -62,7 +62,7 @@ export const POOL_THEMES: ReadonlyArray<PoolThemeDefinition> = [
   },
   {
     id: 'tournament-blue',
-    label: 'Tournament Blue',
+    label: 'Royal',
     subtitle: 'Walnut & Steel',
     feltCenter: '#1f88cc',
     feltMid: '#156299',
@@ -90,7 +90,7 @@ export const POOL_THEMES: ReadonlyArray<PoolThemeDefinition> = [
   },
   {
     id: 'burgundy-lounge',
-    label: 'Burgundy Lounge',
+    label: 'Classic',
     subtitle: 'Espresso & Gold',
     feltCenter: '#8d243c',
     feltMid: '#68172b',

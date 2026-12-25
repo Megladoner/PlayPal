@@ -58,18 +58,16 @@ export function PoolThemePicker({
               aria-checked={selected}
               data-testid={`pool-theme-option-${theme.id}`}
               onClick={() => onChange(theme.id)}
-              className={`relative z-10 min-w-0 rounded-lg font-semibold flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+              className={`relative z-10 min-w-0 w-full rounded-lg font-semibold flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
                 compact
-                  ? 'flex-col gap-1 min-h-[52px] px-1.5 py-1.5 text-[11px] leading-tight'
-                  : 'h-10 gap-1.5 px-1.5 text-xs sm:text-sm whitespace-nowrap'
+                  ? 'flex-col gap-1 min-h-[52px] px-1 py-1.5 text-[11px] leading-tight'
+                  : 'h-10 gap-1.5 px-1 sm:px-2 text-xs sm:text-sm whitespace-nowrap'
               } ${
                 selected ? 'text-slate-950' : 'text-blue-100 hover:bg-white/10'
               }`}
             >
               <PoolThemeSwatch theme={theme} size={compact ? 'sm' : 'xs'} />
-              <span className="truncate max-w-full">
-                {compact ? theme.label.split(' ')[1] || theme.label : theme.label}
-              </span>
+              <span className="leading-none">{theme.label}</span>
             </button>
           );
         })}

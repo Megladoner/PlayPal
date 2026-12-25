@@ -1,14 +1,14 @@
 import {
   ArrowLeft,
-  HelpCircle,
-  Palette,
+  BookOpen,
   RotateCcw,
+  Settings,
   Trophy,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ProfileButton } from '../components/ProfileButton';
 import type { UserProfile } from '../profile/profileStore';
 import { poolAudio } from './poolAudio';
@@ -50,46 +50,124 @@ interface PoolGameProps {
   onOpenProfile?: () => void;
 }
 
-function MiniBallSlot({
+function MiniPoolBall({
   ballId,
   pocketed,
   highlight = false,
+  sizeClass = 'w-[19px] h-[19px] min-[390px]:w-5 min-[390px]:h-5 sm:w-[22px] sm:h-[22px]',
 }: {
   ballId: number;
   pocketed: boolean;
   highlight?: boolean;
+  sizeClass?: string;
 }) {
+  const rawId = useId();
+  const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, '');
   const color = POOL_BALL_COLORS[ballId] ?? '#64748b';
   const isStripe = ballId >= 9 && ballId <= 15;
   const isEight = ballId === EIGHT_BALL_ID;
+  const isTwoDigit = ballId >= 10;
+
+  if (pocketed) {
+    return (
+      <span
+        title={`Ball ${ballId} (pocketed)`}
+        aria-label={`Ball ${ballId} pocketed`}
+        className={`${sizeClass} relative inline-flex items-center justify-center rounded-full shrink-0 bg-[#03152e]/85 border border-dashed border-white/20 shadow-[inset_0_1px_3px_rgba(0,0,0,0.65)]`}
+      >
+        <span
+          className="text-[8px] font-bold text-white/20 leading-none select-none tabular-nums"
+          aria-hidden="true"
+        >
+          {ballId}
+        </span>
+      </span>
+    );
+  }
 
   return (
     <span
-      title={`Ball ${ballId}${pocketed ? ' (pocketed)' : ''}`}
-      className={`relative w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full flex items-center justify-center border shrink-0 transition-all overflow-hidden ${
-        pocketed
-          ? 'opacity-25 scale-90 border-white/15 grayscale'
-          : highlight
-            ? 'ring-2 ring-amber-300 border-amber-200 scale-110'
-            : 'border-black/40 shadow-sm'
+      title={`Ball ${ballId}`}
+      aria-label={`Ball ${ballId}`}
+      className={`${sizeClass} relative inline-flex items-center justify-center rounded-full shrink-0 ${
+        highlight ? 'ring-2 ring-amber-300 shadow-[0_0_10px_rgba(251,191,36,0.75)]' : ''
       }`}
-      style={{
-        backgroundColor: isStripe ? '#faf8f1' : color,
-      }}
     >
-      {isStripe && (
-        <span
-          className="absolute inset-x-0 h-[55%]"
-          style={{ backgroundColor: color }}
-          aria-hidden="true"
-        />
-      )}
-      <span
-        className={`relative z-10 w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${
-          isEight ? 'bg-white' : 'bg-white/95'
-        }`}
+      <svg
+        viewBox="0 0 32 32"
+        className="w-full h-full drop-shadow-[0_1.5px_2px_rgba(0,0,0,0.55)]"
         aria-hidden="true"
-      />
+      >
+        <defs>
+          <clipPath id={`mb-clip-${uid}`}>
+            <circle cx="16" cy="16" r="14.6" />
+          </clipPath>
+          <radialGradient id={`mb-shade-${uid}`} cx="34%" cy="28%" r="72%">
+            <stop offset="0%" stopColor={isEight ? '#64748b' : '#ffffff'} stopOpacity={isEight ? '0.45' : '0.32'} />
+            <stop offset="48%" stopColor="#000000" stopOpacity="0" />
+            <stop offset="82%" stopColor="#000000" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#000000" stopOpacity="0.54" />
+          </radialGradient>
+        </defs>
+
+        {/* Sphere base */}
+        <g clipPath={`url(#mb-clip-${uid})`}>
+          {isStripe ? (
+            <>
+              <rect x="0" y="0" width="32" height="32" fill="#f8fafc" />
+              <rect x="0" y="7.2" width="32" height="17.6" fill={color} />
+            </>
+          ) : (
+            <rect x="0" y="0" width="32" height="32" fill={isEight ? '#111827' : color} />
+          )}
+
+          {/* Soft 3D spherical shading & bottom inner shadow */}
+          <circle cx="16" cy="16" r="14.8" fill={`url(#mb-shade-${uid})`} />
+
+          {/* Top-left glossy specular highlight */}
+          <ellipse
+            cx="11.2"
+            cy="8.6"
+            rx="5.2"
+            ry="2.6"
+            transform="rotate(-28 11.2 8.6)"
+            fill="rgba(255,255,255,0.58)"
+          />
+        </g>
+
+        {/* White center number badge */}
+        <circle
+          cx="16"
+          cy="16.2"
+          r="8.2"
+          fill="#ffffff"
+          stroke={isStripe ? 'rgba(15,23,42,0.28)' : isEight ? 'rgba(255,255,255,0.4)' : 'rgba(0,0,0,0.16)'}
+          strokeWidth="0.9"
+        />
+        <text
+          x="16"
+          y="16.9"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill="#0f172a"
+          fontSize={isTwoDigit ? '10.6' : '12.6'}
+          fontWeight="900"
+          fontFamily="system-ui, -apple-system, sans-serif"
+          letterSpacing={isTwoDigit ? '-0.6' : '0'}
+        >
+          {ballId}
+        </text>
+
+        {/* Thin crisp outer rim */}
+        <circle
+          cx="16"
+          cy="16"
+          r="14.6"
+          fill="none"
+          stroke={highlight ? '#fde68a' : 'rgba(0,0,0,0.45)'}
+          strokeWidth={highlight ? '1.3' : '1'}
+        />
+      </svg>
     </span>
   );
 }
@@ -118,13 +196,13 @@ function PlayerHudCard({
 
   return (
     <div
-      className={`min-w-0 flex-1 rounded-2xl px-2.5 py-2 sm:px-3.5 sm:py-2.5 border-2 transition-all ${
+      className={`min-w-0 flex-1 rounded-2xl px-2 py-2 sm:px-3.5 sm:py-2.5 border-2 transition-all ${
         isActive
           ? 'bg-[#0b3c7d]/95 border-amber-300 shadow-[0_0_18px_rgba(251,191,36,0.38)]'
           : 'bg-[#052654]/80 border-white/15 opacity-85'
       }`}
     >
-      <div className="flex items-center justify-between gap-2 min-w-0">
+      <div className="flex items-center justify-between gap-1.5 min-w-0">
         <div className="flex items-center gap-1.5 min-w-0">
           <span
             className={`w-2.5 h-2.5 rounded-full shrink-0 ${
@@ -139,7 +217,7 @@ function PlayerHudCard({
         </div>
 
         <span
-          className={`text-[10px] font-bold uppercase tracking-wide shrink-0 px-1.5 py-0.5 rounded-md ${
+          className={`text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wide shrink-0 px-1.5 py-0.5 rounded-md ${
             onEight
               ? 'bg-amber-400 text-slate-950'
               : group === 'solids'
@@ -159,20 +237,27 @@ function PlayerHudCard({
         </span>
       </div>
 
-      {/* Mini ball slots */}
-      <div className="mt-1.5 flex items-center gap-1 min-h-[16px] sm:min-h-[18px] overflow-hidden">
+      {/* Mini 3D ball slots */}
+      <div className="mt-1.5 flex items-center flex-nowrap gap-[2px] min-[390px]:gap-[3px] sm:gap-1 min-h-[22px] overflow-hidden">
         {group ? (
-          <>
-            {groupIds.map((id) => {
-              const b = balls.find((ball) => ball.id === id);
-              return <MiniBallSlot key={id} ballId={id} pocketed={Boolean(b?.pocketed)} />;
-            })}
-            {onEight && (
-              <span className="ml-1 inline-flex items-center gap-1">
-                <MiniBallSlot ballId={EIGHT_BALL_ID} pocketed={false} highlight />
+          onEight ? (
+            <div className="flex items-center gap-1.5 min-w-0">
+              <MiniPoolBall
+                ballId={EIGHT_BALL_ID}
+                pocketed={false}
+                highlight
+                sizeClass="w-[21px] h-[21px] sm:w-[22px] sm:h-[22px]"
+              />
+              <span className="text-[11px] font-semibold text-amber-200 truncate">
+                Pocket the 8-ball!
               </span>
-            )}
-          </>
+            </div>
+          ) : (
+            groupIds.map((id) => {
+              const b = balls.find((ball) => ball.id === id);
+              return <MiniPoolBall key={id} ballId={id} pocketed={Boolean(b?.pocketed)} />;
+            })
+          )
         ) : (
           <span className="text-[10px] text-blue-100/55 truncate">
             Sink a ball to claim group
@@ -202,10 +287,12 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
 
   const [renderVersion, setRenderVersion] = useState(0);
   const [aimAngle, setAimAngle] = useState<number>(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'setup' | 'restart' | 'home' | null>(null);
   const [showResultCard, setShowResultCard] = useState(false);
   const resultTimerRef = useRef<number | null>(null);
+  const settingsRef = useRef<HTMLDivElement | null>(null);
 
   const stopPhysicsLoop = useCallback(() => {
     if (rafRef.current !== null) {
@@ -230,16 +317,31 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
     };
   }, [clearResultTimer, stopPhysicsLoop]);
 
+  // Close settings popover on outside tap or Escape key
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
+        setSettingsOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSettingsOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [settingsOpen]);
+
   const handleChangeTheme = useCallback((next: PoolThemeId) => {
     setThemeId(next);
     savePoolTheme(next);
   }, []);
-
-  const handleCycleTheme = useCallback(() => {
-    const idx = POOL_THEMES.findIndex((t) => t.id === themeId);
-    const next = POOL_THEMES[(idx + 1) % POOL_THEMES.length];
-    handleChangeTheme(next.id);
-  }, [handleChangeTheme, themeId]);
 
   const handleToggleMute = useCallback(() => {
     setMuted(poolAudio.toggleMute());
@@ -269,6 +371,7 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
       gameRef.current = next;
       aimAtRack(next.balls);
       setShowResultCard(false);
+      setSettingsOpen(false);
       setScreen('play');
       setRenderVersion((v) => v + 1);
     },
@@ -482,7 +585,6 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
   const g = gameRef.current;
   const activePlayer: PoolPlayerId = g.currentTurn;
   const currentGroup = g.players[activePlayer].group;
-  const themeLabel = POOL_THEMES.find((t) => t.id === themeId)?.label ?? 'Classic Green';
 
   const statusToneClass =
     g.statusTone === 'foul'
@@ -522,47 +624,141 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            data-testid="pool-theme-cycle-btn"
-            onClick={handleCycleTheme}
-            title={`Table theme: ${themeLabel}`}
-            aria-label={`Change table theme (current: ${themeLabel})`}
-            className="h-9 px-2.5 rounded-full bg-[#083875]/92 hover:bg-[#0b4ca0] border border-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer"
-          >
-            <Palette className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-            <span className="hidden md:inline">{themeLabel}</span>
-          </button>
+          {/* Single Settings Gear Menu */}
+          <div ref={settingsRef} className="relative">
+            <button
+              type="button"
+              data-testid="pool-settings-btn"
+              aria-haspopup="menu"
+              aria-expanded={settingsOpen}
+              aria-label="Game settings"
+              onClick={() => setSettingsOpen((open) => !open)}
+              className={`h-9 px-2.5 sm:px-3 rounded-full border font-display text-xs font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                settingsOpen
+                  ? 'bg-amber-400 border-amber-200 text-slate-950'
+                  : 'bg-[#083875]/92 hover:bg-[#0b4ca0] border-amber-400/80 text-white'
+              }`}
+            >
+              <Settings
+                className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
+                  settingsOpen ? 'rotate-90' : ''
+                }`}
+              />
+              <span className="hidden sm:inline">Settings</span>
+            </button>
 
-          <button
-            type="button"
-            data-testid="pool-mute-btn"
-            onClick={handleToggleMute}
-            aria-label={muted ? 'Unmute sound' : 'Mute sound'}
-            className="w-9 h-9 rounded-full bg-[#083875]/92 hover:bg-[#0b4ca0] border border-white/20 text-white inline-flex items-center justify-center shadow-md transition-colors cursor-pointer"
-          >
-            {muted ? <VolumeX className="w-4 h-4 text-rose-300" /> : <Volume2 className="w-4 h-4 text-emerald-300" />}
-          </button>
+            {settingsOpen && (
+              <div
+                role="menu"
+                aria-label="Pool settings"
+                data-testid="pool-settings-menu"
+                className="ui-panel-enter absolute right-0 top-11 z-40 w-[256px] rounded-2xl player-card-frame bg-[#06285a]/98 border border-amber-300/60 shadow-[0_16px_42px_rgba(2,10,28,0.75)] p-2.5 flex flex-col gap-1.5"
+              >
+                {/* Inline 3-way Table Theme Selector */}
+                <div className="px-1 pt-0.5 pb-1.5 border-b border-white/10">
+                  <span className="block text-[11px] font-semibold text-blue-100/80 mb-1.5 px-1">
+                    Table theme
+                  </span>
+                  <div
+                    role="radiogroup"
+                    aria-label="Choose table theme"
+                    className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#041d42]"
+                  >
+                    {POOL_THEMES.map((theme) => {
+                      const selected = theme.id === themeId;
+                      return (
+                        <button
+                          key={theme.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          data-testid={`pool-settings-theme-${theme.id}`}
+                          onClick={() => handleChangeTheme(theme.id)}
+                          className={`min-h-[44px] rounded-lg px-1 py-1 flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                            selected
+                              ? 'bg-amber-400 text-slate-950 shadow-sm'
+                              : 'text-blue-100 hover:bg-white/10'
+                          }`}
+                        >
+                          <span
+                            className="w-4 h-4 rounded-[4px] border-2 flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: theme.previewFelt,
+                              borderColor: theme.previewRail,
+                            }}
+                            aria-hidden="true"
+                          >
+                            <span
+                              className="w-1.5 h-1.5 rounded-full"
+                              style={{ backgroundColor: theme.previewAccent }}
+                            />
+                          </span>
+                          <span className="leading-none">{theme.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
-          <button
-            type="button"
-            data-testid="pool-rules-btn"
-            onClick={() => setRulesOpen(true)}
-            aria-label="8 Ball Pool rules"
-            className="w-9 h-9 rounded-full bg-[#083875]/92 hover:bg-[#0b4ca0] border border-white/20 text-white inline-flex items-center justify-center shadow-md transition-colors cursor-pointer"
-          >
-            <HelpCircle className="w-4 h-4 text-sky-300" />
-          </button>
+                {/* Sound Mute / Unmute */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="pool-settings-mute"
+                  onClick={handleToggleMute}
+                  className="w-full min-h-[44px] px-3 rounded-xl flex items-center justify-between gap-2 text-xs sm:text-sm font-semibold text-white hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    {muted ? (
+                      <VolumeX className="w-4 h-4 text-rose-300 shrink-0" />
+                    ) : (
+                      <Volume2 className="w-4 h-4 text-emerald-300 shrink-0" />
+                    )}
+                    <span>Sound</span>
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${
+                      muted
+                        ? 'bg-rose-500/20 text-rose-200 border border-rose-300/40'
+                        : 'bg-emerald-500/20 text-emerald-200 border border-emerald-300/40'
+                    }`}
+                  >
+                    {muted ? 'Muted' : 'On'}
+                  </span>
+                </button>
 
-          <button
-            type="button"
-            data-testid="pool-restart-btn"
-            onClick={() => requestExit('restart')}
-            aria-label="Restart match"
-            className="w-9 h-9 rounded-full bg-[#083875]/92 hover:bg-[#0b4ca0] border border-white/20 text-white inline-flex items-center justify-center shadow-md transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-4 h-4 text-amber-300" />
-          </button>
+                {/* Rule */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="pool-settings-rules"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setRulesOpen(true);
+                  }}
+                  className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  <BookOpen className="w-4 h-4 text-sky-300 shrink-0" />
+                  <span>Rule</span>
+                </button>
+
+                {/* Restart */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="pool-settings-restart"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    requestExit('restart');
+                  }}
+                  className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-amber-200 hover:bg-amber-400/15 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span>Restart</span>
+                </button>
+              </div>
+            )}
+          </div>
 
           {profile && onOpenProfile && (
             <div className="hidden sm:block max-w-[150px] [&>button]:max-w-full [&>button]:h-9 [&>button]:pl-1 [&>button]:pr-2.5">

@@ -1,4 +1,4 @@
-import { ArrowLeft, Bot, Link2, Play, Trophy, Users } from 'lucide-react';
+import { ArrowLeft, BookOpen, Bot, ChevronDown, Link2, Play, Users } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { PlayPalLogo } from '../components/PlayPalLogo';
 import { ProfileButton } from '../components/ProfileButton';
@@ -30,6 +30,7 @@ export function PoolHub({
 }: PoolHubProps) {
   const [p1Name, setP1Name] = useState(initialP1Name);
   const [p2Name, setP2Name] = useState(initialP2Name);
+  const [rulesOpen, setRulesOpen] = useState(false);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -189,15 +190,62 @@ export function PoolHub({
             {/* Table Theme Picker */}
             <PoolThemePicker value={themeId} onChange={onChangeTheme} />
 
-            {/* Compact Rules Summary */}
-            <div className="rounded-xl bg-[#052654]/85 border border-white/15 px-3.5 py-2.5 flex items-start gap-2.5 text-[11px] leading-relaxed text-blue-100/85">
-              <Trophy className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
-              <p>
-                Open table after break. Sink a <strong className="text-white">Solid (1–7)</strong> or{' '}
-                <strong className="text-white">Stripe (9–15)</strong> to claim your group, clear
-                all 7, then pocket the <strong className="text-amber-200">8-ball</strong> cleanly.
-                Fouls give ball-in-hand.
-              </p>
+            {/* Collapsible Rule Dropdown */}
+            <div className="rounded-xl bg-[#052654]/90 border border-white/15 overflow-hidden">
+              <button
+                type="button"
+                data-testid="pool-hub-rules-toggle"
+                aria-expanded={rulesOpen}
+                aria-controls="pool-hub-rules-panel"
+                onClick={() => setRulesOpen((open) => !open)}
+                className="w-full min-h-[44px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left text-xs sm:text-sm font-semibold text-blue-50 hover:bg-white/5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-300"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <BookOpen className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+                  <span>Rule</span>
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 text-blue-200/80 shrink-0 transition-transform duration-200 ${
+                    rulesOpen ? 'rotate-180 text-amber-300' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              <div
+                id="pool-hub-rules-panel"
+                className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                  rulesOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+                }`}
+              >
+                <div className="overflow-hidden">
+                  <ul className="px-4 pb-3.5 pt-1 border-t border-white/10 space-y-1.5 text-[11px] sm:text-xs leading-relaxed text-blue-100/90 list-disc list-outside ml-4">
+                    <li>
+                      <strong className="text-white">Break:</strong> Pot a ball or drive 4+ object
+                      balls to a rail for a legal break. Scratching on the break gives ball-in-hand
+                      behind the line.
+                    </li>
+                    <li>
+                      <strong className="text-white">Groups:</strong> Table is open after the break.
+                      The first legal non-break pot assigns Solids (1–7) or Stripes (9–15).
+                    </li>
+                    <li>
+                      <strong className="text-white">Your turn:</strong> Hit one of your own balls
+                      first. Pot one of yours to shoot again; otherwise your turn ends.
+                    </li>
+                    <li>
+                      <strong className="text-white">Fouls:</strong> Scratching, missing all balls,
+                      hitting the wrong group first, or failing to reach a rail (when nothing drops)
+                      gives your opponent ball-in-hand anywhere.
+                    </li>
+                    <li>
+                      <strong className="text-amber-200">8-Ball:</strong> Clear all 7 of your
+                      balls, then pot the 8-ball cleanly to win. Potting it early or scratching on
+                      it loses immediately. (An 8-ball on the break is re-spotted.)
+                    </li>
+                  </ul>
+                </div>
+              </div>
             </div>
 
             {/* Primary CTA */}

@@ -27,23 +27,31 @@ import {
 } from './poolTypes';
 
 export function createNewPoolGame(config: PoolConfig): PoolGameState {
+  const p1Name = config.p1Name.trim().slice(0, 18) || 'Player 1';
+  const p2Name = config.p2Name.trim().slice(0, 18) || 'Player 2';
+  const aiBreaks = config.mode === 'ai' && config.aiSide === 'p1';
   return {
     config: {
       mode: config.mode,
-      p1Name: config.p1Name.trim().slice(0, 18) || 'Player 1',
-      p2Name: config.p2Name.trim().slice(0, 18) || 'Player 2',
+      p1Name,
+      p2Name,
+      aiSide: config.aiSide ?? null,
+      aiDifficulty: config.aiDifficulty,
+      breakChoice: config.breakChoice,
     },
     balls: createInitialPoolBalls(),
     players: {
-      p1: { id: 'p1', name: config.p1Name.trim().slice(0, 18) || 'Player 1', group: null },
-      p2: { id: 'p2', name: config.p2Name.trim().slice(0, 18) || 'Player 2', group: null },
+      p1: { id: 'p1', name: p1Name, group: null },
+      p2: { id: 'p2', name: p2Name, group: null },
     },
     currentTurn: 'p1',
     turnPhase: 'aiming',
     isBreakShot: true,
     ballInHand: 'behind-head-string',
     shotCount: 0,
-    statusMessage: 'Break shot — drag to aim, pull cue to shoot',
+    statusMessage: aiBreaks
+      ? `${p1Name} is breaking…`
+      : 'Break shot — drag to aim, pull cue to shoot',
     statusTone: 'neutral',
     lastPocketedIds: [],
     result: null,

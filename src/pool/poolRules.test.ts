@@ -229,3 +229,29 @@ test('resignPoolGame ends the match for the opponent', () => {
   assert.equal(resigned.result?.winner, 'p2');
   assert.equal(resigned.result?.reason, 'resign');
 });
+
+test('createNewPoolGame preserves aiSide, aiDifficulty, and breakChoice across shots', () => {
+  const state = createNewPoolGame({
+    mode: 'ai',
+    p1Name: 'Alice',
+    p2Name: 'AI (Club)',
+    aiSide: 'p2',
+    aiDifficulty: 'club',
+    breakChoice: 'player',
+  });
+  assert.equal(state.config.mode, 'ai');
+  assert.equal(state.config.aiSide, 'p2');
+  assert.equal(state.config.aiDifficulty, 'club');
+  assert.equal(state.config.breakChoice, 'player');
+
+  const { nextState } = evaluatePoolShot(
+    state,
+    state.balls,
+    state.balls,
+    makeTelemetry({ firstContactBallId: 1, objectBallsHitRail: [1, 2, 3, 4] }),
+  );
+  assert.equal(nextState.currentTurn, 'p2');
+  assert.equal(nextState.config.aiSide, 'p2');
+  assert.equal(nextState.config.aiDifficulty, 'club');
+  assert.equal(nextState.config.breakChoice, 'player');
+});

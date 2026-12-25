@@ -635,6 +635,7 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
   const handlePlaceCueBall = useCallback((x: number, y: number) => {
     const g = gameRef.current;
     if (g.turnPhase !== 'aiming' || g.ballInHand === 'none') return;
+    if (g.config.mode === 'ai' && g.config.aiSide === g.currentTurn) return;
     if (!canPlaceCueBall(g.balls, x, y, g.ballInHand)) return;
     const cue = getBallById(g.balls, CUE_BALL_ID);
     if (!cue) return;

@@ -2,8 +2,23 @@ export type PoolBallGroup = 'solids' | 'stripes';
 export type PoolPlayerId = 'p1' | 'p2';
 export type PoolTurnPhase = 'aiming' | 'moving' | 'gameover';
 export type PoolBallInHandMode = 'none' | 'behind-head-string' | 'anywhere';
-export type PoolGameMode = 'local';
+export type PoolGameMode = 'local' | 'ai';
+export type PoolAiDifficulty = 'rookie' | 'casual' | 'club' | 'master';
+export type PoolBreakChoice = 'player' | 'ai' | 'random';
 export type PoolThemeId = 'classic-green' | 'tournament-blue' | 'burgundy-lounge';
+
+export interface PoolAiLevelInfo {
+  id: PoolAiDifficulty;
+  label: string;
+  description: string;
+}
+
+export const POOL_AI_LEVELS: ReadonlyArray<PoolAiLevelInfo> = [
+  { id: 'rookie', label: 'Rookie', description: 'Relaxed aim with wider scatter' },
+  { id: 'casual', label: 'Casual', description: 'Makes straight shots, misses tight cuts' },
+  { id: 'club', label: 'Club', description: 'Solid cuts & smart foul avoidance' },
+  { id: 'master', label: 'Master', description: 'Sharp precision & safety planning' },
+];
 
 // Logical 2:1 tournament playfield (independent of screen size / DPR)
 export const PLAY_W = 800;
@@ -217,6 +232,9 @@ export interface PoolConfig {
   mode: PoolGameMode;
   p1Name: string;
   p2Name: string;
+  aiSide?: PoolPlayerId | null;
+  aiDifficulty?: PoolAiDifficulty;
+  breakChoice?: PoolBreakChoice;
 }
 
 export interface PoolGameState {

@@ -11,6 +11,7 @@ import {
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ProfileButton } from '../components/ProfileButton';
 import type { UserProfile } from '../profile/profileStore';
+import { planPoolAiShot } from './poolAI';
 import { poolAudio } from './poolAudio';
 import { PoolBoard } from './PoolBoard';
 import { PoolHub } from './PoolHub';
@@ -27,16 +28,21 @@ import {
   getGroupBallIds,
   isPlayerOnEightBall,
 } from './poolRules';
+import { recordPoolMatch } from './poolStats';
 import { loadPoolTheme, POOL_THEMES, savePoolTheme } from './poolThemes';
 import {
   CUE_BALL_ID,
   EIGHT_BALL_ID,
   FIXED_DT,
   PHYSICS_SUBSTEPS,
+  POOL_AI_LEVELS,
   POOL_BALL_COLORS,
   POOL_POCKETS,
+  type PoolAiDifficulty,
   type PoolBall,
+  type PoolBreakChoice,
   type PoolConfig,
+  type PoolGameMode,
   type PoolGameState,
   type PoolPlayerId,
   type PoolPocketingAnimation,
@@ -268,10 +274,20 @@ function PlayerHudCard({
   );
 }
 
+function normalizeAngleDelta(from: number, to: number): number {
+  let d = (to - from) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
 export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) {
   const [screen, setScreen] = useState<'hub' | 'play'>('hub');
+  const [gameMode, setGameMode] = useState<PoolGameMode>('local');
   const [p1Name, setP1Name] = useState(() => profile?.name || 'Player 1');
   const [p2Name, setP2Name] = useState('Player 2');
+  const [aiDifficulty, setAiDifficulty] = useState<PoolAiDifficulty>('casual');
+  const [breakChoice, setBreakChoice] = useState<PoolBreakChoice>('player');
   const [themeId, setThemeId] = useState<PoolThemeId>(() => loadPoolTheme());
   const [muted, setMuted] = useState<boolean>(() => poolAudio.isMuted());
 
@@ -280,19 +296,61 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
   );
   const telemetryRef = useRef<PoolShotTelemetry | null>(null);
   const preShotBallsRef = useRef<PoolBall[] | null>(null);
+  const preShotShooterRef = useRef<PoolPlayerId>('p1');
   const pocketAnimsRef = useRef<PoolPocketingAnimation[]>([]);
   const rafRef = useRef<number | null>(null);
   const lastFrameMsRef = useRef<number>(0);
   const accumulatorRef = useRef<number>(0);
 
+  // Per-match stats tracking & duplicate-record guard
+  const matchIdRef = useRef<string>('');
+  const recordedMatchIdRef = useRef<string>('');
+  const humanBallsPocketedRef = useRef<number>(0);
+  const humanFoulsRef = useRef<number>(0);
+
+  // AI animation & timer refs
+  const aiTimersRef = useRef<number[]>([]);
+  const aiRafRef = useRef<number | null>(null);
+  const aiRunTokenRef = useRef<number>(0);
+  const aiActiveRef = useRef<boolean>(false);
+  const aimAngleRef = useRef<number>(0);
+  const externalStrikeSeqRef = useRef<number>(0);
+
   const [renderVersion, setRenderVersion] = useState(0);
-  const [aimAngle, setAimAngle] = useState<number>(0);
+  const [aimAngle, setAimAngleState] = useState<number>(0);
+  const [aiStatus, setAiStatus] = useState<string | null>(null);
+  const [aiPullPower, setAiPullPower] = useState<number | null>(null);
+  const [externalStrike, setExternalStrike] = useState<{
+    id: number;
+    angle: number;
+    power: number;
+  } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'setup' | 'restart' | 'home' | null>(null);
   const [showResultCard, setShowResultCard] = useState(false);
   const resultTimerRef = useRef<number | null>(null);
   const settingsRef = useRef<HTMLDivElement | null>(null);
+
+  const setAimAngle = useCallback((angle: number) => {
+    aimAngleRef.current = angle;
+    setAimAngleState(angle);
+  }, []);
+
+  const stopAiSequence = useCallback(() => {
+    aiRunTokenRef.current += 1;
+    aiActiveRef.current = false;
+    for (const tid of aiTimersRef.current) {
+      window.clearTimeout(tid);
+    }
+    aiTimersRef.current = [];
+    if (aiRafRef.current !== null) {
+      cancelAnimationFrame(aiRafRef.current);
+      aiRafRef.current = null;
+    }
+    setAiStatus(null);
+    setAiPullPower(null);
+  }, []);
 
   const stopPhysicsLoop = useCallback(() => {
     if (rafRef.current !== null) {
@@ -312,10 +370,11 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
 
   useEffect(() => {
     return () => {
+      stopAiSequence();
       stopPhysicsLoop();
       clearResultTimer();
     };
-  }, [clearResultTimer, stopPhysicsLoop]);
+  }, [clearResultTimer, stopAiSequence, stopPhysicsLoop]);
 
   // Close settings popover on outside tap or Escape key
   useEffect(() => {
@@ -347,26 +406,45 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
     setMuted(poolAudio.toggleMute());
   }, []);
 
-  const aimAtRack = useCallback((balls: ReadonlyArray<PoolBall>) => {
-    const cue = getBallById(balls, CUE_BALL_ID);
-    const apex = getBallById(balls, 1) ?? balls.find((b) => !b.pocketed && b.id !== CUE_BALL_ID);
-    if (cue && apex) {
-      setAimAngle(Math.atan2(apex.y - cue.y, apex.x - cue.x));
-    } else {
-      setAimAngle(0);
-    }
-  }, []);
+  const aimAtRack = useCallback(
+    (balls: ReadonlyArray<PoolBall>) => {
+      const cue = getBallById(balls, CUE_BALL_ID);
+      const apex = getBallById(balls, 1) ?? balls.find((b) => !b.pocketed && b.id !== CUE_BALL_ID);
+      if (cue && apex) {
+        setAimAngle(Math.atan2(apex.y - cue.y, apex.x - cue.x));
+      } else {
+        setAimAngle(0);
+      }
+    },
+    [setAimAngle],
+  );
 
   const startMatch = useCallback(
     (config: PoolConfig) => {
+      stopAiSequence();
       stopPhysicsLoop();
       clearResultTimer();
       pocketAnimsRef.current = [];
       telemetryRef.current = null;
       preShotBallsRef.current = null;
+      setExternalStrike(null);
 
-      setP1Name(config.p1Name);
-      setP2Name(config.p2Name);
+      matchIdRef.current = `pool-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      recordedMatchIdRef.current = '';
+      humanBallsPocketedRef.current = 0;
+      humanFoulsRef.current = 0;
+
+      setGameMode(config.mode);
+      if (config.mode === 'ai') {
+        const humanName = config.aiSide === 'p1' ? config.p2Name : config.p1Name;
+        setP1Name(humanName);
+        if (config.aiDifficulty) setAiDifficulty(config.aiDifficulty);
+        if (config.breakChoice) setBreakChoice(config.breakChoice);
+      } else {
+        setP1Name(config.p1Name);
+        setP2Name(config.p2Name);
+      }
+
       const next = createNewPoolGame(config);
       gameRef.current = next;
       aimAtRack(next.balls);
@@ -375,13 +453,34 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
       setScreen('play');
       setRenderVersion((v) => v + 1);
     },
-    [aimAtRack, clearResultTimer, stopPhysicsLoop],
+    [aimAtRack, clearResultTimer, stopAiSequence, stopPhysicsLoop],
   );
 
   const handleRestartMatch = useCallback(() => {
     const cfg = gameRef.current.config;
+    if (cfg.mode === 'ai') {
+      const choice = cfg.breakChoice ?? breakChoice;
+      const diff = cfg.aiDifficulty ?? aiDifficulty;
+      const diffLabel = POOL_AI_LEVELS.find((l) => l.id === diff)?.label ?? 'Casual';
+      const humanName = cfg.aiSide === 'p1' ? cfg.p2Name : cfg.p1Name;
+      const botName = `AI (${diffLabel})`;
+      const aiBreaks =
+        choice === 'ai' ? true : choice === 'player' ? false : Math.random() < 0.5;
+      startMatch({
+        mode: 'ai',
+        p1Name: aiBreaks ? botName : humanName,
+        p2Name: aiBreaks ? humanName : botName,
+        aiSide: aiBreaks ? 'p1' : 'p2',
+        aiDifficulty: diff,
+        breakChoice: choice,
+      });
+      return;
+    }
     startMatch(cfg);
-  }, [startMatch]);
+  }, [aiDifficulty, breakChoice, startMatch]);
+
+  // Forward ref for triggering AI turn right after physics settles
+  const maybeScheduleAiRef = useRef<() => void>(() => {});
 
   // Fixed-timestep 60 Hz physics loop
   const runPhysicsLoop = useCallback(() => {
@@ -438,18 +537,58 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
       }
 
       if (settledNow && telemetry && preShotBallsRef.current) {
+        const shooter = preShotShooterRef.current;
         const { nextState, summary } = evaluatePoolShot(
           g,
           preShotBallsRef.current,
           g.balls,
           telemetry,
         );
+
+        // Track stats for human (or P1 in local)
+        const trackedPlayer: PoolPlayerId =
+          nextState.config.mode === 'ai' && nextState.config.aiSide === 'p1' ? 'p2' : 'p1';
+        if (shooter === trackedPlayer) {
+          humanBallsPocketedRef.current += summary.pocketedObjectIds.filter(
+            (id) => id !== CUE_BALL_ID,
+          ).length;
+          if (summary.foul) {
+            humanFoulsRef.current += 1;
+          }
+        }
+
         gameRef.current = nextState;
         telemetryRef.current = null;
         preShotBallsRef.current = null;
 
-        if (nextState.turnPhase === 'gameover') {
+        if (nextState.turnPhase === 'gameover' && nextState.result) {
           poolAudio.playWin();
+          stopAiSequence();
+
+          // Record lifetime stats strictly once per finished match
+          const matchId = matchIdRef.current;
+          if (matchId && recordedMatchIdRef.current !== matchId) {
+            recordedMatchIdRef.current = matchId;
+            const humanWon = nextState.result.winner === trackedPlayer;
+            const diff = nextState.config.aiDifficulty ?? 'casual';
+            const oppLabel =
+              nextState.config.mode === 'ai'
+                ? nextState.players[nextState.config.aiSide ?? 'p2'].name
+                : nextState.players.p2.name;
+
+            recordPoolMatch({
+              id: matchId,
+              mode: nextState.config.mode,
+              result: humanWon ? 'win' : 'loss',
+              opponentLabel: oppLabel,
+              difficulty: nextState.config.mode === 'ai' ? diff : undefined,
+              shotCount: nextState.shotCount,
+              ballsPocketed: humanBallsPocketedRef.current,
+              foulsCommitted: humanFoulsRef.current,
+              cleanEightBallWin: humanWon && nextState.result.reason === 'legal_8ball',
+            });
+          }
+
           clearResultTimer();
           resultTimerRef.current = window.setTimeout(() => {
             setShowResultCard(true);
@@ -471,6 +610,7 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
           if (cue && preferred) {
             setAimAngle(Math.atan2(preferred.y - cue.y, preferred.x - cue.x));
           }
+          maybeScheduleAiRef.current();
         }
       }
 
@@ -490,7 +630,7 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
       accumulatorRef.current = 0;
       rafRef.current = requestAnimationFrame(step);
     }
-  }, [clearResultTimer]);
+  }, [clearResultTimer, setAimAngle, stopAiSequence]);
 
   const handlePlaceCueBall = useCallback((x: number, y: number) => {
     const g = gameRef.current;
@@ -506,12 +646,14 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
     setRenderVersion((v) => v + 1);
   }, []);
 
-  const handleShoot = useCallback(
-    (angle: number, power: number) => {
+  const launchShot = useCallback(
+    (angle: number, power: number, isAi = false) => {
       const g = gameRef.current;
       if (g.turnPhase !== 'aiming') return;
 
-      poolAudio.unlock();
+      if (!isAi) {
+        poolAudio.unlock();
+      }
       const preSnapshot = g.balls.map((b) => ({ ...b }));
       if (!launchCueBall(g.balls, { angle, power })) {
         return;
@@ -519,6 +661,7 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
 
       poolAudio.playCueStrike(power);
       preShotBallsRef.current = preSnapshot;
+      preShotShooterRef.current = g.currentTurn;
       telemetryRef.current = createShotTelemetry();
       gameRef.current = {
         ...g,
@@ -532,6 +675,149 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
     [runPhysicsLoop],
   );
 
+  const handleShoot = useCallback(
+    (angle: number, power: number) => {
+      const g = gameRef.current;
+      if (g.config.mode === 'ai' && g.config.aiSide === g.currentTurn) return;
+      launchShot(angle, power, false);
+    },
+    [launchShot],
+  );
+
+  const maybeScheduleAiTurn = useCallback(() => {
+    const g = gameRef.current;
+    if (
+      g.config.mode !== 'ai' ||
+      g.config.aiSide !== g.currentTurn ||
+      g.turnPhase !== 'aiming'
+    ) {
+      return;
+    }
+
+    stopAiSequence();
+    const token = aiRunTokenRef.current;
+    const isStale = () => aiRunTokenRef.current !== token;
+    aiActiveRef.current = true;
+
+    setAiStatus('AI is thinking…');
+    setAiPullPower(0);
+
+    const pushTimer = (fn: () => void, ms: number) => {
+      const tid = window.setTimeout(() => {
+        if (!isStale()) fn();
+      }, ms);
+      aiTimersRef.current.push(tid);
+    };
+
+    const runPullbackAndFire = (angle: number, power: number) => {
+      setAiStatus('AI is shooting…');
+      const pullStart = performance.now();
+      const pullDuration = 400;
+
+      const animatePull = (now: number) => {
+        if (isStale()) return;
+        const t = Math.min(1, (now - pullStart) / pullDuration);
+        const ease = 1 - Math.pow(1 - t, 2);
+        setAiPullPower(power * ease);
+
+        if (t < 1) {
+          aiRafRef.current = requestAnimationFrame(animatePull);
+          return;
+        }
+
+        // Brief hold at peak pullback, then strike animation + shoot
+        aiRafRef.current = null;
+        pushTimer(() => {
+          aiActiveRef.current = false;
+          setAiPullPower(null);
+          setAiStatus(null);
+          externalStrikeSeqRef.current += 1;
+          setExternalStrike({ id: externalStrikeSeqRef.current, angle, power });
+          launchShot(angle, power, true);
+        }, 90);
+      };
+
+      aiRafRef.current = requestAnimationFrame(animatePull);
+    };
+
+    const runAngleSweep = (targetAngle: number, targetPower: number) => {
+      const startAngle = aimAngleRef.current;
+      const delta = normalizeAngleDelta(startAngle, targetAngle);
+      const sweepStart = performance.now();
+      const sweepDuration = Math.max(220, Math.min(460, Math.abs(delta) * 280));
+
+      const animateSweep = (now: number) => {
+        if (isStale()) return;
+        const t = Math.min(1, (now - sweepStart) / sweepDuration);
+        const ease = 1 - Math.pow(1 - t, 3);
+        setAimAngle(startAngle + delta * ease);
+
+        if (t < 1) {
+          aiRafRef.current = requestAnimationFrame(animateSweep);
+          return;
+        }
+        aiRafRef.current = null;
+        runPullbackAndFire(targetAngle, targetPower);
+      };
+
+      aiRafRef.current = requestAnimationFrame(animateSweep);
+    };
+
+    pushTimer(() => {
+      const curr = gameRef.current;
+      if (
+        curr.config.mode !== 'ai' ||
+        curr.config.aiSide !== curr.currentTurn ||
+        curr.turnPhase !== 'aiming'
+      ) {
+        stopAiSequence();
+        return;
+      }
+
+      const plan = planPoolAiShot(curr, {
+        difficulty: curr.config.aiDifficulty ?? 'casual',
+      });
+
+      if (curr.ballInHand !== 'none' && plan.cuePlacement) {
+        const { x, y } = plan.cuePlacement;
+        pushTimer(() => {
+          const gNow = gameRef.current;
+          const cue = getBallById(gNow.balls, CUE_BALL_ID);
+          if (cue && canPlaceCueBall(gNow.balls, x, y, gNow.ballInHand !== 'none' ? gNow.ballInHand : 'anywhere')) {
+            cue.x = x;
+            cue.y = y;
+            cue.vx = 0;
+            cue.vy = 0;
+            cue.pocketed = false;
+            setRenderVersion((v) => v + 1);
+          }
+          pushTimer(() => runAngleSweep(plan.angle, plan.power), 160);
+        }, 320);
+      } else {
+        runAngleSweep(plan.angle, plan.power);
+      }
+    }, 240);
+  }, [launchShot, setAimAngle, stopAiSequence]);
+
+  useEffect(() => {
+    maybeScheduleAiRef.current = maybeScheduleAiTurn;
+  }, [maybeScheduleAiTurn]);
+
+  // Kick off AI break automatically if AI starts the rack
+  useEffect(() => {
+    if (screen !== 'play') return;
+    const g = gameRef.current;
+    if (
+      g.config.mode === 'ai' &&
+      g.config.aiSide === g.currentTurn &&
+      g.turnPhase === 'aiming' &&
+      !aiActiveRef.current
+    ) {
+      maybeScheduleAiTurn();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, renderVersion]);
+
   const requestExit = (action: 'setup' | 'restart' | 'home') => {
     const g = gameRef.current;
     if (g.shotCount > 0 && g.turnPhase !== 'gameover') {
@@ -539,10 +825,12 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
       return;
     }
     if (action === 'setup') {
+      stopAiSequence();
       stopPhysicsLoop();
       clearResultTimer();
       setScreen('hub');
     } else if (action === 'home') {
+      stopAiSequence();
       stopPhysicsLoop();
       clearResultTimer();
       onBackHome();
@@ -555,10 +843,12 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
     const action = confirmAction;
     setConfirmAction(null);
     if (action === 'setup') {
+      stopAiSequence();
       stopPhysicsLoop();
       clearResultTimer();
       setScreen('hub');
     } else if (action === 'home') {
+      stopAiSequence();
       stopPhysicsLoop();
       clearResultTimer();
       onBackHome();
@@ -571,8 +861,11 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
     return (
       <PoolHub
         profile={profile}
+        initialGameMode={gameMode}
         initialP1Name={p1Name}
         initialP2Name={p2Name}
+        initialAiDifficulty={aiDifficulty}
+        initialBreakChoice={breakChoice}
         themeId={themeId}
         onChangeTheme={handleChangeTheme}
         onStartGame={startMatch}
@@ -585,6 +878,11 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
   const g = gameRef.current;
   const activePlayer: PoolPlayerId = g.currentTurn;
   const currentGroup = g.players[activePlayer].group;
+  const isAiTurn =
+    g.config.mode === 'ai' &&
+    g.config.aiSide === activePlayer &&
+    g.turnPhase !== 'gameover';
+  const isBoardInputDisabled = g.turnPhase !== 'aiming' || isAiTurn;
 
   const statusToneClass =
     g.statusTone === 'foul'
@@ -788,7 +1086,16 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
 
       {/* Live Status / Foul / Ball-in-Hand Banner */}
       <div className="w-full max-w-[980px] min-h-[26px] flex items-center justify-center shrink-0">
-        {g.statusMessage && g.turnPhase !== 'gameover' ? (
+        {isAiTurn && aiStatus ? (
+          <div
+            role="status"
+            data-testid="pool-ai-status"
+            className="px-3 py-1 rounded-full border border-sky-300/70 bg-[#072e63]/95 text-[11px] font-semibold text-sky-100 text-center shadow-md inline-flex items-center gap-1.5"
+          >
+            <span className="w-2 h-2 rounded-full bg-sky-300 animate-pulse" aria-hidden="true" />
+            <span>{aiStatus}</span>
+          </div>
+        ) : g.statusMessage && g.turnPhase !== 'gameover' ? (
           <div
             role="status"
             data-testid="pool-status-banner"
@@ -819,7 +1126,11 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
           themeId={themeId}
           aimAngle={aimAngle}
           renderVersion={renderVersion}
-          disabled={g.turnPhase !== 'aiming'}
+          disabled={isBoardInputDisabled}
+          externalCuePower={isAiTurn ? aiPullPower : null}
+          showGuideWhenDisabled={isAiTurn && g.turnPhase === 'aiming'}
+          externalStrike={externalStrike}
+          statusHint={isAiTurn ? aiStatus ?? 'AI turn…' : undefined}
           onAimChange={setAimAngle}
           onPlaceCueBall={handlePlaceCueBall}
           onShoot={handleShoot}

@@ -66,6 +66,10 @@ interface PoolBoardProps {
   aimAngle: number;
   renderVersion: number;
   disabled?: boolean;
+  externalCuePower?: number | null;
+  showGuideWhenDisabled?: boolean;
+  externalStrike?: { id: number; angle: number; power: number } | null;
+  statusHint?: string;
   onAimChange: (angle: number) => void;
   onPlaceCueBall: (x: number, y: number) => void;
   onShoot: (angle: number, power: number) => void;
@@ -661,6 +665,10 @@ export function PoolBoard({
   aimAngle,
   renderVersion,
   disabled = false,
+  externalCuePower = null,
+  showGuideWhenDisabled = false,
+  externalStrike = null,
+  statusHint,
   onAimChange,
   onPlaceCueBall,
   onShoot,
@@ -686,6 +694,17 @@ export function PoolBoard({
 
   // Cue strike animation transient
   const strikeAnimRef = useRef<{ startMs: number; power: number; angle: number } | null>(null);
+  const lastExternalStrikeIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!externalStrike || externalStrike.id === lastExternalStrikeIdRef.current) return;
+    lastExternalStrikeIdRef.current = externalStrike.id;
+    strikeAnimRef.current = {
+      startMs: performance.now(),
+      power: externalStrike.power,
+      angle: externalStrike.angle,
+    };
+  }, [externalStrike]);
 
   // Felt pointer interaction state
   const pointerModeRef = useRef<'none' | 'aim' | 'place_cue'>('none');
@@ -843,7 +862,14 @@ export function PoolBoard({
 
       // Aim guide line (drawn beneath cue ball & cue stick)
       const cue = getBallById(balls, CUE_BALL_ID);
-      const showAim = turnPhase === 'aiming' && !disabled && cue && !cue.pocketed && !draggingCuePos;
+      const effectivePower =
+        externalCuePower !== null ? Math.max(0, Math.min(1, externalCuePower)) : pullPowerRef.current;
+      const showAim =
+        turnPhase === 'aiming' &&
+        (!disabled || showGuideWhenDisabled) &&
+        cue &&
+        !cue.pocketed &&
+        !draggingCuePos;
       if (showAim && cue) {
         const guide = computeAimGuide(balls, aimAngle);
         if (guide) {
@@ -888,7 +914,7 @@ export function PoolBoard({
               ctx.stroke();
             } else {
               // Target object-ball travel direction line
-              const targetLen = 58 + pullPowerRef.current * 24;
+              const targetLen = 58 + effectivePower * 24;
               ctx.beginPath();
               ctx.moveTo(
                 guide.impactX + guide.targetDirX * BALL_RADIUS * 1.9,
@@ -968,7 +994,7 @@ export function PoolBoard({
           strikeAnimRef.current = null;
         }
       } else if (showAim && cue) {
-        drawCueStick(ctx, cue.x, cue.y, aimAngle, pullPowerRef.current, 0, theme);
+        drawCueStick(ctx, cue.x, cue.y, aimAngle, effectivePower, 0, theme);
       }
 
       ctx.restore();
@@ -994,11 +1020,14 @@ export function PoolBoard({
     currentGroup,
     disabled,
     draggingCuePos,
+    externalCuePower,
+    externalStrike,
     isBreakShot,
     layout,
     pocketingAnims,
     pullPower,
     renderVersion,
+    showGuideWhenDisabled,
     themeId,
     turnPhase,
   ]);
@@ -1248,9 +1277,11 @@ export function PoolBoard({
           >
             {canShootNow
               ? 'Pull & release to shoot'
-              : turnPhase === 'moving'
-                ? 'Balls in motion…'
-                : 'Match over'}
+              : statusHint
+                ? statusHint
+                : turnPhase === 'moving'
+                  ? 'Balls in motion…'
+                  : 'Match over'}
           </span>
           {isPullingPower && pullPower < MIN_SHOT_POWER && (
             <span className="absolute right-3 text-[10px] font-bold text-rose-200 pointer-events-none">

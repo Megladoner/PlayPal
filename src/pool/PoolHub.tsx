@@ -17,6 +17,11 @@ import { ProfileButton } from '../components/ProfileButton';
 import { SlidingPillGroup } from '../components/SlidingPill';
 import type { UserProfile } from '../profile/profileStore';
 import { PoolThemePicker } from './PoolThemePicker';
+import {
+  POOL_MODE_LABELS,
+  sanitizePoolRoomCode,
+  type PoolMatchMode,
+} from './onlineProtocol';
 import { loadPoolStats, resetPoolStats, type PoolStatsStore } from './poolStats';
 import {
   POOL_AI_LEVELS,
@@ -35,12 +40,18 @@ interface PoolHubProps {
   initialP2Name: string;
   initialAiDifficulty?: PoolAiDifficulty;
   initialBreakChoice?: PoolBreakChoice;
+  initialOnlineRoomCode?: string;
+  onlineError?: string | null;
   themeId: PoolThemeId;
   onChangeTheme: (themeId: PoolThemeId) => void;
   onStartGame: (config: PoolConfig) => void;
+  onCreateOnlineRoom?: (opts: { matchMode: PoolMatchMode; playerName: string }) => void;
+  onJoinOnlineRoom?: (opts: { roomCode: string; playerName: string }) => void;
   onBackHome: () => void;
   onOpenProfile?: () => void;
 }
+
+const ONLINE_MODE_OPTIONS: PoolMatchMode[] = ['1v1', '2v1', '2v2'];
 
 export function PoolHub({
   profile,
@@ -49,9 +60,13 @@ export function PoolHub({
   initialP2Name,
   initialAiDifficulty = 'casual',
   initialBreakChoice = 'player',
+  initialOnlineRoomCode,
+  onlineError = null,
   themeId,
   onChangeTheme,
   onStartGame,
+  onCreateOnlineRoom,
+  onJoinOnlineRoom,
   onBackHome,
   onOpenProfile,
 }: PoolHubProps) {
@@ -60,6 +75,12 @@ export function PoolHub({
   const [p2Name, setP2Name] = useState(initialP2Name);
   const [aiDifficulty, setAiDifficulty] = useState<PoolAiDifficulty>(initialAiDifficulty);
   const [breakChoice, setBreakChoice] = useState<PoolBreakChoice>(initialBreakChoice);
+  const [onlineAction, setOnlineAction] = useState<'create' | 'join'>(
+    initialOnlineRoomCode ? 'join' : 'create',
+  );
+  const [onlineMatchMode, setOnlineMatchMode] = useState<PoolMatchMode>('1v1');
+  const [joinCode, setJoinCode] = useState(initialOnlineRoomCode ?? '');
+  const [joinCodeError, setJoinCodeError] = useState<string | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
 
   const [statsOpen, setStatsOpen] = useState(false);
@@ -85,6 +106,28 @@ export function PoolHub({
     e.preventDefault();
     const resolvedPlayer =
       p1Name.trim().slice(0, 18) || profile?.name.trim().slice(0, 18) || 'Player 1';
+
+    if (gameMode === 'online') {
+      if (onlineAction === 'create') {
+        setJoinCodeError(null);
+        onCreateOnlineRoom?.({
+          matchMode: onlineMatchMode,
+          playerName: resolvedPlayer,
+        });
+      } else {
+        const clean = sanitizePoolRoomCode(joinCode);
+        if (!clean) {
+          setJoinCodeError('Enter a valid 4–12 character room code.');
+          return;
+        }
+        setJoinCodeError(null);
+        onJoinOnlineRoom?.({
+          roomCode: clean,
+          playerName: resolvedPlayer,
+        });
+      }
+      return;
+    }
 
     if (gameMode === 'ai') {
       const botName = `AI (${selectedLevel.label})`;
@@ -167,7 +210,7 @@ export function PoolHub({
         {/* Match Setup Card */}
         <form onSubmit={handleSubmit} className="flex flex-col gap-4 w-full">
           <div className="player-card-frame rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
-            {/* Mode Tabs: Local & Vs AI active; Online disabled/Soon */}
+            {/* Mode Tabs: Local, Vs AI, and Online */}
             <SlidingPillGroup
               activeKey={gameMode}
               pillClassName="bg-amber-400 shadow-sm"
@@ -210,23 +253,145 @@ export function PoolHub({
               <button
                 type="button"
                 role="tab"
-                disabled
-                aria-selected="false"
+                aria-selected={gameMode === 'online'}
                 data-testid="pool-tab-online"
-                className="relative z-10 flex flex-col items-center justify-center gap-0 min-h-[44px] sm:h-10 px-1.5 rounded-lg text-[11px] sm:text-xs font-semibold whitespace-nowrap text-blue-200/45 cursor-not-allowed"
+                onClick={() => setGameMode('online')}
+                className={`relative z-10 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[44px] sm:h-10 px-1.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                  gameMode === 'online'
+                    ? 'text-slate-950'
+                    : 'text-blue-100 hover:bg-white/10'
+                }`}
               >
-                <span className="inline-flex items-center gap-1">
-                  <Link2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>Online</span>
-                </span>
-                <span className="text-[9px] font-bold uppercase tracking-wider text-amber-300/65">
-                  Soon
-                </span>
+                <Link2 className="w-4 h-4 shrink-0" />
+                <span>Online</span>
               </button>
             </SlidingPillGroup>
 
-            {/* Local vs Vs AI Setup Fields */}
-            {gameMode === 'local' ? (
+            {/* Local / Vs AI / Online Setup Fields */}
+            {gameMode === 'online' ? (
+              <div key="pool-online-fields" className="flex flex-col gap-3 ui-panel-enter">
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="pool-online-name-input"
+                    className="text-xs font-medium text-blue-100"
+                  >
+                    Your name
+                  </label>
+                  <input
+                    id="pool-online-name-input"
+                    data-testid="pool-online-name-input"
+                    type="text"
+                    value={p1Name}
+                    onChange={(e) => setP1Name(e.target.value)}
+                    placeholder={profile?.name || 'Player 1'}
+                    maxLength={18}
+                    className="h-10 rounded-xl bg-[#052654] border border-white/25 px-3 text-sm font-medium text-white placeholder:text-blue-200/50 focus:outline-none focus:ring-2 focus:ring-amber-300"
+                  />
+                </div>
+
+                <SlidingPillGroup
+                  activeKey={onlineAction}
+                  pillClassName="bg-sky-400 shadow-sm"
+                  className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#052654]"
+                  role="tablist"
+                  ariaLabel="Create or join pool room"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="pool-online-create-tab"
+                    aria-selected={onlineAction === 'create'}
+                    onClick={() => {
+                      setOnlineAction('create');
+                      setJoinCodeError(null);
+                    }}
+                    className={`relative z-10 h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      onlineAction === 'create'
+                        ? 'text-slate-950'
+                        : 'text-blue-100 hover:bg-white/10'
+                    }`}
+                  >
+                    Create Room
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="pool-online-join-tab"
+                    aria-selected={onlineAction === 'join'}
+                    onClick={() => setOnlineAction('join')}
+                    className={`relative z-10 h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      onlineAction === 'join'
+                        ? 'text-slate-950'
+                        : 'text-blue-100 hover:bg-white/10'
+                    }`}
+                  >
+                    Join Room
+                  </button>
+                </SlidingPillGroup>
+
+                {onlineAction === 'create' ? (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-xs font-medium text-blue-100">Room format</span>
+                    <SlidingPillGroup
+                      activeKey={onlineMatchMode}
+                      pillClassName="bg-emerald-400 shadow-sm"
+                      className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#052654]"
+                      role="radiogroup"
+                      ariaLabel="Select online match format"
+                    >
+                      {ONLINE_MODE_OPTIONS.map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          role="radio"
+                          data-testid={`pool-create-mode-${mode}`}
+                          aria-checked={onlineMatchMode === mode}
+                          onClick={() => setOnlineMatchMode(mode)}
+                          className={`relative z-10 h-9 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                            onlineMatchMode === mode
+                              ? 'text-slate-950'
+                              : 'text-blue-100 hover:bg-white/10'
+                          }`}
+                        >
+                          {POOL_MODE_LABELS[mode]}
+                        </button>
+                      ))}
+                    </SlidingPillGroup>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="pool-join-code-input"
+                      className="text-xs font-medium text-blue-100"
+                    >
+                      Room code
+                    </label>
+                    <input
+                      id="pool-join-code-input"
+                      data-testid="pool-join-code-input"
+                      type="text"
+                      value={joinCode}
+                      onChange={(e) => {
+                        setJoinCode(e.target.value.toUpperCase());
+                        if (joinCodeError) setJoinCodeError(null);
+                      }}
+                      placeholder="e.g. A7K2M9"
+                      maxLength={12}
+                      className="h-10 rounded-xl bg-[#052654] border border-white/25 px-3 font-mono text-sm font-bold tracking-widest uppercase text-amber-300 placeholder:text-blue-200/45 placeholder:font-sans placeholder:tracking-normal focus:outline-none focus:ring-2 focus:ring-amber-300"
+                    />
+                  </div>
+                )}
+
+                {(joinCodeError || onlineError) && (
+                  <div
+                    role="alert"
+                    className="rounded-xl bg-rose-950/85 border border-rose-300/60 px-3 py-2 text-xs text-rose-100"
+                  >
+                    {joinCodeError ?? onlineError}
+                  </div>
+                )}
+              </div>
+            ) : gameMode === 'local' ? (
               <div key="pool-local-fields" className="grid grid-cols-1 sm:grid-cols-2 gap-3 ui-panel-enter">
                 <div className="flex flex-col gap-1">
                   <label
@@ -461,7 +626,13 @@ export function PoolHub({
               className="w-full h-12 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 active:scale-[0.99] text-slate-950 font-display font-bold text-lg flex items-center justify-center gap-2 shadow-[0_6px_18px_rgba(16,185,129,0.4)] border-2 border-emerald-200/80 transition-all cursor-pointer"
             >
               <Play className="w-5 h-5 fill-current" />
-              <span>Play 8 Ball Pool</span>
+              <span>
+                {gameMode === 'online'
+                  ? onlineAction === 'create'
+                    ? 'Create Pool Room'
+                    : 'Join Pool Room'
+                  : 'Play 8 Ball Pool'}
+              </span>
             </button>
           </div>
         </form>

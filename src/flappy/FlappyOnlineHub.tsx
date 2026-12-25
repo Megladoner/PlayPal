@@ -10,7 +10,6 @@ import {
   Shuffle,
   Sun,
   Sunset,
-  Trophy,
   Users,
 } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
@@ -345,35 +344,6 @@ export function FlappyOnline({
 
             {tab === 'practice' ? (
               <div key="flappy-practice-panel" className="flex flex-col gap-3.5 ui-panel-enter">
-                {/* Personal Bests Strip */}
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="rounded-xl bg-[#052654] border border-white/15 px-2.5 py-2 flex flex-col items-center">
-                    <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-wider font-semibold text-blue-200/75">
-                      <Trophy className="w-3 h-3 text-amber-300" />
-                      Best
-                    </span>
-                    <span className="font-display text-lg font-bold text-amber-300 tabular-nums leading-tight mt-0.5">
-                      {persisted.bestScore}
-                    </span>
-                  </div>
-                  <div className="rounded-xl bg-[#052654] border border-white/15 px-2.5 py-2 flex flex-col items-center">
-                    <span className="text-[10px] uppercase tracking-wider font-semibold text-blue-200/75">
-                      Custom
-                    </span>
-                    <span className="font-display text-lg font-bold text-sky-300 tabular-nums leading-tight mt-0.5">
-                      {persisted.bestCustomScore > 0 ? persisted.bestCustomScore : '—'}
-                    </span>
-                  </div>
-                  <div className="rounded-xl bg-[#052654] border border-white/15 px-2.5 py-2 flex flex-col items-center">
-                    <span className="text-[10px] uppercase tracking-wider font-semibold text-blue-200/75">
-                      Runs
-                    </span>
-                    <span className="font-display text-lg font-bold text-white tabular-nums leading-tight mt-0.5">
-                      {totals.totalRuns}
-                    </span>
-                  </div>
-                </div>
-
                 {/* Bird Picker */}
                 {renderBirdPicker()}
 

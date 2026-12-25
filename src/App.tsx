@@ -20,6 +20,12 @@ import {
   probeChessRoom,
   sanitizeChessRoomCode,
 } from './chess/onlineProtocol';
+import {
+  getPoolRoomCodeFromUrl,
+  hasSavedPoolSeatToken,
+  probePoolRoom,
+  sanitizePoolRoomCode,
+} from './pool/onlineProtocol';
 import { ChatDrawer } from './components/ChatDrawer';
 import { LandingPage } from './components/LandingPage';
 import { LocalSetup } from './components/LocalSetup';
@@ -131,6 +137,7 @@ function getQueryDefaults(): {
   chessGameFromUrl: string;
   carromRoomFromUrl: string;
   flappyRoomFromUrl: string;
+  poolRoomFromUrl: string;
   playersFromUrl: 2 | 3 | 4 | null;
 } {
   if (typeof window === 'undefined') {
@@ -141,6 +148,7 @@ function getQueryDefaults(): {
       chessGameFromUrl: '',
       carromRoomFromUrl: '',
       flappyRoomFromUrl: '',
+      poolRoomFromUrl: '',
       playersFromUrl: null,
     };
   }
@@ -151,6 +159,8 @@ function getQueryDefaults(): {
     rawRoute === '/carrom' ? sanitizeCarromRoomCode(params.get('room') ?? params.get('game') ?? '') : '';
   const flappyRoomFromUrl =
     rawRoute === '/flappy' ? sanitizeFlappyRoomCode(params.get('room') ?? params.get('game') ?? '') : '';
+  const poolRoomFromUrl =
+    rawRoute === '/pool' ? sanitizePoolRoomCode(params.get('room') ?? params.get('game') ?? '') : '';
   // Carrom, Flappy, and Pool do not treat ?room= as a Ludo invite
   const roomFromUrl =
     rawRoute === '/carrom' || rawRoute === '/flappy' || rawRoute === '/pool'
@@ -171,6 +181,7 @@ function getQueryDefaults(): {
     chessGameFromUrl,
     carromRoomFromUrl,
     flappyRoomFromUrl,
+    poolRoomFromUrl,
     playersFromUrl,
   };
 }
@@ -265,6 +276,16 @@ export default function App() {
   const [activeFlappyInvite, setActiveFlappyInvite] = useState<string | null>(() =>
     loadProfile() && queryDefaults.route === '/flappy' && queryDefaults.flappyRoomFromUrl
       ? queryDefaults.flappyRoomFromUrl
+      : null,
+  );
+  const [pendingPoolInvite, setPendingPoolInvite] = useState<string | null>(() =>
+    !loadProfile() && queryDefaults.route === '/pool' && queryDefaults.poolRoomFromUrl
+      ? queryDefaults.poolRoomFromUrl
+      : null,
+  );
+  const [activePoolInvite, setActivePoolInvite] = useState<string | null>(() =>
+    loadProfile() && queryDefaults.route === '/pool' && queryDefaults.poolRoomFromUrl
+      ? queryDefaults.poolRoomFromUrl
       : null,
   );
   const probedFlappyInviteRef = useRef<string | null>(null);
@@ -1655,6 +1676,40 @@ export default function App() {
         return;
       }
 
+      if (pendingPoolInvite) {
+        const invitedCode = pendingPoolInvite;
+        setPendingPoolInvite(null);
+        setCheckingRoom(true);
+        const result = await probePoolRoom(invitedCode, 2500);
+        setCheckingRoom(false);
+
+        if (!result.exists) {
+          redirectToHomeWithNotice(
+            result.unreachable
+              ? 'Could not reach the pool server. Taking you to the home page…'
+              : `Room ${invitedCode} doesn't exist anymore. Taking you to the home page…`,
+            false,
+          );
+          return;
+        }
+        if (!result.canJoin && !hasSavedPoolSeatToken(invitedCode)) {
+          redirectToHomeWithNotice(
+            result.full || result.status === 'waiting' || result.status === 'playing' || result.status === 'finished'
+              ? `Room ${invitedCode} is full. Taking you to the home page…`
+              : `Room ${invitedCode} doesn't exist anymore. Taking you to the home page…`,
+            false,
+          );
+          return;
+        }
+
+        setActivePoolInvite(invitedCode);
+        setRoute('/pool');
+        if (typeof window !== 'undefined') {
+          window.history.replaceState(null, '', `/pool?room=${encodeURIComponent(invitedCode)}`);
+        }
+        return;
+      }
+
       if (pendingInviteRoom) {
         const invitedCode = pendingInviteRoom;
         setPendingInviteRoom(null);
@@ -1668,6 +1723,7 @@ export default function App() {
       pendingChessInvite,
       pendingFlappyInvite,
       pendingInviteRoom,
+      pendingPoolInvite,
       queryDefaults.playersFromUrl,
       redirectToHomeWithNotice,
     ],
@@ -1850,7 +1906,11 @@ export default function App() {
           mode="onboarding"
           profile={null}
           pendingRoomCode={
-            pendingInviteRoom ?? pendingChessInvite ?? pendingCarromInvite ?? pendingFlappyInvite
+            pendingInviteRoom ??
+            pendingChessInvite ??
+            pendingCarromInvite ??
+            pendingFlappyInvite ??
+            pendingPoolInvite
           }
           onSave={handleSaveOnboardingProfile}
         />
@@ -1969,12 +2029,21 @@ export default function App() {
   }
 
   if (route === '/pool') {
+    const inviteCode = activePoolInvite ?? getPoolRoomCodeFromUrl();
     return (
       <>
         <Suspense fallback={gameRouteFallback}>
           <PoolGame
             profile={profile}
-            onBackHome={() => navigateTo('/')}
+            initialOnlineRoomCode={inviteCode || undefined}
+            onRoomUnavailable={(message) => {
+              setActivePoolInvite(null);
+              redirectToHomeWithNotice(message, false);
+            }}
+            onBackHome={() => {
+              setActivePoolInvite(null);
+              navigateTo('/');
+            }}
             onOpenProfile={() => setProfileMenuOpen(true)}
           />
         </Suspense>

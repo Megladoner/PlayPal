@@ -1,0 +1,19 @@
+{
+  "name": "playpal-pool-rooms",
+  "main": "pool-worker.ts",
+  "compatibility_date": "2025-05-01",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "POOL_ROOMS",
+        "class_name": "PoolRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["PoolRoom"]
+    }
+  ]
+}

@@ -1,22 +1,38 @@
 import {
   ArrowLeft,
   BookOpen,
+  Eye,
+  LogOut,
+  MessageSquare,
   RotateCcw,
   Settings,
   Trophy,
+  Users,
   Volume2,
   VolumeX,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ProfileButton } from '../components/ProfileButton';
 import type { UserProfile } from '../profile/profileStore';
+import { OnlinePoolLobby } from './OnlinePoolLobby';
+import { PoolChatPanel } from './PoolChat';
+import {
+  generatePoolRoomCode,
+  POOL_MODE_LABELS,
+  type PoolMatchMode,
+  type PoolOnlineAimPreview,
+  type PoolOnlineRoomSnapshot,
+  type PoolOnlineShotEvent,
+} from './onlineProtocol';
 import { planPoolAiShot } from './poolAI';
 import { poolAudio } from './poolAudio';
 import { PoolBoard } from './PoolBoard';
 import { PoolHub } from './PoolHub';
 import {
   canPlaceCueBall,
+  clonePoolBalls,
   createShotTelemetry,
   getBallById,
   launchCueBall,
@@ -49,9 +65,12 @@ import {
   type PoolShotTelemetry,
   type PoolThemeId,
 } from './poolTypes';
+import { useOnlinePoolRoom } from './useOnlinePoolRoom';
 
 interface PoolGameProps {
   profile: UserProfile | null;
+  initialOnlineRoomCode?: string;
+  onRoomUnavailable?: (message: string) => void;
   onBackHome: () => void;
   onOpenProfile?: () => void;
 }
@@ -184,12 +203,16 @@ function PlayerHudCard({
   balls,
   isActive,
   accentColor,
+  shooterLabel,
+  isShooterYou,
 }: {
   name: string;
   group: 'solids' | 'stripes' | null;
   balls: ReadonlyArray<PoolBall>;
   isActive: boolean;
   accentColor: string;
+  shooterLabel?: string | null;
+  isShooterYou?: boolean;
 }) {
   const groupIds = group ? getGroupBallIds(group) : [];
   const onEight = isPlayerOnEightBall(balls, group);
@@ -220,6 +243,17 @@ function PlayerHudCard({
           <span className="font-display text-xs sm:text-sm font-bold text-white truncate">
             {name}
           </span>
+          {shooterLabel && (
+            <span
+              className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
+                isShooterYou
+                  ? 'bg-emerald-400 text-slate-950'
+                  : 'bg-amber-400/20 border border-amber-300/50 text-amber-100'
+              }`}
+            >
+              {shooterLabel}
+            </span>
+          )}
         </div>
 
         <span
@@ -281,9 +315,20 @@ function normalizeAngleDelta(from: number, to: number): number {
   return d;
 }
 
-export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) {
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+export function PoolGame({
+  profile,
+  initialOnlineRoomCode,
+  onRoomUnavailable,
+  onBackHome,
+  onOpenProfile,
+}: PoolGameProps) {
   const [screen, setScreen] = useState<'hub' | 'play'>('hub');
-  const [gameMode, setGameMode] = useState<PoolGameMode>('local');
+  const [gameMode, setGameMode] = useState<PoolGameMode>(initialOnlineRoomCode ? 'online' : 'local');
   const [p1Name, setP1Name] = useState(() => profile?.name || 'Player 1');
   const [p2Name, setP2Name] = useState('Player 2');
   const [aiDifficulty, setAiDifficulty] = useState<PoolAiDifficulty>('casual');
@@ -308,6 +353,15 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
   const humanBallsPocketedRef = useRef<number>(0);
   const humanFoulsRef = useRef<number>(0);
 
+  // Online sync refs
+  const isOnlineRef = useRef<boolean>(false);
+  const pendingOnlineSnapshotRef = useRef<PoolOnlineRoomSnapshot | null>(null);
+  const lastProcessedShotSeqRef = useRef<number>(0);
+  const lastOnlineGameNumberRef = useRef<number>(0);
+  const onlineShotInFlightRef = useRef<boolean>(false);
+  const onlineAutoEnteredRef = useRef<boolean>(false);
+  const onlineSnapshotRef = useRef<PoolOnlineRoomSnapshot | null>(null);
+
   // AI animation & timer refs
   const aiTimersRef = useRef<number[]>([]);
   const aiRafRef = useRef<number | null>(null);
@@ -320,6 +374,7 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
   const [aimAngle, setAimAngleState] = useState<number>(0);
   const [aiStatus, setAiStatus] = useState<string | null>(null);
   const [aiPullPower, setAiPullPower] = useState<number | null>(null);
+  const [remotePower, setRemotePower] = useState<number | null>(null);
   const [externalStrike, setExternalStrike] = useState<{
     id: number;
     angle: number;
@@ -327,8 +382,10 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
   } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<'setup' | 'restart' | 'home' | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'setup' | 'restart' | 'home' | 'leave' | null>(null);
+  const [showFinishBanner, setShowFinishBanner] = useState(false);
   const [showResultCard, setShowResultCard] = useState(false);
+  const [onlineHubError, setOnlineHubError] = useState<string | null>(null);
   const resultTimerRef = useRef<number | null>(null);
   const settingsRef = useRef<HTMLDivElement | null>(null);
 
@@ -482,6 +539,25 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
   // Forward ref for triggering AI turn right after physics settles
   const maybeScheduleAiRef = useRef<() => void>(() => {});
 
+  const scheduleFinishTransition = useCallback(
+    (delayMs = 1050) => {
+      clearResultTimer();
+      if (prefersReducedMotion()) {
+        setShowFinishBanner(false);
+        setShowResultCard(true);
+        return;
+      }
+      setShowFinishBanner(true);
+      setShowResultCard(false);
+      resultTimerRef.current = window.setTimeout(() => {
+        resultTimerRef.current = null;
+        setShowFinishBanner(false);
+        setShowResultCard(true);
+      }, delayMs);
+    },
+    [clearResultTimer],
+  );
+
   // Fixed-timestep 60 Hz physics loop
   const runPhysicsLoop = useCallback(() => {
     const step = (nowMs: number) => {
@@ -537,80 +613,103 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
       }
 
       if (settledNow && telemetry && preShotBallsRef.current) {
-        const shooter = preShotShooterRef.current;
-        const { nextState, summary } = evaluatePoolShot(
-          g,
-          preShotBallsRef.current,
-          g.balls,
-          telemetry,
-        );
+        if (isOnlineRef.current) {
+          // Online mode: apply server-authoritative post-shot state
+          const authoritative = pendingOnlineSnapshotRef.current;
+          pendingOnlineSnapshotRef.current = null;
+          onlineShotInFlightRef.current = false;
+          telemetryRef.current = null;
+          preShotBallsRef.current = null;
 
-        // Track stats for human (or P1 in local)
-        const trackedPlayer: PoolPlayerId =
-          nextState.config.mode === 'ai' && nextState.config.aiSide === 'p1' ? 'p2' : 'p1';
-        if (shooter === trackedPlayer) {
-          humanBallsPocketedRef.current += summary.pocketedObjectIds.filter(
-            (id) => id !== CUE_BALL_ID,
-          ).length;
-          if (summary.foul) {
-            humanFoulsRef.current += 1;
+          if (authoritative) {
+            const nextState: PoolGameState = {
+              ...authoritative.gameState,
+              balls: clonePoolBalls(authoritative.gameState.balls),
+            };
+            gameRef.current = nextState;
+            if (nextState.turnPhase === 'gameover') {
+              poolAudio.playWin();
+              scheduleFinishTransition(1100);
+            } else {
+              if (nextState.statusTone === 'foul') {
+                poolAudio.playFoul();
+              }
+              aimAtRack(nextState.balls);
+            }
           }
-        }
-
-        gameRef.current = nextState;
-        telemetryRef.current = null;
-        preShotBallsRef.current = null;
-
-        if (nextState.turnPhase === 'gameover' && nextState.result) {
-          poolAudio.playWin();
-          stopAiSequence();
-
-          // Record lifetime stats strictly once per finished match
-          const matchId = matchIdRef.current;
-          if (matchId && recordedMatchIdRef.current !== matchId) {
-            recordedMatchIdRef.current = matchId;
-            const humanWon = nextState.result.winner === trackedPlayer;
-            const diff = nextState.config.aiDifficulty ?? 'casual';
-            const oppLabel =
-              nextState.config.mode === 'ai'
-                ? nextState.players[nextState.config.aiSide ?? 'p2'].name
-                : nextState.players.p2.name;
-
-            recordPoolMatch({
-              id: matchId,
-              mode: nextState.config.mode,
-              result: humanWon ? 'win' : 'loss',
-              opponentLabel: oppLabel,
-              difficulty: nextState.config.mode === 'ai' ? diff : undefined,
-              shotCount: nextState.shotCount,
-              ballsPocketed: humanBallsPocketedRef.current,
-              foulsCommitted: humanFoulsRef.current,
-              cleanEightBallWin: humanWon && nextState.result.reason === 'legal_8ball',
-            });
-          }
-
-          clearResultTimer();
-          resultTimerRef.current = window.setTimeout(() => {
-            setShowResultCard(true);
-          }, 680);
         } else {
-          if (summary.foul) {
-            poolAudio.playFoul();
+          const shooter = preShotShooterRef.current;
+          const { nextState, summary } = evaluatePoolShot(
+            g,
+            preShotBallsRef.current,
+            g.balls,
+            telemetry,
+          );
+
+          // Track stats for human (or P1 in local)
+          const trackedPlayer: PoolPlayerId =
+            nextState.config.mode === 'ai' && nextState.config.aiSide === 'p1' ? 'p2' : 'p1';
+          if (shooter === trackedPlayer) {
+            humanBallsPocketedRef.current += summary.pocketedObjectIds.filter(
+              (id) => id !== CUE_BALL_ID,
+            ).length;
+            if (summary.foul) {
+              humanFoulsRef.current += 1;
+            }
           }
-          // Gently re-aim toward a valid ball for the next shooter
-          const cue = getBallById(nextState.balls, CUE_BALL_ID);
-          const group = nextState.players[nextState.currentTurn].group;
-          const preferred =
-            nextState.balls.find((b) => {
-              if (b.pocketed || b.id === CUE_BALL_ID) return false;
-              if (!group) return b.id !== EIGHT_BALL_ID;
-              if (isPlayerOnEightBall(nextState.balls, group)) return b.id === EIGHT_BALL_ID;
-              return group === 'solids' ? b.id >= 1 && b.id <= 7 : b.id >= 9 && b.id <= 15;
-            }) ?? nextState.balls.find((b) => !b.pocketed && b.id !== CUE_BALL_ID);
-          if (cue && preferred) {
-            setAimAngle(Math.atan2(preferred.y - cue.y, preferred.x - cue.x));
+
+          gameRef.current = nextState;
+          telemetryRef.current = null;
+          preShotBallsRef.current = null;
+
+          if (nextState.turnPhase === 'gameover' && nextState.result) {
+            poolAudio.playWin();
+            stopAiSequence();
+
+            // Record lifetime stats strictly once per finished match
+            const matchId = matchIdRef.current;
+            if (matchId && recordedMatchIdRef.current !== matchId && nextState.config.mode !== 'online') {
+              recordedMatchIdRef.current = matchId;
+              const humanWon = nextState.result.winner === trackedPlayer;
+              const diff = nextState.config.aiDifficulty ?? 'casual';
+              const oppLabel =
+                nextState.config.mode === 'ai'
+                  ? nextState.players[nextState.config.aiSide ?? 'p2'].name
+                  : nextState.players.p2.name;
+
+              recordPoolMatch({
+                id: matchId,
+                mode: nextState.config.mode,
+                result: humanWon ? 'win' : 'loss',
+                opponentLabel: oppLabel,
+                difficulty: nextState.config.mode === 'ai' ? diff : undefined,
+                shotCount: nextState.shotCount,
+                ballsPocketed: humanBallsPocketedRef.current,
+                foulsCommitted: humanFoulsRef.current,
+                cleanEightBallWin: humanWon && nextState.result.reason === 'legal_8ball',
+              });
+            }
+
+            scheduleFinishTransition(680);
+          } else {
+            if (summary.foul) {
+              poolAudio.playFoul();
+            }
+            // Gently re-aim toward a valid ball for the next shooter
+            const cue = getBallById(nextState.balls, CUE_BALL_ID);
+            const group = nextState.players[nextState.currentTurn].group;
+            const preferred =
+              nextState.balls.find((b) => {
+                if (b.pocketed || b.id === CUE_BALL_ID) return false;
+                if (!group) return b.id !== EIGHT_BALL_ID;
+                if (isPlayerOnEightBall(nextState.balls, group)) return b.id === EIGHT_BALL_ID;
+                return group === 'solids' ? b.id >= 1 && b.id <= 7 : b.id >= 9 && b.id <= 15;
+              }) ?? nextState.balls.find((b) => !b.pocketed && b.id !== CUE_BALL_ID);
+            if (cue && preferred) {
+              setAimAngle(Math.atan2(preferred.y - cue.y, preferred.x - cue.x));
+            }
+            maybeScheduleAiRef.current();
           }
-          maybeScheduleAiRef.current();
         }
       }
 
@@ -630,22 +729,258 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
       accumulatorRef.current = 0;
       rafRef.current = requestAnimationFrame(step);
     }
-  }, [clearResultTimer, setAimAngle, stopAiSequence]);
+  }, [aimAtRack, scheduleFinishTransition, setAimAngle, stopAiSequence]);
 
-  const handlePlaceCueBall = useCallback((x: number, y: number) => {
-    const g = gameRef.current;
-    if (g.turnPhase !== 'aiming' || g.ballInHand === 'none') return;
-    if (g.config.mode === 'ai' && g.config.aiSide === g.currentTurn) return;
-    if (!canPlaceCueBall(g.balls, x, y, g.ballInHand)) return;
-    const cue = getBallById(g.balls, CUE_BALL_ID);
-    if (!cue) return;
-    cue.x = x;
-    cue.y = y;
-    cue.vx = 0;
-    cue.vy = 0;
-    cue.pocketed = false;
-    setRenderVersion((v) => v + 1);
-  }, []);
+  const applyOnlineSnapshot = useCallback(
+    (snap: PoolOnlineRoomSnapshot) => {
+      onlineSnapshotRef.current = snap;
+      const isNewGame = snap.gameNumber !== lastOnlineGameNumberRef.current;
+      if (isNewGame) {
+        lastOnlineGameNumberRef.current = snap.gameNumber;
+        lastProcessedShotSeqRef.current = snap.lastShot?.seq ?? 0;
+        onlineShotInFlightRef.current = false;
+        pendingOnlineSnapshotRef.current = null;
+        stopPhysicsLoop();
+        clearResultTimer();
+        pocketAnimsRef.current = [];
+        telemetryRef.current = null;
+        preShotBallsRef.current = null;
+        setShowFinishBanner(false);
+        setShowResultCard(false);
+        setRemotePower(null);
+      }
+
+      if (snap.status === 'waiting') {
+        setShowFinishBanner(false);
+        setShowResultCard(false);
+        setRemotePower(null);
+        return;
+      }
+
+      setScreen('play');
+      setGameMode('online');
+
+      if (onlineShotInFlightRef.current) {
+        pendingOnlineSnapshotRef.current = snap;
+        return;
+      }
+
+      const nextState: PoolGameState = {
+        ...snap.gameState,
+        balls: clonePoolBalls(snap.gameState.balls),
+      };
+      gameRef.current = nextState;
+
+      if (isNewGame) {
+        aimAtRack(nextState.balls);
+      }
+
+      if (snap.status === 'finished' && nextState.turnPhase === 'gameover') {
+        if (!showResultCard && !resultTimerRef.current) {
+          scheduleFinishTransition(900);
+        }
+      } else if (snap.status === 'playing') {
+        setShowFinishBanner(false);
+        setShowResultCard(false);
+      }
+
+      setRenderVersion((v) => v + 1);
+    },
+    [aimAtRack, clearResultTimer, scheduleFinishTransition, showResultCard, stopPhysicsLoop],
+  );
+
+  const replayOnlineShot = useCallback(
+    (shot: PoolOnlineShotEvent, snap: PoolOnlineRoomSnapshot) => {
+      onlineSnapshotRef.current = snap;
+      if (shot.seq <= lastProcessedShotSeqRef.current) {
+        applyOnlineSnapshot(snap);
+        return;
+      }
+      lastProcessedShotSeqRef.current = shot.seq;
+      pendingOnlineSnapshotRef.current = snap;
+      onlineShotInFlightRef.current = true;
+      setRemotePower(null);
+
+      // Replay deterministically from authoritative preBalls
+      stopPhysicsLoop();
+      pocketAnimsRef.current = [];
+      const replayBalls = clonePoolBalls(shot.preBalls);
+      const cue = getBallById(replayBalls, CUE_BALL_ID);
+      if (cue) {
+        cue.x = shot.cueX;
+        cue.y = shot.cueY;
+        cue.pocketed = false;
+      }
+
+      if (!launchCueBall(replayBalls, { angle: shot.angle, power: shot.power })) {
+        onlineShotInFlightRef.current = false;
+        applyOnlineSnapshot(snap);
+        return;
+      }
+
+      poolAudio.playCueStrike(shot.power);
+      externalStrikeSeqRef.current += 1;
+      setExternalStrike({
+        id: externalStrikeSeqRef.current,
+        angle: shot.angle,
+        power: shot.power,
+      });
+
+      preShotBallsRef.current = clonePoolBalls(shot.preBalls);
+      preShotShooterRef.current = shot.shooterTeam === 0 ? 'p1' : 'p2';
+      telemetryRef.current = createShotTelemetry();
+      gameRef.current = {
+        ...gameRef.current,
+        balls: replayBalls,
+        turnPhase: 'moving',
+        ballInHand: 'none',
+        statusMessage: null,
+      };
+      setScreen('play');
+      setRenderVersion((v) => v + 1);
+      runPhysicsLoop();
+    },
+    [applyOnlineSnapshot, runPhysicsLoop, stopPhysicsLoop],
+  );
+
+  const handleRemoteAimPreview = useCallback(
+    (preview: PoolOnlineAimPreview) => {
+      const snap = onlineSnapshotRef.current;
+      if (!snap || snap.status !== 'playing' || onlineShotInFlightRef.current) return;
+      if (preview.shooterId === snap.yourId) return;
+      setAimAngle(preview.angle);
+      setRemotePower(preview.power);
+      if (preview.ballInHand) {
+        const cue = getBallById(gameRef.current.balls, CUE_BALL_ID);
+        if (cue) {
+          cue.x = preview.cueX;
+          cue.y = preview.cueY;
+          setRenderVersion((v) => v + 1);
+        }
+      }
+    },
+    [setAimAngle],
+  );
+
+  const handleOnlineFatalExit = useCallback(
+    (message: string) => {
+      isOnlineRef.current = false;
+      onlineShotInFlightRef.current = false;
+      pendingOnlineSnapshotRef.current = null;
+      stopPhysicsLoop();
+      clearResultTimer();
+      setScreen('hub');
+      setOnlineHubError(message);
+      onRoomUnavailable?.(message);
+    },
+    [clearResultTimer, onRoomUnavailable, stopPhysicsLoop],
+  );
+
+  const online = useOnlinePoolRoom({
+    profile,
+    delegateFatalRedirect: Boolean(onRoomUnavailable),
+    onShotEvent: replayOnlineShot,
+    onAimPreview: handleRemoteAimPreview,
+    onSnapshotSync: applyOnlineSnapshot,
+    onFatalExit: handleOnlineFatalExit,
+  });
+
+  isOnlineRef.current = Boolean(online.activeRoom);
+
+  useEffect(() => {
+    if (!initialOnlineRoomCode || onlineAutoEnteredRef.current) return;
+    onlineAutoEnteredRef.current = true;
+    setGameMode('online');
+    setOnlineHubError(null);
+    online.enterRoom({
+      roomCode: initialOnlineRoomCode,
+      mode: 'join',
+      matchMode: '1v1',
+      playerName: profile?.name.trim().slice(0, 18) || 'Player',
+    });
+  }, [initialOnlineRoomCode, online, profile?.name]);
+
+  const handleCreateOnlineRoom = useCallback(
+    (opts: { matchMode: PoolMatchMode; playerName: string }) => {
+      setOnlineHubError(null);
+      setP1Name(opts.playerName);
+      setGameMode('online');
+      lastOnlineGameNumberRef.current = 0;
+      lastProcessedShotSeqRef.current = 0;
+      online.enterRoom({
+        roomCode: generatePoolRoomCode(6),
+        mode: 'create',
+        matchMode: opts.matchMode,
+        playerName: opts.playerName,
+      });
+    },
+    [online],
+  );
+
+  const handleJoinOnlineRoom = useCallback(
+    (opts: { roomCode: string; playerName: string }) => {
+      setOnlineHubError(null);
+      setP1Name(opts.playerName);
+      setGameMode('online');
+      lastOnlineGameNumberRef.current = 0;
+      lastProcessedShotSeqRef.current = 0;
+      online.enterRoom({
+        roomCode: opts.roomCode,
+        mode: 'join',
+        matchMode: '1v1',
+        playerName: opts.playerName,
+      });
+    },
+    [online],
+  );
+
+  const handleBoardAimChange = useCallback(
+    (angle: number) => {
+      setAimAngle(angle);
+      const snap = online.snapshot;
+      if (
+        online.activeRoom &&
+        snap &&
+        snap.status === 'playing' &&
+        snap.activeShooterId === snap.yourId &&
+        !onlineShotInFlightRef.current
+      ) {
+        const cue = getBallById(gameRef.current.balls, CUE_BALL_ID);
+        online.sendAimPreview({
+          angle,
+          power: null,
+          cueX: cue?.x,
+          cueY: cue?.y,
+        });
+      }
+    },
+    [online, setAimAngle],
+  );
+
+  const handlePlaceCueBall = useCallback(
+    (x: number, y: number) => {
+      const g = gameRef.current;
+      if (g.turnPhase !== 'aiming' || g.ballInHand === 'none') return;
+      if (g.config.mode === 'ai' && g.config.aiSide === g.currentTurn) return;
+      if (online.activeRoom) {
+        const snap = online.snapshot;
+        if (!snap || snap.status !== 'playing' || snap.activeShooterId !== snap.yourId) return;
+      }
+      if (!canPlaceCueBall(g.balls, x, y, g.ballInHand)) return;
+      const cue = getBallById(g.balls, CUE_BALL_ID);
+      if (!cue) return;
+      cue.x = x;
+      cue.y = y;
+      cue.vx = 0;
+      cue.vy = 0;
+      cue.pocketed = false;
+      setRenderVersion((v) => v + 1);
+      if (online.activeRoom) {
+        online.sendPlaceCueBall(x, y);
+      }
+    },
+    [online],
+  );
 
   const launchShot = useCallback(
     (angle: number, power: number, isAi = false) => {
@@ -679,10 +1014,30 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
   const handleShoot = useCallback(
     (angle: number, power: number) => {
       const g = gameRef.current;
+      if (online.activeRoom) {
+        const snap = online.snapshot;
+        if (
+          !snap ||
+          snap.status !== 'playing' ||
+          snap.activeShooterId !== snap.yourId ||
+          onlineShotInFlightRef.current
+        ) {
+          return;
+        }
+        poolAudio.unlock();
+        const cue = getBallById(g.balls, CUE_BALL_ID);
+        online.sendShoot({
+          angle,
+          power,
+          cueX: g.ballInHand !== 'none' ? cue?.x : undefined,
+          cueY: g.ballInHand !== 'none' ? cue?.y : undefined,
+        });
+        return;
+      }
       if (g.config.mode === 'ai' && g.config.aiSide === g.currentTurn) return;
       launchShot(angle, power, false);
     },
-    [launchShot],
+    [launchShot, online],
   );
 
   const maybeScheduleAiTurn = useCallback(() => {
@@ -819,7 +1174,36 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen, renderVersion]);
 
-  const requestExit = (action: 'setup' | 'restart' | 'home') => {
+  const handleLeaveOnlineRoom = useCallback(() => {
+    stopAiSequence();
+    stopPhysicsLoop();
+    clearResultTimer();
+    onlineShotInFlightRef.current = false;
+    pendingOnlineSnapshotRef.current = null;
+    lastOnlineGameNumberRef.current = 0;
+    lastProcessedShotSeqRef.current = 0;
+    setShowFinishBanner(false);
+    setShowResultCard(false);
+    setRemotePower(null);
+    setSettingsOpen(false);
+    online.leaveRoom();
+    setScreen('hub');
+  }, [clearResultTimer, online, stopAiSequence, stopPhysicsLoop]);
+
+  const requestExit = (action: 'setup' | 'restart' | 'home' | 'leave') => {
+    if (online.activeRoom) {
+      if (action === 'leave' || action === 'setup' || action === 'home') {
+        const snap = online.snapshot;
+        if (snap && snap.status === 'playing' && snap.yourRole === 'player') {
+          setConfirmAction(action === 'home' ? 'home' : 'leave');
+          return;
+        }
+        handleLeaveOnlineRoom();
+        if (action === 'home') onBackHome();
+      }
+      return;
+    }
+
     const g = gameRef.current;
     if (g.shotCount > 0 && g.turnPhase !== 'gameover') {
       setConfirmAction(action);
@@ -835,7 +1219,7 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
       stopPhysicsLoop();
       clearResultTimer();
       onBackHome();
-    } else {
+    } else if (action === 'restart') {
       handleRestartMatch();
     }
   };
@@ -843,22 +1227,52 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
   const executeConfirm = () => {
     const action = confirmAction;
     setConfirmAction(null);
-    if (action === 'setup') {
+    if (action === 'leave') {
+      handleLeaveOnlineRoom();
+    } else if (action === 'setup') {
       stopAiSequence();
       stopPhysicsLoop();
       clearResultTimer();
       setScreen('hub');
     } else if (action === 'home') {
-      stopAiSequence();
-      stopPhysicsLoop();
-      clearResultTimer();
+      if (online.activeRoom) {
+        handleLeaveOnlineRoom();
+      } else {
+        stopAiSequence();
+        stopPhysicsLoop();
+        clearResultTimer();
+      }
       onBackHome();
     } else if (action === 'restart') {
       handleRestartMatch();
     }
   };
 
-  if (screen === 'hub') {
+  // Online Lobby View (before match starts)
+  if (online.activeRoom && (!online.snapshot || online.snapshot.status === 'waiting')) {
+    return (
+      <OnlinePoolLobby
+        roomCode={online.activeRoom.roomCode}
+        matchMode={online.activeRoom.matchMode}
+        snapshot={online.snapshot}
+        profile={profile}
+        connectionStatus={online.connectionStatus}
+        errorMessage={online.errorMessage}
+        activeNotice={online.activeNotice}
+        chatOpen={online.chatOpen}
+        messages={online.messages}
+        unreadChat={online.unreadChat}
+        onToggleChat={() => online.setChatOpen((o) => !o)}
+        onSendChat={online.sendChat}
+        onChangeMatchMode={online.sendSetMode}
+        onAssignSeat={online.sendAssignSeat}
+        onStartMatch={online.sendStartGame}
+        onLeaveRoom={handleLeaveOnlineRoom}
+      />
+    );
+  }
+
+  if (screen === 'hub' && !online.activeRoom) {
     return (
       <PoolHub
         profile={profile}
@@ -867,9 +1281,13 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
         initialP2Name={p2Name}
         initialAiDifficulty={aiDifficulty}
         initialBreakChoice={breakChoice}
+        initialOnlineRoomCode={initialOnlineRoomCode}
+        onlineError={onlineHubError}
         themeId={themeId}
         onChangeTheme={handleChangeTheme}
         onStartGame={startMatch}
+        onCreateOnlineRoom={handleCreateOnlineRoom}
+        onJoinOnlineRoom={handleJoinOnlineRoom}
         onBackHome={onBackHome}
         onOpenProfile={onOpenProfile}
       />
@@ -879,11 +1297,41 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
   const g = gameRef.current;
   const activePlayer: PoolPlayerId = g.currentTurn;
   const currentGroup = g.players[activePlayer].group;
+  const isOnline = Boolean(online.activeRoom && online.snapshot);
+  const onlineSnap = online.snapshot;
+  const isOnlineSpectator = Boolean(isOnline && onlineSnap?.yourRole === 'spectator');
+  const activeShooter =
+    onlineSnap?.participants.find((p) => p.id === onlineSnap.activeShooterId) ?? null;
+  const isMyOnlineTurn = Boolean(
+    isOnline &&
+      onlineSnap &&
+      onlineSnap.status === 'playing' &&
+      onlineSnap.activeShooterId === onlineSnap.yourId &&
+      !onlineShotInFlightRef.current,
+  );
   const isAiTurn =
+    !isOnline &&
     g.config.mode === 'ai' &&
     g.config.aiSide === activePlayer &&
     g.turnPhase !== 'gameover';
-  const isBoardInputDisabled = g.turnPhase !== 'aiming' || isAiTurn;
+  const isBoardInputDisabled = isOnline
+    ? g.turnPhase !== 'aiming' || !isMyOnlineTurn
+    : g.turnPhase !== 'aiming' || isAiTurn;
+
+  // Mutual Rematch state (online)
+  const onlineActivePlayers = onlineSnap
+    ? onlineSnap.participants.filter((p) => p.role === 'player' && p.connected)
+    : [];
+  const rematchReadySet = new Set(onlineSnap?.rematchReadyIds ?? []);
+  const rematchReadyCount = onlineActivePlayers.filter((p) => rematchReadySet.has(p.id)).length;
+  const rematchTotalCount = onlineActivePlayers.length;
+  const iVotedRematch = Boolean(onlineSnap && rematchReadySet.has(onlineSnap.yourId));
+  const otherRematchVoter = onlineActivePlayers.find(
+    (p) => onlineSnap && p.id !== onlineSnap.yourId && rematchReadySet.has(p.id),
+  );
+  const showRematchPulse = Boolean(
+    isOnline && !isOnlineSpectator && !iVotedRematch && rematchReadyCount > 0,
+  );
 
   const statusToneClass =
     g.statusTone === 'foul'
@@ -893,6 +1341,23 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
         : g.statusTone === 'win'
           ? 'bg-amber-950/92 border-amber-300/80 text-amber-100'
           : 'bg-[#052654]/92 border-white/20 text-blue-100';
+
+  const teamAShooterLabel =
+    isOnline && onlineSnap?.activeTeam === 0 && onlineSnap.matchMode !== '1v1' && activeShooter
+      ? activeShooter.id === onlineSnap.yourId
+        ? 'Your shot'
+        : activeShooter.name
+      : isOnline && onlineSnap?.activeTeam === 0 && onlineSnap.yourId === activeShooter?.id
+        ? 'You'
+        : null;
+  const teamBShooterLabel =
+    isOnline && onlineSnap?.activeTeam === 1 && onlineSnap.matchMode !== '1v1' && activeShooter
+      ? activeShooter.id === onlineSnap.yourId
+        ? 'Your shot'
+        : activeShooter.name
+      : isOnline && onlineSnap?.activeTeam === 1 && onlineSnap.yourId === activeShooter?.id
+        ? 'You'
+        : null;
 
   return (
     <div
@@ -905,24 +1370,70 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
           <button
             type="button"
             data-testid="pool-back-setup-btn"
-            onClick={() => requestExit('setup')}
+            onClick={() => requestExit(isOnline ? 'leave' : 'setup')}
             className="h-9 px-2.5 sm:px-3 rounded-full bg-[#083875]/92 hover:bg-[#0b4ca0] border border-amber-400/80 text-white font-display text-xs font-semibold inline-flex items-center gap-1 shadow-md transition-colors cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-            <span>Setup</span>
+            <span>{isOnline ? 'Leave' : 'Setup'}</span>
           </button>
 
-          <button
-            type="button"
-            data-testid="pool-home-btn"
-            onClick={() => requestExit('home')}
-            className="hidden sm:inline-flex h-9 px-3 rounded-full bg-[#052654]/85 hover:bg-[#083875] border border-white/20 text-blue-100 text-xs font-semibold items-center gap-1 transition-colors cursor-pointer shrink-0"
-          >
-            <span>Home</span>
-          </button>
+          {!isOnline && (
+            <button
+              type="button"
+              data-testid="pool-home-btn"
+              onClick={() => requestExit('home')}
+              className="hidden sm:inline-flex h-9 px-3 rounded-full bg-[#052654]/85 hover:bg-[#083875] border border-white/20 text-blue-100 text-xs font-semibold items-center gap-1 transition-colors cursor-pointer shrink-0"
+            >
+              <span>Home</span>
+            </button>
+          )}
+
+          {isOnline && onlineSnap && (
+            <span className="px-2 py-1 rounded-full bg-[#052654]/90 border border-white/15 text-[10px] font-bold text-amber-200 inline-flex items-center gap-1 shrink-0">
+              <Users className="w-3 h-3 text-amber-300" />
+              {POOL_MODE_LABELS[onlineSnap.matchMode]}
+            </span>
+          )}
+
+          {isOnlineSpectator && (
+            <span className="px-2 py-1 rounded-full bg-sky-500/20 border border-sky-300/45 text-[10px] font-bold text-sky-100 inline-flex items-center gap-1 shrink-0">
+              <Eye className="w-3 h-3" />
+              Watching
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {isOnline && (
+            <button
+              type="button"
+              data-testid="pool-game-chat-btn"
+              onClick={() => online.setChatOpen((o) => !o)}
+              aria-expanded={online.chatOpen}
+              aria-label="Toggle chat"
+              className={`relative h-9 px-2.5 sm:px-3 rounded-full border font-display text-xs font-semibold inline-flex items-center gap-1 shadow-md transition-colors cursor-pointer shrink-0 ${
+                online.chatOpen
+                  ? 'bg-amber-400 border-amber-200 text-slate-950'
+                  : 'bg-[#083875]/92 hover:bg-[#0b4ca0] border-amber-400/80 text-white'
+              }`}
+            >
+              <MessageSquare
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  online.chatOpen ? 'text-slate-950' : 'text-amber-300'
+                }`}
+              />
+              <span className="hidden sm:inline">Chat</span>
+              {!online.chatOpen && online.unreadChat > 0 && (
+                <span
+                  data-testid="pool-game-chat-unread"
+                  className="min-w-[16px] h-[16px] px-1 rounded-full bg-rose-500 text-[9px] font-bold text-white flex items-center justify-center tabular-nums"
+                >
+                  {online.unreadChat > 99 ? '99+' : online.unreadChat}
+                </span>
+              )}
+            </button>
+          )}
+
           {/* Single Settings Gear Menu */}
           <div ref={settingsRef} className="relative">
             <button
@@ -1041,20 +1552,36 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
                   <span>Rule</span>
                 </button>
 
-                {/* Restart */}
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="pool-settings-restart"
-                  onClick={() => {
-                    setSettingsOpen(false);
-                    requestExit('restart');
-                  }}
-                  className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-amber-200 hover:bg-amber-400/15 transition-colors cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4 text-amber-300 shrink-0" />
-                  <span>Restart</span>
-                </button>
+                {/* Restart / Leave Room */}
+                {isOnline ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="pool-settings-leave"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      requestExit('leave');
+                    }}
+                    className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-rose-200 hover:bg-rose-500/15 transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4 text-rose-300 shrink-0" />
+                    <span>Leave Room</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="pool-settings-restart"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      requestExit('restart');
+                    }}
+                    className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-amber-200 hover:bg-amber-400/15 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4 text-amber-300 shrink-0" />
+                    <span>Restart</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -1067,7 +1594,7 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
         </div>
       </header>
 
-      {/* Player HUD Strip */}
+      {/* Player / Team HUD Strip */}
       <section className="w-full max-w-[980px] flex items-stretch gap-2 shrink-0">
         <PlayerHudCard
           name={g.players.p1.name}
@@ -1075,6 +1602,10 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
           balls={g.balls}
           isActive={g.turnPhase !== 'gameover' && activePlayer === 'p1'}
           accentColor="#fbbf24"
+          shooterLabel={teamAShooterLabel}
+          isShooterYou={Boolean(
+            isOnline && onlineSnap?.activeTeam === 0 && onlineSnap.activeShooterId === onlineSnap.yourId,
+          )}
         />
         <PlayerHudCard
           name={g.players.p2.name}
@@ -1082,8 +1613,23 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
           balls={g.balls}
           isActive={g.turnPhase !== 'gameover' && activePlayer === 'p2'}
           accentColor="#38bdf8"
+          shooterLabel={teamBShooterLabel}
+          isShooterYou={Boolean(
+            isOnline && onlineSnap?.activeTeam === 1 && onlineSnap.activeShooterId === onlineSnap.yourId,
+          )}
         />
       </section>
+
+      {/* Reconnecting Banner (online) */}
+      {isOnline && online.connectionStatus === 'reconnecting' && (
+        <div
+          role="status"
+          className="w-full max-w-[980px] px-3 py-1 rounded-full bg-amber-500/20 border border-amber-300/60 text-[11px] font-semibold text-amber-100 inline-flex items-center justify-center gap-1.5 shrink-0"
+        >
+          <WifiOff className="w-3 h-3 text-amber-300" />
+          <span>Reconnecting…</span>
+        </div>
+      )}
 
       {/* Live Status / Foul / Ball-in-Hand Banner */}
       <div className="w-full max-w-[980px] min-h-[26px] flex items-center justify-center shrink-0">
@@ -1106,11 +1652,17 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
           </div>
         ) : g.turnPhase === 'aiming' ? (
           <div className="px-3 py-0.5 rounded-full bg-[#052654]/65 border border-white/15 text-[11px] font-medium text-blue-100/80 text-center truncate max-w-full">
-            {g.ballInHand === 'behind-head-string'
-              ? 'Drag cue ball behind the line · Drag felt to aim'
-              : g.ballInHand === 'anywhere'
-                ? 'Ball-in-hand: drag cue ball anywhere · Drag felt to aim'
-                : `${g.players[activePlayer].name}'s turn · Drag felt to aim`}
+            {isOnline
+              ? isMyOnlineTurn
+                ? g.ballInHand !== 'none'
+                  ? 'Your shot · Ball-in-hand: place cue ball & aim'
+                  : 'Your shot · Drag felt to aim, pull to shoot'
+                : `${activeShooter?.name ?? g.players[activePlayer].name} is shooting…`
+              : g.ballInHand === 'behind-head-string'
+                ? 'Drag cue ball behind the line · Drag felt to aim'
+                : g.ballInHand === 'anywhere'
+                  ? 'Ball-in-hand: drag cue ball anywhere · Drag felt to aim'
+                  : `${g.players[activePlayer].name}'s turn · Drag felt to aim`}
           </div>
         ) : null}
       </div>
@@ -1128,15 +1680,65 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
           aimAngle={aimAngle}
           renderVersion={renderVersion}
           disabled={isBoardInputDisabled}
-          externalCuePower={isAiTurn ? aiPullPower : null}
-          showGuideWhenDisabled={isAiTurn && g.turnPhase === 'aiming'}
+          externalCuePower={isAiTurn ? aiPullPower : isOnline && !isMyOnlineTurn ? remotePower : null}
+          showGuideWhenDisabled={
+            (isAiTurn || (isOnline && !isMyOnlineTurn)) && g.turnPhase === 'aiming'
+          }
           externalStrike={externalStrike}
-          statusHint={isAiTurn ? aiStatus ?? 'AI turn…' : undefined}
-          onAimChange={setAimAngle}
+          statusHint={
+            isAiTurn
+              ? aiStatus ?? 'AI turn…'
+              : isOnline && !isMyOnlineTurn
+                ? `${activeShooter?.name ?? 'Opponent'} is aiming…`
+                : undefined
+          }
+          onAimChange={handleBoardAimChange}
           onPlaceCueBall={handlePlaceCueBall}
           onShoot={handleShoot}
         />
+
+        {/* Smooth Finish Beat Banner over frozen table */}
+        {g.turnPhase === 'gameover' && g.result && showFinishBanner && !showResultCard && (
+          <div
+            data-testid="pool-finish-banner"
+            className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center p-4"
+          >
+            <div className="flappy-results-card-in rounded-3xl bg-[#06285a]/95 border-2 border-amber-300 shadow-[0_18px_48px_rgba(2,10,28,0.8)] px-7 py-5 text-center">
+              <div className="text-[11px] font-bold uppercase tracking-widest text-amber-300">
+                Match Over
+              </div>
+              <div className="font-display text-2xl sm:text-3xl font-bold text-white mt-1">
+                {g.result.headline}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Docked In-Game Chat Drawer (Online) */}
+        {isOnline && online.chatOpen && (
+          <div className="absolute right-1 bottom-1 z-30 w-[min(320px,calc(100vw-16px))] shadow-2xl">
+            <PoolChatPanel
+              open={online.chatOpen}
+              onClose={() => online.setChatOpen(false)}
+              messages={online.messages}
+              onSend={online.sendChat}
+            />
+          </div>
+        )}
       </main>
+
+      {/* Non-blocking Join/Leave/Notice Toast */}
+      {isOnline && online.activeNotice && (
+        <div
+          key={online.activeNotice.id}
+          data-testid="pool-game-notice"
+          role="status"
+          aria-live="polite"
+          className="ui-toast-enter pointer-events-none fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-max max-w-[calc(100vw-24px)] rounded-xl bg-[#052654]/95 border border-sky-300/70 px-3.5 py-2 text-center text-xs font-semibold text-sky-100 shadow-lg backdrop-blur-sm"
+        >
+          {online.activeNotice.text}
+        </div>
+      )}
 
       {/* Rules Modal */}
       {rulesOpen && (
@@ -1211,10 +1813,16 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
             onClick={(e) => e.stopPropagation()}
           >
             <div className="font-display text-lg font-bold text-white">
-              {confirmAction === 'restart' ? 'Restart this rack?' : 'Leave current match?'}
+              {confirmAction === 'restart'
+                ? 'Restart this rack?'
+                : confirmAction === 'leave'
+                  ? 'Leave online match?'
+                  : 'Leave current match?'}
             </div>
             <p className="text-xs text-blue-100/80 leading-relaxed">
-              Your current table progress will be lost.
+              {confirmAction === 'leave'
+                ? 'Leaving mid-match may forfeit your team if no teammate remains.'
+                : 'Your current table progress will be lost.'}
             </p>
             <div className="grid grid-cols-2 gap-2.5">
               <button
@@ -1237,52 +1845,132 @@ export function PoolGame({ profile, onBackHome, onOpenProfile }: PoolGameProps) 
         </div>
       )}
 
-      {/* Animated End-of-Match Card */}
+      {/* Animated End-of-Match Card with Mutual Rematch */}
       {g.turnPhase === 'gameover' && g.result && showResultCard && (
         <div className="ui-modal-backdrop fixed inset-0 z-50 bg-slate-950/78 backdrop-blur-[2px] flex items-center justify-center p-4">
           <div
             role="dialog"
             aria-modal="true"
             data-testid="pool-result-modal"
-            className="ui-modal-card player-card-frame w-full max-w-[360px] rounded-3xl p-5 sm:p-6 flex flex-col items-center gap-4 text-center"
+            className="flappy-results-card-in player-card-frame w-full max-w-[380px] rounded-3xl p-5 sm:p-6 flex flex-col items-center gap-4 text-center"
           >
-            <div className="w-14 h-14 rounded-2xl bg-amber-400/20 border-2 border-amber-300/70 flex items-center justify-center">
+            <div
+              className="flappy-row-stagger w-14 h-14 rounded-2xl bg-amber-400/20 border-2 border-amber-300/70 flex items-center justify-center"
+              style={{ ['--stagger-delay' as string]: '40ms' }}
+            >
               <Trophy className="w-8 h-8 text-amber-300" />
             </div>
 
-            <div>
+            <div
+              className="flappy-row-stagger"
+              style={{ ['--stagger-delay' as string]: '100ms' }}
+            >
               <h2 className="font-display text-2xl font-bold text-white">{g.result.headline}</h2>
               <p className="text-xs text-blue-100/85 mt-1">{g.result.detail}</p>
             </div>
 
-            <div className="w-full rounded-2xl bg-[#052654] border border-white/15 px-3.5 py-2.5 flex items-center justify-between text-xs tabular-nums">
+            <div
+              className="flappy-row-stagger w-full rounded-2xl bg-[#052654] border border-white/15 px-3.5 py-2.5 flex items-center justify-between text-xs tabular-nums"
+              style={{ ['--stagger-delay' as string]: '160ms' }}
+            >
               <span className="text-blue-100/75 font-medium">Total shots</span>
               <span className="text-amber-300 font-bold">{g.shotCount}</span>
             </div>
 
-            <div className="w-full flex flex-col gap-2">
-              <button
-                type="button"
-                data-testid="pool-rematch-btn"
-                onClick={handleRestartMatch}
-                className="w-full h-11 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-slate-950 font-display font-bold text-base flex items-center justify-center gap-2 border border-emerald-200/80 transition-colors cursor-pointer"
+            {isOnline && onlineSnap ? (
+              <div
+                className="flappy-row-stagger w-full flex flex-col gap-2"
+                style={{ ['--stagger-delay' as string]: '220ms' }}
               >
-                <RotateCcw className="w-4 h-4" />
-                <span>Rematch</span>
-              </button>
-              <button
-                type="button"
-                data-testid="pool-result-hub-btn"
-                onClick={() => {
-                  stopPhysicsLoop();
-                  clearResultTimer();
-                  setScreen('hub');
-                }}
-                className="w-full h-10 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/20 text-white text-xs font-semibold cursor-pointer"
+                {rematchReadyCount > 0 && (
+                  <div className="text-xs font-semibold text-amber-200">
+                    {otherRematchVoter && !iVotedRematch
+                      ? `${otherRematchVoter.name} wants a rematch!`
+                      : `${rematchReadyCount}/${rematchTotalCount} ready for rematch`}
+                  </div>
+                )}
+
+                {!isOnlineSpectator ? (
+                  <button
+                    type="button"
+                    data-testid="pool-rematch-btn"
+                    onClick={() =>
+                      online.sendRematch({
+                        gameNumber: onlineSnap.gameNumber,
+                        cancel: iVotedRematch,
+                      })
+                    }
+                    className={`w-full h-11 rounded-xl font-display font-bold text-base flex items-center justify-center gap-2 border transition-colors cursor-pointer ${
+                      iVotedRematch
+                        ? 'bg-[#083875] hover:bg-[#0b4ca0] text-amber-200 border-amber-300/60'
+                        : 'bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-slate-950 border-emerald-200/80'
+                    } ${showRematchPulse ? 'flappy-rematch-pulse' : ''}`}
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    <span>
+                      {iVotedRematch
+                        ? `Waiting… (${rematchReadyCount}/${rematchTotalCount}) · Cancel`
+                        : rematchReadyCount > 0
+                          ? `Rematch (${rematchReadyCount}/${rematchTotalCount})`
+                          : 'Rematch'}
+                    </span>
+                  </button>
+                ) : (
+                  <div className="rounded-xl bg-[#052654] border border-white/15 px-3 py-2.5 text-xs text-blue-200/80">
+                    Waiting for players to rematch… ({rematchReadyCount}/{rematchTotalCount})
+                  </div>
+                )}
+
+                {onlineSnap.isHost && (
+                  <button
+                    type="button"
+                    data-testid="pool-back-lobby-btn"
+                    onClick={() => online.sendRematch({ toLobby: true })}
+                    className="w-full h-10 rounded-xl bg-[#083875] hover:bg-[#0b4ca0] border border-amber-300/45 text-amber-100 text-xs font-semibold cursor-pointer"
+                  >
+                    Back to Lobby
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  data-testid="pool-result-leave-btn"
+                  onClick={handleLeaveOnlineRoom}
+                  className="w-full h-10 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/20 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Leave Room
+                </button>
+              </div>
+            ) : (
+              <div
+                className="flappy-row-stagger w-full flex flex-col gap-2"
+                style={{ ['--stagger-delay' as string]: '220ms' }}
               >
-                Back to Hub
-              </button>
-            </div>
+                <button
+                  type="button"
+                  data-testid="pool-rematch-btn"
+                  onClick={handleRestartMatch}
+                  className="w-full h-11 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-slate-950 font-display font-bold text-base flex items-center justify-center gap-2 border border-emerald-200/80 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Rematch</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="pool-result-hub-btn"
+                  onClick={() => {
+                    stopPhysicsLoop();
+                    clearResultTimer();
+                    setShowFinishBanner(false);
+                    setShowResultCard(false);
+                    setScreen('hub');
+                  }}
+                  className="w-full h-10 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/20 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Back to Hub
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

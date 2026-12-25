@@ -42,6 +42,9 @@ const CarromGame = lazy(() =>
 const ChessGame = lazy(() =>
   import('./chess/ChessGame').then((m) => ({ default: m.ChessGame })),
 );
+const PoolGame = lazy(() =>
+  import('./pool/PoolGame').then((m) => ({ default: m.PoolGame })),
+);
 const FlappyGame = lazy(() =>
   import('./flappy/FlappyGame').then((m) => ({ default: m.FlappyGame })),
 );
@@ -211,7 +214,7 @@ export default function App() {
   const queryDefaults = useMemo(() => getQueryDefaults(), []);
   const savedSession = useMemo(() => loadRoomSession(), []);
   const autoRejoinRoomCode = useMemo(() => {
-    if (['/chess', '/carrom', '/flappy'].includes(queryDefaults.route)) return '';
+    if (['/chess', '/carrom', '/flappy', '/pool'].includes(queryDefaults.route)) return '';
     if (queryDefaults.roomFromUrl) return queryDefaults.roomFromUrl;
     return isSessionFresh(savedSession) ? savedSession!.roomCode : '';
   }, [queryDefaults.roomFromUrl, queryDefaults.route, savedSession]);
@@ -1954,6 +1957,21 @@ export default function App() {
               setActiveCarromInvite(null);
               navigateTo('/');
             }}
+            onOpenProfile={() => setProfileMenuOpen(true)}
+          />
+        </Suspense>
+        {profileModal}
+      </>
+    );
+  }
+
+  if (route === '/pool') {
+    return (
+      <>
+        <Suspense fallback={gameRouteFallback}>
+          <PoolGame
+            profile={profile}
+            onBackHome={() => navigateTo('/')}
             onOpenProfile={() => setProfileMenuOpen(true)}
           />
         </Suspense>

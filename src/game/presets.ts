@@ -199,6 +199,15 @@ export const ARCADE_GAMES: ArcadeGameTile[] = [
     description: 'Local 2-player Carrom with crisp physics, Queen cover rule, striker fouls & board flip.',
   },
   {
+    id: 'pool',
+    title: '8 Ball Pool',
+    route: '/pool',
+    players: '2 Players',
+    status: 'live',
+    accent: '#178a58',
+    description: 'Local pass-and-play 8-ball with official rules and three table themes.',
+  },
+  {
     id: 'snakes',
     title: 'Snakes & Ladders',
     route: '/snakes',

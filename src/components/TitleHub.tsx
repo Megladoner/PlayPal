@@ -1,10 +1,27 @@
-import { ArrowLeft, Bot, Check, Copy, Link2, Play, Shuffle, Users } from 'lucide-react';
-import { useState } from 'react';
+import {
+  ArrowLeft,
+  BarChart3,
+  Bot,
+  Check,
+  Copy,
+  Link2,
+  Play,
+  Shuffle,
+  Users,
+  X,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { COLOR_THEME } from '../game/boardGeometry';
 import { CLOCKWISE_COLORS } from '../game/presets';
 import type { AiDifficulty, GameMode, PlayerColor } from '../game/types';
 import { buildInviteUrl, generateRoomCode, sanitizeRoomCode } from '../multiplayer/roomTransport';
-import type { UserProfile } from '../profile/profileStore';
+import {
+  getLudoTotalPlayed,
+  loadProfile,
+  type LudoProfileStats,
+  type UserProfile,
+} from '../profile/profileStore';
+import { STATS_MERGED_EVENT, STATS_UPDATED_EVENT } from '../sync/events';
 import { PlayPalLogo } from './PlayPalLogo';
 import { ProfileButton } from './ProfileButton';
 import { SlidingPillGroup } from './SlidingPill';
@@ -52,6 +69,50 @@ export function TitleHub({
 }: TitleHubProps) {
   const [joinInput, setJoinInput] = useState('');
   const [copied, setCopied] = useState(false);
+  const [statsOpen, setStatsOpen] = useState(false);
+  const [ludoStats, setLudoStats] = useState<LudoProfileStats | null>(
+    () => profile?.stats.ludo ?? loadProfile()?.stats.ludo ?? null,
+  );
+
+  useEffect(() => {
+    setLudoStats(profile?.stats.ludo ?? loadProfile()?.stats.ludo ?? null);
+  }, [profile]);
+
+  useEffect(() => {
+    const refresh = () => setLudoStats(loadProfile()?.stats.ludo ?? profile?.stats.ludo ?? null);
+    window.addEventListener(STATS_MERGED_EVENT, refresh);
+    window.addEventListener(STATS_UPDATED_EVENT, refresh);
+    return () => {
+      window.removeEventListener(STATS_MERGED_EVENT, refresh);
+      window.removeEventListener(STATS_UPDATED_EVENT, refresh);
+    };
+  }, [profile]);
+
+  useEffect(() => {
+    if (!statsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setStatsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [statsOpen]);
+
+  const handleOpenStats = () => {
+    setLudoStats(loadProfile()?.stats.ludo ?? profile?.stats.ludo ?? null);
+    setStatsOpen(true);
+  };
+
+  const resolvedLudoStats: LudoProfileStats = ludoStats ?? {
+    vsAiPlayed: 0,
+    roomPlayed: 0,
+    localPlayed: 0,
+    wins: 0,
+    captures: 0,
+    sixesRolled: 0,
+  };
+  const totalLudoPlayed = getLudoTotalPlayed(resolvedLudoStats);
 
   const handleCreateNewRoom = () => {
     const code = generateRoomCode(6);
@@ -85,11 +146,23 @@ export function TitleHub({
           <span>Home</span>
         </button>
 
-        {profile && (
-          <div className="min-w-0 flex justify-end">
-            <ProfileButton profile={profile} onClick={onOpenProfile} />
-          </div>
-        )}
+        <div className="flex items-center gap-2 min-w-0 justify-end">
+          <button
+            type="button"
+            data-testid="ludo-hub-stats-btn"
+            onClick={handleOpenStats}
+            className="h-10 sm:h-11 px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-amber-300/60 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+          >
+            <BarChart3 className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>Stats</span>
+          </button>
+
+          {profile && (
+            <div className="min-w-0 flex justify-end">
+              <ProfileButton profile={profile} onClick={onOpenProfile} />
+            </div>
+          )}
+        </div>
       </nav>
 
       <div className="w-full flex-1 max-w-[540px] flex flex-col justify-center items-center gap-3 sm:gap-5 ui-screen-enter">
@@ -377,6 +450,92 @@ export function TitleHub({
           </div>
         </div>
       </div>
+
+      {/* Classic Ludo Stats Modal */}
+      {statsOpen && (
+        <div
+          className="ui-modal-backdrop fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setStatsOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Ludo Stats"
+            data-testid="ludo-stats-modal"
+            className="ui-modal-card player-card-frame w-full max-w-[400px] rounded-2xl p-5 flex flex-col gap-3.5 max-h-[88dvh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-2">
+                <BarChart3 className="w-5 h-5 text-amber-300 shrink-0" />
+                <h2 className="font-display text-lg font-bold text-white">Ludo Stats</h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Close stats"
+                onClick={() => setStatsOpen(false)}
+                className="w-8 h-8 rounded-lg bg-[#052654] hover:bg-[#083875] text-blue-100 inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div
+              className="rounded-2xl bg-[#052654] border border-amber-400/50 p-4 flex flex-col gap-3"
+              data-testid="ludo-stats-card"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-display text-base font-bold text-white">Classic Ludo</div>
+                <div className="text-xs font-bold text-amber-300 tabular-nums" data-testid="stat-ludo-played">
+                  {totalLudoPlayed} Played
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
+                  <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-ludo-ai">
+                    {resolvedLudoStats.vsAiPlayed}
+                  </div>
+                  <div className="text-[11px] font-medium text-blue-200/85">Vs AI</div>
+                </div>
+                <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
+                  <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-ludo-room">
+                    {resolvedLudoStats.roomPlayed}
+                  </div>
+                  <div className="text-[11px] font-medium text-blue-200/85">Rooms</div>
+                </div>
+                <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
+                  <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-ludo-local">
+                    {resolvedLudoStats.localPlayed}
+                  </div>
+                  <div className="text-[11px] font-medium text-blue-200/85">Local</div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 pt-1 border-t border-white/10 text-center">
+                <div>
+                  <div className="text-sm font-bold text-emerald-300 tabular-nums" data-testid="stat-ludo-wins">
+                    {resolvedLudoStats.wins}
+                  </div>
+                  <div className="text-[10px] text-blue-200/80">Wins</div>
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-rose-300 tabular-nums" data-testid="stat-ludo-captures">
+                    {resolvedLudoStats.captures}
+                  </div>
+                  <div className="text-[10px] text-blue-200/80">Captures</div>
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-amber-300 tabular-nums" data-testid="stat-ludo-sixes">
+                    {resolvedLudoStats.sixesRolled}
+                  </div>
+                  <div className="text-[10px] text-blue-200/80">Sixes</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

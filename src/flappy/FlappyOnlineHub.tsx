@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  BarChart3,
   Crown,
   Gamepad2,
   Link2,
@@ -30,7 +31,12 @@ import {
   type PresetId,
   type SkyChoice,
 } from './flappySettings';
-import { loadFlappyStats, loadReconciledFlappyData } from './flappyStats';
+import {
+  loadFlappyStats,
+  loadReconciledFlappyData,
+  type SavedFlappyRun,
+} from './flappyStats';
+import { FlappyStatsModal } from './FlappyStatsModal';
 import type { BirdColorChoice } from './flappyTypes';
 import {
   generateFlappyRoomCode,
@@ -47,6 +53,7 @@ interface Props {
   onRoomUnavailable?: (message: string) => void;
   onBackHome: () => void;
   onOpenProfile: () => void;
+  onOpenSavedFlappyRun?: (run: SavedFlappyRun) => void;
   practice?: ReactNode;
   renderPractice?: (onBackToHub: () => void) => ReactNode;
 }
@@ -77,6 +84,7 @@ export function FlappyOnline({
   onRoomUnavailable,
   onBackHome,
   onOpenProfile,
+  onOpenSavedFlappyRun,
   practice,
   renderPractice,
 }: Props) {
@@ -92,6 +100,7 @@ export function FlappyOnline({
   const [code, setCode] = useState('');
   const [notice, setNotice] = useState('');
   const [practicing, setPracticing] = useState(false);
+  const [statsOpen, setStatsOpen] = useState(false);
 
   const seatConfig = (
     mode: 'create' | 'join',
@@ -250,11 +259,26 @@ export function FlappyOnline({
           <span>Home</span>
         </button>
 
-        {profile && (
-          <div className="min-w-0 flex justify-end">
-            <ProfileButton profile={profile} onClick={onOpenProfile} />
-          </div>
-        )}
+        <div className="flex items-center gap-2 min-w-0 justify-end">
+          <button
+            type="button"
+            data-testid="flappy-hub-stats-btn"
+            onClick={() => {
+              setStats(loadFlappyStats());
+              setStatsOpen(true);
+            }}
+            className="h-10 sm:h-11 px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-amber-300/60 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+          >
+            <BarChart3 className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>Stats</span>
+          </button>
+
+          {profile && (
+            <div className="min-w-0 flex justify-end">
+              <ProfileButton profile={profile} onClick={onOpenProfile} />
+            </div>
+          )}
+        </div>
       </nav>
 
       <div className="w-full flex-1 max-w-[540px] flex flex-col justify-center items-center gap-3 sm:gap-5 ui-screen-enter">
@@ -634,6 +658,13 @@ export function FlappyOnline({
           <span>M to mute</span>
         </div>
       </div>
+
+      {statsOpen && (
+        <FlappyStatsModal
+          onClose={() => setStatsOpen(false)}
+          onOpenSavedFlappyRun={onOpenSavedFlappyRun}
+        />
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { ArrowLeft, Info, Pause, Play, RotateCcw, Settings, X } from 'lucide-react';
+import { ArrowLeft, BarChart3, Info, Pause, Play, RotateCcw, Settings, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ProfileButton } from '../components/ProfileButton';
 import type { UserProfile } from '../profile/profileStore';
@@ -45,6 +45,7 @@ import {
   recordFlappyRun,
   type SavedFlappyRun,
 } from './flappyStats';
+import { FlappyStatsModal } from './FlappyStatsModal';
 import { STATS_MERGED_EVENT } from '../sync/events';
 import { getFlappyWsBaseUrl } from './onlineProtocol';
 import {
@@ -65,6 +66,7 @@ interface FlappyGameProps {
   onRoomUnavailable?: (message: string) => void;
   replayRun?: SavedFlappyRun | null;
   onExitReplay?: () => void;
+  onOpenSavedFlappyRun?: (run: SavedFlappyRun) => void;
 }
 
 const WORLD_ASPECT = WORLD_WIDTH / WORLD_HEIGHT;
@@ -96,6 +98,7 @@ export function FlappyGame({
   onRoomUnavailable,
   replayRun = null,
   onExitReplay,
+  onOpenSavedFlappyRun,
 }: FlappyGameProps) {
   const hasWsServer = Boolean(getFlappyWsBaseUrl());
 
@@ -123,6 +126,8 @@ export function FlappyGame({
         profile={profile}
         onBackHome={onBackHome}
         onOpenProfile={onOpenProfile}
+        showStatsButton
+        onOpenSavedFlappyRun={onOpenSavedFlappyRun}
       />
     );
   }
@@ -133,6 +138,7 @@ export function FlappyGame({
       onRoomUnavailable={onRoomUnavailable}
       onBackHome={onBackHome}
       onOpenProfile={onOpenProfile}
+      onOpenSavedFlappyRun={onOpenSavedFlappyRun}
       renderPractice={(onBackToHub) => (
         <FlappyLiveGame
           profile={profile}
@@ -150,7 +156,12 @@ function FlappyLiveGame({
   onBackHome,
   onOpenProfile,
   backLabel = 'Home',
-}: Omit<FlappyGameProps, 'replayRun' | 'onExitReplay'> & { backLabel?: string }) {
+  showStatsButton = false,
+  onOpenSavedFlappyRun,
+}: Omit<FlappyGameProps, 'replayRun' | 'onExitReplay'> & {
+  backLabel?: string;
+  showStatsButton?: boolean;
+}) {
   const initialData = useState(() => loadReconciledFlappyData())[0];
 
   const [settings, setSettings] = useState<FlappySettings>(initialData.settings);
@@ -161,6 +172,7 @@ function FlappyLiveGame({
   const [showPlayAgain, setShowPlayAgain] = useState<boolean>(false);
   const [ignoredScoreNotice, setIgnoredScoreNotice] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [statsOpen, setStatsOpen] = useState<boolean>(false);
   const [assetsReady, setAssetsReady] = useState<boolean>(() => Boolean(getCachedFlappyAssets()?.ready));
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({
     w: WORLD_WIDTH,
@@ -194,6 +206,8 @@ function FlappyLiveGame({
   settingsRef.current = settings;
   const settingsOpenRef = useRef<boolean>(settingsOpen);
   settingsOpenRef.current = settingsOpen;
+  const statsOpenRef = useRef<boolean>(statsOpen);
+  statsOpenRef.current = statsOpen;
   const showPlayAgainRef = useRef<boolean>(false);
 
   const persistAll = useCallback((nextSettings?: FlappySettings) => {
@@ -338,7 +352,7 @@ function FlappyLiveGame({
   }, [handleEvents]);
 
   const handlePrimaryAction = useCallback(() => {
-    if (settingsOpenRef.current) return;
+    if (settingsOpenRef.current || statsOpenRef.current) return;
     audioRef.current?.unlockAndPreload();
     const state = stateRef.current;
     if (state.phase === 'paused') return;
@@ -534,6 +548,12 @@ function FlappyLiveGame({
         return;
       }
 
+      if (e.code === 'Escape' && statsOpenRef.current) {
+        e.preventDefault();
+        setStatsOpen(false);
+        return;
+      }
+
       if (e.code === 'Escape' && settingsOpenRef.current) {
         e.preventDefault();
         setSettingsOpen(false);
@@ -541,7 +561,7 @@ function FlappyLiveGame({
       }
 
       if (e.code === 'Space' || e.code === 'ArrowUp') {
-        if (settingsOpenRef.current) return;
+        if (settingsOpenRef.current || statsOpenRef.current) return;
         e.preventDefault();
         if (!e.repeat) {
           handlePrimaryAction();
@@ -610,6 +630,28 @@ function FlappyLiveGame({
               ) : (
                 <Pause className="w-4 h-4" />
               )}
+            </button>
+          )}
+
+          {showStatsButton && (
+            <button
+              type="button"
+              data-testid="flappy-hub-stats-btn"
+              title="Stats"
+              aria-label="Flappy Bird stats"
+              aria-haspopup="dialog"
+              aria-expanded={statsOpen}
+              onClick={() => {
+                if (stateRef.current.phase === 'playing') {
+                  stateRef.current.phase = 'paused';
+                  setPhase('paused');
+                }
+                setStatsOpen(true);
+              }}
+              className="h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-amber-300/60 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+            >
+              <BarChart3 className="w-4 h-4 text-amber-300 shrink-0" />
+              <span className="hidden sm:inline">Stats</span>
             </button>
           )}
 
@@ -780,6 +822,13 @@ function FlappyLiveGame({
           onChange={handleSettingsChange}
           onResetToClassic={handleResetToClassic}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {statsOpen && (
+        <FlappyStatsModal
+          onClose={() => setStatsOpen(false)}
+          onOpenSavedFlappyRun={onOpenSavedFlappyRun}
         />
       )}
     </div>

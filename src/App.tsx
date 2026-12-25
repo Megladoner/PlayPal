@@ -1892,8 +1892,6 @@ export default function App() {
       profile={profile}
       onSave={handleUpdateProfile}
       onClose={() => setProfileMenuOpen(false)}
-      onOpenSavedChessGame={handleOpenSavedChessGame}
-      onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
     />
   ) : null;
 
@@ -1907,6 +1905,7 @@ export default function App() {
             profile={profile}
             savedGame={savedChessReview}
             onExitSavedReview={() => navigateTo('/')}
+            onOpenSavedChessGame={handleOpenSavedChessGame}
             onBackHome={() => navigateTo('/')}
             onOpenProfile={() => setProfileMenuOpen(true)}
             onRoomUnavailable={(message) => redirectToHomeWithNotice(message, false)}
@@ -1927,6 +1926,7 @@ export default function App() {
             initialOnlineRoomCode={inviteCode || undefined}
             replayRun={savedFlappyReplay}
             onExitReplay={() => navigateTo('/')}
+            onOpenSavedFlappyRun={handleOpenSavedFlappyRun}
             onRoomUnavailable={(message) => {
               setActiveFlappyInvite(null);
               redirectToHomeWithNotice(message, false);

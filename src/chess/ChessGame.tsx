@@ -111,6 +111,7 @@ interface ChessGameProps {
   onRoomUnavailable?: (message: string) => void;
   savedGame?: SavedChessGame | null;
   onExitSavedReview?: () => void;
+  onOpenSavedChessGame?: (game: SavedChessGame) => void;
   onOpenProfile?: () => void;
 }
 
@@ -171,6 +172,7 @@ export function ChessGame({
   onRoomUnavailable,
   savedGame = null,
   onExitSavedReview,
+  onOpenSavedChessGame,
   onOpenProfile,
 }: ChessGameProps) {
   const gameRef = useRef<Chess>(new Chess());
@@ -2327,6 +2329,7 @@ export function ChessGame({
         onStartGame={handleStartGame}
         onBackHome={onBackHome}
         onOpenProfile={onOpenProfile}
+        onOpenSavedChessGame={onOpenSavedChessGame}
       />
     );
   }

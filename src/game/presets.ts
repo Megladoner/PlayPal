@@ -199,6 +199,15 @@ export const ARCADE_GAMES: ArcadeGameTile[] = [
     description: 'Local 2-player Carrom with crisp physics, Queen cover rule, striker fouls & board flip.',
   },
   {
+    id: 'slingpuck',
+    title: 'Sling Puck',
+    route: '/slingpuck',
+    players: '2 Players',
+    status: 'live',
+    accent: '#f59e0b',
+    description: 'Real-time 2-player Fast Sling Puck with multi-touch elastic bands, wood physics & 3 themes.',
+  },
+  {
     id: 'snakes',
     title: 'Snakes & Ladders',
     route: '/snakes',

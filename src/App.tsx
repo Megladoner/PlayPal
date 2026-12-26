@@ -55,6 +55,9 @@ const FlappyGame = lazy(() =>
 const PoolGame = lazy(() =>
   import('./pool/PoolGame').then((m) => ({ default: m.PoolGame })),
 );
+const SlingPuckGame = lazy(() =>
+  import('./slingpuck/SlingPuckGame').then((m) => ({ default: m.SlingPuckGame })),
+);
 import { COLOR_THEME, getTokenBoardPosition } from './game/boardGeometry';
 import {
   applyDiceRoll,
@@ -162,9 +165,12 @@ function getQueryDefaults(): {
     rawRoute === '/flappy' ? sanitizeFlappyRoomCode(params.get('room') ?? params.get('game') ?? '') : '';
   const poolRoomFromUrl =
     rawRoute === '/pool' ? sanitizePoolRoomCode(params.get('room') ?? params.get('game') ?? '') : '';
-  // Carrom, Flappy, and Pool do not treat ?room= as a Ludo invite
+  // Carrom, Flappy, Pool, and Sling Puck do not treat ?room= as a Ludo invite
   const roomFromUrl =
-    rawRoute === '/carrom' || rawRoute === '/flappy' || rawRoute === '/pool'
+    rawRoute === '/carrom' ||
+    rawRoute === '/flappy' ||
+    rawRoute === '/pool' ||
+    rawRoute === '/slingpuck'
       ? ''
       : sanitizeRoomCode(params.get('room') ?? '');
   const chessGameFromUrl = sanitizeChessRoomCode(params.get('game') ?? '');
@@ -228,7 +234,7 @@ export default function App() {
   const queryDefaults = useMemo(() => getQueryDefaults(), []);
   const savedSession = useMemo(() => loadRoomSession(), []);
   const autoRejoinRoomCode = useMemo(() => {
-    if (['/chess', '/carrom', '/flappy', '/pool'].includes(queryDefaults.route)) return '';
+    if (['/chess', '/carrom', '/flappy', '/pool', '/slingpuck'].includes(queryDefaults.route)) return '';
     if (queryDefaults.roomFromUrl) return queryDefaults.roomFromUrl;
     return isSessionFresh(savedSession) ? savedSession!.roomCode : '';
   }, [queryDefaults.roomFromUrl, queryDefaults.route, savedSession]);
@@ -250,7 +256,8 @@ export default function App() {
     queryDefaults.route !== '/chess' &&
     queryDefaults.route !== '/carrom' &&
     queryDefaults.route !== '/flappy' &&
-    queryDefaults.route !== '/pool'
+    queryDefaults.route !== '/pool' &&
+    queryDefaults.route !== '/slingpuck'
       ? queryDefaults.roomFromUrl
       : null,
   );
@@ -2056,6 +2063,21 @@ export default function App() {
               setActivePoolInvite(null);
               navigateTo('/');
             }}
+            onOpenProfile={() => setProfileMenuOpen(true)}
+          />
+        </Suspense>
+        {profileModal}
+      </>
+    );
+  }
+
+  if (route === '/slingpuck') {
+    return (
+      <>
+        <Suspense fallback={gameRouteFallback}>
+          <SlingPuckGame
+            profile={profile}
+            onBackHome={() => navigateTo('/')}
             onOpenProfile={() => setProfileMenuOpen(true)}
           />
         </Suspense>

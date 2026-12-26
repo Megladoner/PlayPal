@@ -298,6 +298,84 @@ function GameCardArt({ gameId }: { gameId: string }) {
     );
   }
 
+  if (gameId === 'slingpuck') {
+    return (
+      <div
+        className="w-16 h-16 sm:w-24 sm:h-24 rounded-2xl sm:rounded-3xl bg-[#052654] border-2 border-amber-300/70 flex items-center justify-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.45),0_8px_20px_rgba(0,0,0,0.3)] transition-transform duration-200 group-hover:scale-105 p-1.5 sm:p-2.5"
+        aria-hidden="true"
+      >
+        <svg
+          viewBox="0 0 80 80"
+          className="w-full h-full drop-shadow-[0_4px_6px_rgba(0,0,0,0.45)]"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <defs>
+            <linearGradient id="sp-frame" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#7a4826" />
+              <stop offset="55%" stopColor="#4c2a13" />
+              <stop offset="100%" stopColor="#2c1608" />
+            </linearGradient>
+            <radialGradient id="sp-board" cx="50%" cy="50%" r="60%">
+              <stop offset="0%" stopColor="#e8c897" />
+              <stop offset="100%" stopColor="#c29559" />
+            </radialGradient>
+            <radialGradient id="sp-ivory" cx="35%" cy="30%" r="70%">
+              <stop offset="0%" stopColor="#fffdf5" />
+              <stop offset="65%" stopColor="#eddab3" />
+              <stop offset="100%" stopColor="#b59460" />
+            </radialGradient>
+            <radialGradient id="sp-ebony" cx="35%" cy="30%" r="70%">
+              <stop offset="0%" stopColor="#6b6059" />
+              <stop offset="55%" stopColor="#292320" />
+              <stop offset="100%" stopColor="#0f0c0b" />
+            </radialGradient>
+          </defs>
+
+          {/* Outer wooden frame */}
+          <rect x="13" y="5" width="54" height="70" rx="7" fill="url(#sp-frame)" stroke="#231105" strokeWidth="1.4" />
+          {/* Playfield */}
+          <rect x="18" y="10" width="44" height="60" rx="3" fill="url(#sp-board)" />
+
+          {/* Subtle center lane highlight */}
+          <rect x="33" y="10" width="14" height="60" fill="rgba(102,62,24,0.08)" />
+
+          {/* Center divider wall with rounded gate cheeks */}
+          <path d="M18 37 H30 A3 3 0 0 1 30 43 H18 Z" fill="#4f2d16" stroke="#241207" strokeWidth="1" />
+          <path d="M62 37 H50 A3 3 0 0 0 50 43 H62 Z" fill="#4f2d16" stroke="#241207" strokeWidth="1" />
+          <circle cx="30" cy="40" r="1.4" fill="#eab308" />
+          <circle cx="50" cy="40" r="1.4" fill="#eab308" />
+
+          {/* Top elastic band (relaxed) */}
+          <path d="M18 20 Q40 20 62 20" stroke="#2d3748" strokeWidth="2.8" strokeLinecap="round" />
+          <circle cx="17" cy="20" r="2.2" fill="#d9a441" stroke="#5c3c09" strokeWidth="0.9" />
+          <circle cx="63" cy="20" r="2.2" fill="#d9a441" stroke="#5c3c09" strokeWidth="0.9" />
+
+          {/* Top ebony pucks */}
+          <circle cx="29" cy="26" r="5.4" fill="rgba(0,0,0,0.28)" transform="translate(0.5 1.3)" />
+          <circle cx="29" cy="26" r="5.4" fill="url(#sp-ebony)" stroke="#0d0a09" strokeWidth="0.9" />
+          <circle cx="51" cy="26" r="5.4" fill="rgba(0,0,0,0.28)" transform="translate(0.5 1.3)" />
+          <circle cx="51" cy="26" r="5.4" fill="url(#sp-ebony)" stroke="#0d0a09" strokeWidth="0.9" />
+
+          {/* Motion aim line from pulled ivory puck toward the gate */}
+          <line x1="40" y1="53" x2="40" y2="33" stroke="#d97706" strokeWidth="1.8" strokeDasharray="3 2.5" strokeLinecap="round" />
+          <path d="M37 36 L40 32.5 L43 36" stroke="#d97706" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+
+          {/* Bottom elastic band (stretched in crisp V behind puck!) */}
+          <path d="M18 56 L40 65.5 L62 56" stroke="#c83e32" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="17" cy="56" r="2.2" fill="#d9a441" stroke="#5c3c09" strokeWidth="0.9" />
+          <circle cx="63" cy="56" r="2.2" fill="#d9a441" stroke="#5c3c09" strokeWidth="0.9" />
+
+          {/* Pulled hero ivory puck */}
+          <circle cx="40" cy="59.5" r="6.6" fill="rgba(0,0,0,0.32)" transform="translate(0.6 1.8)" />
+          <circle cx="40" cy="59.5" r="6.6" fill="url(#sp-ivory)" stroke="#785a32" strokeWidth="1" />
+          <circle cx="40" cy="59.5" r="4.1" stroke="rgba(120,90,50,0.45)" strokeWidth="0.8" />
+          <ellipse cx="38" cy="57" rx="2.2" ry="0.9" transform="rotate(-28 38 57)" fill="rgba(255,255,255,0.65)" />
+        </svg>
+      </div>
+    );
+  }
+
   return null;
 }
 

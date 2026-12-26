@@ -148,7 +148,7 @@ class SlingPuckAudioEngine {
 
   public playPuckClack(intensity: number): void {
     const nowMs = performance.now();
-    if (nowMs - this.lastClackMs < 22) return;
+    if (nowMs - this.lastClackMs < 34) return;
     this.lastClackMs = nowMs;
 
     const ctx = this.ensureContext();
@@ -214,7 +214,7 @@ class SlingPuckAudioEngine {
 
   public playRailThud(intensity: number, isDivider = false): void {
     const nowMs = performance.now();
-    if (nowMs - this.lastThudMs < 26) return;
+    if (nowMs - this.lastThudMs < 38) return;
     this.lastThudMs = nowMs;
 
     const ctx = this.ensureContext();
@@ -271,7 +271,7 @@ class SlingPuckAudioEngine {
 
   public playGateCross(): void {
     const nowMs = performance.now();
-    if (nowMs - this.lastGateCrossMs < 55) return;
+    if (nowMs - this.lastGateCrossMs < 70) return;
     this.lastGateCrossMs = nowMs;
 
     const ctx = this.ensureContext();

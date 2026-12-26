@@ -1,6 +1,21 @@
 export type SlingPuckSide = 'p1' | 'p2';
+export type SlingPuckGameMode = 'local' | 'ai';
+export type SlingPuckAiDifficulty = 'rookie' | 'casual' | 'club' | 'master';
 export type SlingPuckThemeId = 'oak' | 'royal' | 'classic';
 export type SlingPuckMatchPhase = 'countdown' | 'playing' | 'gameover';
+
+export interface SlingPuckAiLevelInfo {
+  id: SlingPuckAiDifficulty;
+  label: string;
+  description: string;
+}
+
+export const SLINGPUCK_AI_LEVELS: ReadonlyArray<SlingPuckAiLevelInfo> = [
+  { id: 'rookie', label: 'Rookie', description: 'Relaxed pace with wider aim scatter' },
+  { id: 'casual', label: 'Casual', description: 'Steady rhythm through the center gate' },
+  { id: 'club', label: 'Club', description: 'Fast clears with crisp direct shots' },
+  { id: 'master', label: 'Master', description: 'Rapid shots with tight gate alignment' },
+];
 
 // Logical portrait coordinate space (authentic Fast Sling Puck ratio ~1:1.68)
 export const BOARD_W = 500;
@@ -83,6 +98,8 @@ export interface SlingPuckCounts {
 }
 
 export interface SlingPuckConfig {
+  mode?: SlingPuckGameMode;
+  aiDifficulty?: SlingPuckAiDifficulty;
   p1Name: string;
   p2Name: string;
 }

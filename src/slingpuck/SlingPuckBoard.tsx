@@ -7,6 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { slingPuckAudio } from './slingPuckAudio';
+import { AI_POINTER_ID, type SlingPuckAiDragCallbacks } from './slingPuckAI';
 import {
   clampFlickVelocity,
   computeBandLaunchVelocity,
@@ -98,11 +99,15 @@ interface SlingPuckBoardProps {
   pendingEventsRef?: MutableRefObject<SlingPuckEvent[]>;
   themeId: SlingPuckThemeId;
   interactive: boolean;
+  /** Disable human pointer grabs on the top half (p2) when controlled by the AI */
+  disableTopHalf?: boolean;
   winnerSide?: SlingPuckSide | null;
   finishStartedAtMs?: number | null;
   onSling: (side: SlingPuckSide) => void;
   /** Direct imperative redraw hook called by the parent 60fps physics loop */
   redrawRef: MutableRefObject<(() => void) | null>;
+  /** Shared drag/arm/release hooks allowing the AI to obey exact human band physics */
+  externalDragControlRef?: MutableRefObject<SlingPuckAiDragCallbacks | null>;
 }
 
 function drawRoundedRect(
@@ -151,18 +156,35 @@ function drawArrowChevron(
   ctx.stroke();
 }
 
+const SURFACE_SHADOW_PAD = 32;
+const PUCK_SPRITE_HALF = 30; // Logical half-size (radius 24 + shadow + rim padding)
+
 /**
- * Renders the static wooden/felt Sling Puck board surface, rails, divider, gate cheeks,
- * lane stripes, arrows, and peg anchors once into an offscreen canvas per theme.
+ * Renders the static wooden/felt Sling Puck board surface, outer drop shadow, rails, divider,
+ * gate cheeks, lane stripes, arrows, and peg anchors once into an offscreen canvas per theme.
+ * Baking the shadow eliminates expensive per-frame `ctx.shadowBlur` software blurs on mobile.
  */
 function buildBoardSurfaceCanvas(theme: SlingPuckThemeDefinition): HTMLCanvasElement {
   const scale = 2;
+  const totalW = BOARD_W + SURFACE_SHADOW_PAD * 2;
+  const totalH = BOARD_H + SURFACE_SHADOW_PAD * 2;
   const off = document.createElement('canvas');
-  off.width = BOARD_W * scale;
-  off.height = BOARD_H * scale;
+  off.width = totalW * scale;
+  off.height = totalH * scale;
   const ctx = off.getContext('2d');
   if (!ctx) return off;
   ctx.scale(scale, scale);
+  ctx.translate(SURFACE_SHADOW_PAD, SURFACE_SHADOW_PAD);
+
+  // 0. Baked soft outer ambient board shadow
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+  ctx.shadowBlur = 22;
+  ctx.shadowOffsetY = 10;
+  drawRoundedRect(ctx, 2, 2, BOARD_W - 4, BOARD_H - 4, 22);
+  ctx.fillStyle = theme.railEnd;
+  ctx.fill();
+  ctx.restore();
 
   // 1. Outer wooden frame body
   const railGrad = ctx.createLinearGradient(0, 0, BOARD_W, BOARD_H);
@@ -626,24 +648,95 @@ function drawAimPreview(
   ctx.restore();
 }
 
-function drawPuck(
-  ctx: CanvasRenderingContext2D,
-  puck: SlingPuck,
+function buildPuckSpriteCanvas(
   theme: SlingPuckThemeDefinition,
-  isDragged: boolean,
-): void {
-  const isP1 = puck.initialOwner === 'p1';
+  owner: SlingPuckSide,
+): HTMLCanvasElement {
+  const scale = 2;
+  const size = PUCK_SPRITE_HALF * 2;
+  const off = document.createElement('canvas');
+  off.width = size * scale;
+  off.height = size * scale;
+  const ctx = off.getContext('2d');
+  if (!ctx) return off;
+  ctx.scale(scale, scale);
+  ctx.translate(PUCK_SPRITE_HALF, PUCK_SPRITE_HALF);
+
+  const isP1 = owner === 'p1';
   const topLight = isP1 ? theme.p1TopLight : theme.p2TopLight;
   const topMid = isP1 ? theme.p1TopMid : theme.p2TopMid;
   const topDark = isP1 ? theme.p1TopDark : theme.p2TopDark;
   const rim = isP1 ? theme.p1Rim : theme.p2Rim;
   const ring = isP1 ? theme.p1Ring : theme.p2Ring;
 
+  // Lower cylindrical thickness rim for 3D wood-puck feel
+  ctx.beginPath();
+  ctx.arc(0, 2.2, PUCK_RADIUS, 0, Math.PI * 2);
+  ctx.fillStyle = rim;
+  ctx.fill();
+
+  // Main puck body radial shading
+  const topGrad = ctx.createRadialGradient(
+    -PUCK_RADIUS * 0.32,
+    -PUCK_RADIUS * 0.34,
+    2,
+    0,
+    0,
+    PUCK_RADIUS * 1.05,
+  );
+  topGrad.addColorStop(0, topLight);
+  topGrad.addColorStop(0.58, topMid);
+  topGrad.addColorStop(1, topDark);
+
+  ctx.beginPath();
+  ctx.arc(0, 0, PUCK_RADIUS, 0, Math.PI * 2);
+  ctx.fillStyle = topGrad;
+  ctx.fill();
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Turned lathe concentric inner rings
+  ctx.beginPath();
+  ctx.arc(0, 0, PUCK_RADIUS * 0.72, 0, Math.PI * 2);
+  ctx.strokeStyle = ring;
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, PUCK_RADIUS * 0.4, 0, Math.PI * 2);
+  ctx.strokeStyle = ring;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Crisp top-left specular crescent highlight
+  ctx.save();
+  ctx.rotate(-0.62);
+  ctx.beginPath();
+  ctx.ellipse(-1, -PUCK_RADIUS * 0.48, PUCK_RADIUS * 0.38, PUCK_RADIUS * 0.14, 0, 0, Math.PI * 2);
+  ctx.fillStyle = isP1 ? 'rgba(255, 255, 255, 0.42)' : 'rgba(255, 255, 255, 0.24)';
+  ctx.fill();
+  ctx.restore();
+
+  return off;
+}
+
+function drawPuck(
+  ctx: CanvasRenderingContext2D,
+  puck: SlingPuck,
+  theme: SlingPuckThemeDefinition,
+  sprite: HTMLCanvasElement,
+  isDragged: boolean,
+): void {
+  const isP1 = puck.initialOwner === 'p1';
+  const ring = isP1 ? theme.p1Ring : theme.p2Ring;
+
   ctx.save();
 
   // Subtle translucent speed wake when sliding fast across the board
-  const speed = Math.hypot(puck.vx, puck.vy);
-  if (!isDragged && speed > 360) {
+  const speedSq = puck.vx * puck.vx + puck.vy * puck.vy;
+  if (!isDragged && speedSq > 360 * 360) {
+    const speed = Math.sqrt(speedSq);
     const wakeNorm = Math.min(1, (speed - 360) / 1100);
     const nx = puck.vx / speed;
     const ny = puck.vy / speed;
@@ -672,77 +765,32 @@ function drawPuck(
   ctx.fillStyle = isDragged ? 'rgba(0, 0, 0, 0.36)' : 'rgba(0, 0, 0, 0.28)';
   ctx.fill();
 
-  const scale = isDragged ? 1.05 : 1;
-  ctx.translate(puck.x, puck.y - (isDragged ? 1.5 : 0));
-  ctx.scale(scale, scale);
+  const drawX = puck.x;
+  const drawY = puck.y - (isDragged ? 1.5 : 0);
+  const drawScale = isDragged ? 1.05 : 1;
+  const half = PUCK_SPRITE_HALF * drawScale;
 
-  // Subtle lower cylindrical thickness rim for 3D wood-puck feel
-  ctx.beginPath();
-  ctx.arc(0, 2.2, PUCK_RADIUS, 0, Math.PI * 2);
-  ctx.fillStyle = rim;
-  ctx.fill();
-
-  // Main puck body radial shading
-  const topGrad = ctx.createRadialGradient(
-    -PUCK_RADIUS * 0.32,
-    -PUCK_RADIUS * 0.34,
-    2,
-    0,
-    0,
-    PUCK_RADIUS * 1.05,
-  );
-  topGrad.addColorStop(0, topLight);
-  topGrad.addColorStop(0.58, topMid);
-  topGrad.addColorStop(1, topDark);
-
-  ctx.beginPath();
-  ctx.arc(0, 0, PUCK_RADIUS, 0, Math.PI * 2);
-  ctx.fillStyle = topGrad;
-  ctx.fill();
-  ctx.strokeStyle = rim;
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-
-  // Turned lathe concentric inner ring
-  ctx.beginPath();
-  ctx.arc(0, 0, PUCK_RADIUS * 0.72, 0, Math.PI * 2);
-  ctx.strokeStyle = ring;
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.arc(0, 0, PUCK_RADIUS * 0.4, 0, Math.PI * 2);
-  ctx.strokeStyle = ring;
-  ctx.lineWidth = 1;
-  ctx.stroke();
+  ctx.drawImage(sprite, drawX - half, drawY - half, half * 2, half * 2);
 
   // Subtle rotating spin marks on bevel so glancing spins read naturally
-  ctx.save();
-  ctx.rotate(puck.spinAngle);
+  const cosA = Math.cos(puck.spinAngle) * drawScale;
+  const sinA = Math.sin(puck.spinAngle) * drawScale;
+  const rInner = PUCK_RADIUS * 0.45;
+  const rOuter = PUCK_RADIUS * 0.66;
   ctx.strokeStyle = ring;
   ctx.lineWidth = 1.4;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(PUCK_RADIUS * 0.45, 0);
-  ctx.lineTo(PUCK_RADIUS * 0.66, 0);
-  ctx.moveTo(-PUCK_RADIUS * 0.45, 0);
-  ctx.lineTo(-PUCK_RADIUS * 0.66, 0);
+  ctx.moveTo(drawX + cosA * rInner, drawY + sinA * rInner);
+  ctx.lineTo(drawX + cosA * rOuter, drawY + sinA * rOuter);
+  ctx.moveTo(drawX - cosA * rInner, drawY - sinA * rInner);
+  ctx.lineTo(drawX - cosA * rOuter, drawY - sinA * rOuter);
   ctx.stroke();
-  ctx.restore();
-
-  // Crisp top-left specular crescent highlight
-  ctx.save();
-  ctx.rotate(-0.62);
-  ctx.beginPath();
-  ctx.ellipse(-1, -PUCK_RADIUS * 0.48, PUCK_RADIUS * 0.38, PUCK_RADIUS * 0.14, 0, 0, Math.PI * 2);
-  ctx.fillStyle = isP1 ? 'rgba(255, 255, 255, 0.42)' : 'rgba(255, 255, 255, 0.24)';
-  ctx.fill();
-  ctx.restore();
 
   // Subtle active grab halo
   if (isDragged) {
     ctx.beginPath();
-    ctx.arc(0, 0, PUCK_RADIUS + 3.5, 0, Math.PI * 2);
+    ctx.arc(drawX, drawY, (PUCK_RADIUS + 3.5) * drawScale, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(253, 224, 71, 0.85)';
     ctx.lineWidth = 2.2;
     ctx.stroke();
@@ -788,16 +836,21 @@ export function SlingPuckBoard({
   pendingEventsRef,
   themeId,
   interactive,
+  disableTopHalf = false,
   winnerSide = null,
   finishStartedAtMs = null,
   onSling,
   redrawRef,
+  externalDragControlRef,
 }: SlingPuckBoardProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const surfaceCacheRef = useRef<{ themeId: SlingPuckThemeId; canvas: HTMLCanvasElement } | null>(
-    null,
-  );
+  const surfaceCacheRef = useRef<{
+    themeId: SlingPuckThemeId;
+    canvas: HTMLCanvasElement;
+    p1Sprite: HTMLCanvasElement;
+    p2Sprite: HTMLCanvasElement;
+  } | null>(null);
   const activeDragsRef = useRef<Map<number, ActiveDrag>>(new Map());
   const bandTwangsRef = useRef<Partial<Record<SlingPuckSide, BandTwang>>>({});
   const impactRipplesRef = useRef<ImpactRipple[]>([]);
@@ -808,6 +861,8 @@ export function SlingPuckBoard({
     offsetX: 0,
     offsetY: 0,
   });
+  const interactiveRef = useRef(interactive);
+  interactiveRef.current = interactive;
 
   const theme = getSlingPuckTheme(themeId);
 
@@ -817,7 +872,7 @@ export function SlingPuckBoard({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
     const cssW = canvas.width / dpr;
     const cssH = canvas.height / dpr;
     if (cssW <= 0 || cssH <= 0) return;
@@ -864,25 +919,24 @@ export function SlingPuckBoard({
     ctx.translate(offsetX, offsetY);
     ctx.scale(scale, scale);
 
-    // Cached offscreen board surface
+    // Cached offscreen board surface (with baked outer drop shadow) and puck sprites
     if (!surfaceCacheRef.current || surfaceCacheRef.current.themeId !== themeId) {
       surfaceCacheRef.current = {
         themeId,
         canvas: buildBoardSurfaceCanvas(theme),
+        p1Sprite: buildPuckSpriteCanvas(theme, 'p1'),
+        p2Sprite: buildPuckSpriteCanvas(theme, 'p2'),
       };
     }
 
-    // Soft outer ambient board shadow
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-    ctx.shadowBlur = 22;
-    ctx.shadowOffsetY = 10;
-    drawRoundedRect(ctx, 2, 2, BOARD_W - 4, BOARD_H - 4, 22);
-    ctx.fillStyle = theme.railEnd;
-    ctx.fill();
-    ctx.restore();
-
-    ctx.drawImage(surfaceCacheRef.current.canvas, 0, 0, BOARD_W, BOARD_H);
+    const cache = surfaceCacheRef.current;
+    ctx.drawImage(
+      cache.canvas,
+      -SURFACE_SHADOW_PAD,
+      -SURFACE_SHADOW_PAD,
+      BOARD_W + SURFACE_SHADOW_PAD * 2,
+      BOARD_H + SURFACE_SHADOW_PAD * 2,
+    );
 
     // Victory cleared-half illumination sweep during end-of-match finish beat
     if (winnerSide && finishStartedAtMs !== null) {
@@ -972,13 +1026,17 @@ export function SlingPuckBoard({
     const pucks = pucksRef.current;
     const draggedIds = draggedPuckIdsRef.current;
     for (let i = 0; i < pucks.length; i += 1) {
-      if (!draggedIds.has(pucks[i].id)) {
-        drawPuck(ctx, pucks[i], theme, false);
+      const p = pucks[i];
+      if (!draggedIds.has(p.id)) {
+        const sprite = p.initialOwner === 'p1' ? cache.p1Sprite : cache.p2Sprite;
+        drawPuck(ctx, p, theme, sprite, false);
       }
     }
     for (let i = 0; i < pucks.length; i += 1) {
-      if (draggedIds.has(pucks[i].id)) {
-        drawPuck(ctx, pucks[i], theme, true);
+      const p = pucks[i];
+      if (draggedIds.has(p.id)) {
+        const sprite = p.initialOwner === 'p1' ? cache.p1Sprite : cache.p2Sprite;
+        drawPuck(ctx, p, theme, sprite, true);
       }
     }
 
@@ -1063,7 +1121,7 @@ export function SlingPuckBoard({
     const resize = () => {
       const rect = container.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-      const dpr = Math.min(3, window.devicePixelRatio || 1);
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
       canvas.width = Math.round(rect.width * dpr);
       canvas.height = Math.round(rect.height * dpr);
       renderFrame();
@@ -1098,12 +1156,203 @@ export function SlingPuckBoard({
     };
   }, []);
 
+  const startPuckDrag = useCallback(
+    (pointerId: number, puck: SlingPuck): boolean => {
+      if (!interactiveRef.current) return false;
+      if (draggedPuckIdsRef.current.has(puck.id)) return false;
+
+      puck.vx = 0;
+      puck.vy = 0;
+      draggedPuckIdsRef.current.add(puck.id);
+
+      const nowMs = performance.now();
+      const bandArmed = updateDragBandArmed(puck.side, puck.y, false);
+      const initialLaunch = computeBandLaunchVelocity(puck.side, puck.x, puck.y);
+      const initiallyEngaged = bandArmed && initialLaunch.engaged;
+      activeDragsRef.current.set(pointerId, {
+        pointerId,
+        puckId: puck.id,
+        side: puck.side,
+        currentX: puck.x,
+        currentY: puck.y,
+        lastX: puck.x,
+        lastY: puck.y,
+        lastMoveMs: nowMs,
+        velX: 0,
+        velY: 0,
+        bandArmed,
+        engaged: initiallyEngaged,
+        power: initiallyEngaged ? initialLaunch.power : 0,
+        stretch: initiallyEngaged ? initialLaunch.stretch : 0,
+        dirX: initialLaunch.dirX,
+        dirY: initialLaunch.dirY,
+        lastPullStep: 0,
+      });
+
+      return true;
+    },
+    [draggedPuckIdsRef],
+  );
+
+  const movePuckDrag = useCallback(
+    (
+      pointerId: number,
+      targetX: number,
+      targetY: number,
+      explicitVel?: { vx: number; vy: number },
+    ): boolean => {
+      const drag = activeDragsRef.current.get(pointerId);
+      if (!drag || !interactiveRef.current) return false;
+
+      const puck = pucksRef.current.find((p) => p.id === drag.puckId);
+      if (!puck || puck.side !== drag.side) {
+        activeDragsRef.current.delete(pointerId);
+        draggedPuckIdsRef.current.delete(drag.puckId);
+        return false;
+      }
+
+      const nowMs = performance.now();
+      if (explicitVel) {
+        drag.velX = explicitVel.vx;
+        drag.velY = explicitVel.vy;
+      } else {
+        const dtSec = (nowMs - drag.lastMoveMs) / 1000;
+        if (dtSec > 0.12) {
+          drag.velX = 0;
+          drag.velY = 0;
+        } else if (dtSec >= 0.004) {
+          const instVx = (targetX - drag.lastX) / dtSec;
+          const instVy = (targetY - drag.lastY) / dtSec;
+          drag.velX = drag.velX * 0.35 + instVx * 0.65;
+          drag.velY = drag.velY * 0.35 + instVy * 0.65;
+        }
+      }
+
+      const resolvedPuck = resolveDraggedPuckPosition(
+        pucksRef.current,
+        drag.puckId,
+        targetX,
+        targetY,
+        draggedPuckIdsRef.current,
+        drag.velX,
+        drag.velY,
+      );
+      if (!resolvedPuck) return false;
+
+      drag.lastX = resolvedPuck.x;
+      drag.lastY = resolvedPuck.y;
+      drag.lastMoveMs = nowMs;
+      drag.currentX = resolvedPuck.x;
+      drag.currentY = resolvedPuck.y;
+
+      drag.bandArmed = updateDragBandArmed(drag.side, resolvedPuck.y, drag.bandArmed);
+      const launch = computeBandLaunchVelocity(drag.side, resolvedPuck.x, resolvedPuck.y);
+      const isEngaged = drag.bandArmed && launch.engaged;
+      drag.engaged = isEngaged;
+      drag.power = isEngaged ? launch.power : 0;
+      drag.stretch = isEngaged ? launch.stretch : 0;
+      drag.dirX = launch.dirX;
+      drag.dirY = launch.dirY;
+
+      if (isEngaged) {
+        const step = Math.floor(launch.power * 4);
+        if (step > drag.lastPullStep && step > 0) {
+          drag.lastPullStep = step;
+          // Keep tactile pull ticks strictly for human thumb drags (avoids AI audio spam)
+          if (pointerId !== AI_POINTER_ID) {
+            slingPuckAudio.playPullTick(launch.power);
+          }
+        } else if (step < drag.lastPullStep) {
+          drag.lastPullStep = step;
+        }
+      } else {
+        drag.lastPullStep = 0;
+      }
+
+      return true;
+    },
+    [draggedPuckIdsRef, pucksRef],
+  );
+
+  const releasePointer = useCallback(
+    (pointerId: number, cancelled: boolean, shouldRender = true): boolean => {
+      const drag = activeDragsRef.current.get(pointerId);
+      if (!drag) return false;
+      activeDragsRef.current.delete(pointerId);
+      draggedPuckIdsRef.current.delete(drag.puckId);
+
+      const puck = pucksRef.current.find((p) => p.id === drag.puckId);
+      if (!puck || cancelled || puck.side !== drag.side) {
+        if (shouldRender) renderFrame();
+        return false;
+      }
+
+      const launch = computeBandLaunchVelocity(drag.side, puck.x, puck.y);
+
+      if (drag.bandArmed && launch.canLaunch) {
+        puck.vx = launch.vx;
+        puck.vy = launch.vy;
+        slingPuckAudio.playTwang(launch.power);
+
+        bandTwangsRef.current[drag.side] = {
+          startMs: performance.now(),
+          pullDepth: launch.stretch + PUCK_RADIUS,
+          pullX: drag.currentX,
+        };
+        scheduleTwangAnimation();
+        onSling(drag.side);
+        return true;
+      }
+      if (!drag.bandArmed || !launch.engaged) {
+        // Released in front of the band OR moved freely behind without arming: gentle flick only
+        const ageMs = performance.now() - drag.lastMoveMs;
+        if (ageMs < 90) {
+          const flick = clampFlickVelocity(drag.velX, drag.velY);
+          puck.vx = flick.vx;
+          puck.vy = flick.vy;
+        }
+      }
+      if (shouldRender) renderFrame();
+      return false;
+    },
+    [draggedPuckIdsRef, onSling, pucksRef, renderFrame, scheduleTwangAnimation],
+  );
+
+  // Expose imperative drag controls so Vs AI plays through the exact same band rules & visuals
+  useEffect(() => {
+    if (!externalDragControlRef) return;
+    const controls: SlingPuckAiDragCallbacks = {
+      startDrag: (pointerId, puckId) => {
+        if (!interactiveRef.current) return false;
+        const puck = pucksRef.current.find((p) => p.id === puckId);
+        if (!puck || puck.side !== 'p2') return false;
+        return startPuckDrag(pointerId, puck);
+      },
+      moveDrag: (pointerId, x, y, velX = 0, velY = 0) => {
+        return movePuckDrag(pointerId, x, y, { vx: velX, vy: velY });
+      },
+      endDrag: (pointerId, cancelled = false) => {
+        return releasePointer(pointerId, cancelled, false);
+      },
+    };
+    externalDragControlRef.current = controls;
+    return () => {
+      if (externalDragControlRef.current === controls) {
+        externalDragControlRef.current = null;
+      }
+    };
+  }, [externalDragControlRef, movePuckDrag, pucksRef, releasePointer, startPuckDrag]);
+
   const handlePointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (!interactive) return;
     slingPuckAudio.unlock();
 
     const pt = toLogicalCoords(e.clientX, e.clientY);
     if (!pt) return;
+
+    const pointerHalf: SlingPuckSide = pt.y > DIVIDER_Y ? 'p1' : 'p2';
+    // In Vs AI mode, ignore human pointer grabs on the AI's top half
+    if (disableTopHalf && pointerHalf === 'p2') return;
 
     // Pick closest non-dragged puck within generous thumb grab radius
     const hitRadius = PUCK_RADIUS * 1.48;
@@ -1115,7 +1364,6 @@ export function SlingPuckBoard({
       const p = pucks[i];
       if (draggedPuckIdsRef.current.has(p.id)) continue;
       // Players can only grab pucks sitting on their own half
-      const pointerHalf: SlingPuckSide = pt.y > DIVIDER_Y ? 'p1' : 'p2';
       if (p.side !== pointerHalf) continue;
 
       const dSq = (pt.x - p.x) * (pt.x - p.x) + (pt.y - p.y) * (pt.y - p.y);
@@ -1134,143 +1382,21 @@ export function SlingPuckBoard({
       // Ignore synthetic events without active pointer capture
     }
 
-    bestPuck.vx = 0;
-    bestPuck.vy = 0;
-    draggedPuckIdsRef.current.add(bestPuck.id);
-
-    const nowMs = performance.now();
-    const bandArmed = updateDragBandArmed(bestPuck.side, bestPuck.y, false);
-    const initialLaunch = computeBandLaunchVelocity(bestPuck.side, bestPuck.x, bestPuck.y);
-    const initiallyEngaged = bandArmed && initialLaunch.engaged;
-    activeDragsRef.current.set(e.pointerId, {
-      pointerId: e.pointerId,
-      puckId: bestPuck.id,
-      side: bestPuck.side,
-      currentX: bestPuck.x,
-      currentY: bestPuck.y,
-      lastX: bestPuck.x,
-      lastY: bestPuck.y,
-      lastMoveMs: nowMs,
-      velX: 0,
-      velY: 0,
-      bandArmed,
-      engaged: initiallyEngaged,
-      power: initiallyEngaged ? initialLaunch.power : 0,
-      stretch: initiallyEngaged ? initialLaunch.stretch : 0,
-      dirX: initialLaunch.dirX,
-      dirY: initialLaunch.dirY,
-      lastPullStep: 0,
-    });
-
-    renderFrame();
+    if (startPuckDrag(e.pointerId, bestPuck)) {
+      renderFrame();
+    }
   };
 
   const handlePointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    const drag = activeDragsRef.current.get(e.pointerId);
-    if (!drag) return;
-    if (!interactive) return;
+    if (!activeDragsRef.current.has(e.pointerId) || !interactive) return;
 
     const pt = toLogicalCoords(e.clientX, e.clientY);
     if (!pt) return;
 
-    const puck = pucksRef.current.find((p) => p.id === drag.puckId);
-    if (!puck) return;
-
-    const nowMs = performance.now();
-    const dtSec = (nowMs - drag.lastMoveMs) / 1000;
-    if (dtSec > 0.12) {
-      drag.velX = 0;
-      drag.velY = 0;
-    } else if (dtSec >= 0.004) {
-      const instVx = (pt.x - drag.lastX) / dtSec;
-      const instVy = (pt.y - drag.lastY) / dtSec;
-      drag.velX = drag.velX * 0.35 + instVx * 0.65;
-      drag.velY = drag.velY * 0.35 + instVy * 0.65;
+    if (movePuckDrag(e.pointerId, pt.x, pt.y)) {
+      renderFrame();
     }
-
-    const resolvedPuck = resolveDraggedPuckPosition(
-      pucksRef.current,
-      drag.puckId,
-      pt.x,
-      pt.y,
-      draggedPuckIdsRef.current,
-      drag.velX,
-      drag.velY,
-    );
-    if (!resolvedPuck) return;
-
-    drag.lastX = resolvedPuck.x;
-    drag.lastY = resolvedPuck.y;
-    drag.lastMoveMs = nowMs;
-    drag.currentX = resolvedPuck.x;
-    drag.currentY = resolvedPuck.y;
-
-    drag.bandArmed = updateDragBandArmed(drag.side, resolvedPuck.y, drag.bandArmed);
-    const launch = computeBandLaunchVelocity(drag.side, resolvedPuck.x, resolvedPuck.y);
-    const isEngaged = drag.bandArmed && launch.engaged;
-    drag.engaged = isEngaged;
-    drag.power = isEngaged ? launch.power : 0;
-    drag.stretch = isEngaged ? launch.stretch : 0;
-    drag.dirX = launch.dirX;
-    drag.dirY = launch.dirY;
-
-    if (isEngaged) {
-      const step = Math.floor(launch.power * 4);
-      if (step > drag.lastPullStep && step > 0) {
-        drag.lastPullStep = step;
-        slingPuckAudio.playPullTick(launch.power);
-      } else if (step < drag.lastPullStep) {
-        drag.lastPullStep = step;
-      }
-    } else {
-      drag.lastPullStep = 0;
-    }
-
-    renderFrame();
   };
-
-  const releasePointer = useCallback(
-    (pointerId: number, cancelled: boolean) => {
-      const drag = activeDragsRef.current.get(pointerId);
-      if (!drag) return;
-      activeDragsRef.current.delete(pointerId);
-      draggedPuckIdsRef.current.delete(drag.puckId);
-
-      const puck = pucksRef.current.find((p) => p.id === drag.puckId);
-      if (!puck || cancelled) {
-        renderFrame();
-        return;
-      }
-
-      const launch = computeBandLaunchVelocity(drag.side, puck.x, puck.y);
-
-      if (drag.bandArmed && launch.canLaunch) {
-        puck.vx = launch.vx;
-        puck.vy = launch.vy;
-        slingPuckAudio.playTwang(launch.power);
-
-        bandTwangsRef.current[drag.side] = {
-          startMs: performance.now(),
-          pullDepth: launch.stretch + PUCK_RADIUS,
-          pullX: drag.currentX,
-        };
-        scheduleTwangAnimation();
-        onSling(drag.side);
-      } else if (!drag.bandArmed || !launch.engaged) {
-        // Released in front of the band OR moved freely behind without arming: gentle flick only
-        const ageMs = performance.now() - drag.lastMoveMs;
-        if (ageMs < 90) {
-          const flick = clampFlickVelocity(drag.velX, drag.velY);
-          puck.vx = flick.vx;
-          puck.vy = flick.vy;
-        }
-        renderFrame();
-      } else {
-        renderFrame();
-      }
-    },
-    [draggedPuckIdsRef, onSling, pucksRef, renderFrame, scheduleTwangAnimation],
-  );
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     try {

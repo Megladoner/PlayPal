@@ -11,6 +11,10 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSuppressThemeMusic } from '../audio/themeMusic';
 import type { UserProfile } from '../profile/profileStore';
+import {
+  SlingPuckAiController,
+  type SlingPuckAiDragCallbacks,
+} from './slingPuckAI';
 import { slingPuckAudio } from './slingPuckAudio';
 import { SlingPuckBoard } from './SlingPuckBoard';
 import { SlingPuckHub } from './SlingPuckHub';
@@ -19,6 +23,7 @@ import {
   createInitialPucks,
   stepSlingPuckPhysics,
 } from './slingPuckPhysics';
+import { recordSlingPuckMatch } from './slingPuckStats';
 import { SlingPuckThemePicker } from './SlingPuckThemePicker';
 import {
   getSlingPuckTheme,
@@ -28,10 +33,13 @@ import {
 import {
   FIXED_DT,
   PHYSICS_SUBSTEPS,
+  SLINGPUCK_AI_LEVELS,
   type SlingPuck,
+  type SlingPuckAiDifficulty,
   type SlingPuckConfig,
   type SlingPuckCounts,
   type SlingPuckEvent,
+  type SlingPuckGameMode,
   type SlingPuckMatchPhase,
   type SlingPuckSide,
   type SlingPuckThemeId,
@@ -62,12 +70,18 @@ const COUNTDOWN_STEPS: ReadonlyArray<{ label: string; isGo: boolean; durationMs:
 
 const FINISH_BEAT_MS = 1450;
 
+function makeMatchId(): string {
+  return `sp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 export function SlingPuckGame({
   profile,
   onBackHome,
   onOpenProfile,
 }: SlingPuckGameProps) {
   const [screen, setScreen] = useState<'hub' | 'play'>('hub');
+  const [gameMode, setGameMode] = useState<SlingPuckGameMode>('local');
+  const [aiDifficulty, setAiDifficulty] = useState<SlingPuckAiDifficulty>('casual');
   const [p1Name, setP1Name] = useState(() => profile?.name || 'Player 1');
   const [p2Name, setP2Name] = useState('Player 2');
   const [themeId, setThemeId] = useState<SlingPuckThemeId>(() => loadSlingPuckTheme());
@@ -94,7 +108,16 @@ export function SlingPuckGame({
   const draggedPuckIdsRef = useRef<Set<number>>(new Set());
   const pendingEventsRef = useRef<SlingPuckEvent[]>([]);
   const redrawRef = useRef<(() => void) | null>(null);
+  const externalDragControlRef = useRef<SlingPuckAiDragCallbacks | null>(null);
+  const aiControllerRef = useRef<SlingPuckAiController | null>(null);
   const phaseRef = useRef<SlingPuckMatchPhase>('countdown');
+  const gameModeRef = useRef<SlingPuckGameMode>('local');
+  const aiDifficultyRef = useRef<SlingPuckAiDifficulty>('casual');
+  const p2NameRef = useRef<string>('Player 2');
+  const matchIdRef = useRef<string>('');
+  const matchRecordedIdRef = useRef<string | null>(null);
+  const pausedRef = useRef<boolean>(false);
+  const pauseStartedMsRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
   const countdownTimerRef = useRef<number | null>(null);
   const finishTimerRef = useRef<number | null>(null);
@@ -106,6 +129,18 @@ export function SlingPuckGame({
   const p2SlingsRef = useRef<number>(0);
   const countsRef = useRef<SlingPuckCounts>({ p1: 5, p2: 5 });
   const settingsRef = useRef<HTMLDivElement | null>(null);
+
+  gameModeRef.current = gameMode;
+  aiDifficultyRef.current = aiDifficulty;
+  p2NameRef.current = p2Name;
+
+  // Pause active Vs AI play while Settings or Rules overlay is open
+  const isPaused =
+    screen === 'play' &&
+    phase === 'playing' &&
+    gameMode === 'ai' &&
+    (settingsOpen || rulesOpen);
+  pausedRef.current = isPaused;
 
   // Suppress site-wide theme music during active countdown/playing match; fade back in on Hub/end
   const inActiveMatch = screen === 'play' && phase !== 'gameover';
@@ -124,6 +159,8 @@ export function SlingPuckGame({
       window.clearTimeout(finishTimerRef.current);
       finishTimerRef.current = null;
     }
+    aiControllerRef.current?.cancel(externalDragControlRef.current);
+    pauseStartedMsRef.current = null;
     finishCoastUntilRef.current = 0;
     lastFrameMsRef.current = 0;
     accumulatorRef.current = 0;
@@ -132,6 +169,7 @@ export function SlingPuckGame({
   useEffect(() => {
     return () => {
       clearTimers();
+      aiControllerRef.current = null;
     };
   }, [clearTimers]);
 
@@ -180,12 +218,33 @@ export function SlingPuckGame({
         return;
       }
 
+      if (currentPhase === 'playing' && pausedRef.current) {
+        aiControllerRef.current?.cancel(externalDragControlRef.current);
+        lastFrameMsRef.current = 0;
+        accumulatorRef.current = 0;
+        rafRef.current = null;
+        return;
+      }
+
       if (lastFrameMsRef.current === 0) {
         lastFrameMsRef.current = nowMs;
       }
       const frameDt = Math.min(0.05, Math.max(0, (nowMs - lastFrameMsRef.current) / 1000));
       lastFrameMsRef.current = nowMs;
       accumulatorRef.current += frameDt;
+
+      // Real-time simultaneous AI driver on top half (p2) in Vs AI mode
+      if (currentPhase === 'playing' && gameModeRef.current === 'ai') {
+        if (!aiControllerRef.current) {
+          aiControllerRef.current = new SlingPuckAiController(aiDifficultyRef.current);
+        }
+        aiControllerRef.current.step(
+          frameDt * 1000,
+          pucksRef.current,
+          draggedPuckIdsRef.current,
+          externalDragControlRef.current,
+        );
+      }
 
       let latestCounts = countsRef.current;
       let matchWinner: SlingPuckSide | null = null;
@@ -236,6 +295,7 @@ export function SlingPuckGame({
 
       if (matchWinner) {
         phaseRef.current = 'gameover';
+        aiControllerRef.current?.cancel(externalDragControlRef.current);
         draggedPuckIdsRef.current.clear();
         const durationMs = Math.max(0, performance.now() - matchStartMsRef.current);
         setWinner(matchWinner);
@@ -247,6 +307,29 @@ export function SlingPuckGame({
         });
         setPhase('gameover');
         slingPuckAudio.playWin();
+
+        // Record match lifetime stats strictly once per match ID
+        const activeMatchId = matchIdRef.current;
+        if (activeMatchId && matchRecordedIdRef.current !== activeMatchId) {
+          matchRecordedIdRef.current = activeMatchId;
+          const mode = gameModeRef.current;
+          const diff = aiDifficultyRef.current;
+          const levelLabel =
+            SLINGPUCK_AI_LEVELS.find((l) => l.id === diff)?.label ?? 'Casual';
+          recordSlingPuckMatch({
+            id: activeMatchId,
+            mode,
+            difficulty: mode === 'ai' ? diff : undefined,
+            opponentLabel:
+              mode === 'ai' ? `AI (${levelLabel})` : p2NameRef.current || 'Player 2',
+            result: matchWinner === 'p1' ? 'win' : 'loss',
+            durationMs,
+            pucksSlung:
+              mode === 'ai'
+                ? p1SlingsRef.current
+                : p1SlingsRef.current + p2SlingsRef.current,
+          });
+        }
 
         const reducedMotion =
           typeof window !== 'undefined' &&
@@ -282,16 +365,35 @@ export function SlingPuckGame({
     rafRef.current = requestAnimationFrame(tick);
   }, []);
 
-  // Keep RAF physics loop guaranteed alive whenever playing (survives StrictMode double-mounts)
+  // Track pause/resume cleanly in Vs AI mode so match duration & AI timers stay accurate
   useEffect(() => {
-    if (screen === 'play' && phase === 'playing') {
-      phaseRef.current = 'playing';
-      startPhysicsLoop();
+    if (screen !== 'play' || phase !== 'playing') return;
+    if (isPaused) {
+      if (pauseStartedMsRef.current === null) {
+        pauseStartedMsRef.current = performance.now();
+      }
+      aiControllerRef.current?.cancel(externalDragControlRef.current);
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      lastFrameMsRef.current = 0;
+      accumulatorRef.current = 0;
+      return;
     }
-  }, [phase, screen, startPhysicsLoop]);
+
+    if (pauseStartedMsRef.current !== null) {
+      matchStartMsRef.current += Math.max(0, performance.now() - pauseStartedMsRef.current);
+      pauseStartedMsRef.current = null;
+    }
+    phaseRef.current = 'playing';
+    startPhysicsLoop();
+  }, [isPaused, phase, screen, startPhysicsLoop]);
 
   const beginCountdown = useCallback(() => {
     clearTimers();
+    matchIdRef.current = makeMatchId();
+    matchRecordedIdRef.current = null;
     pucksRef.current = createInitialPucks();
     draggedPuckIdsRef.current.clear();
     pendingEventsRef.current = [];
@@ -343,12 +445,25 @@ export function SlingPuckGame({
       }, step.durationMs);
     };
 
+    if (gameModeRef.current === 'ai') {
+      aiControllerRef.current = new SlingPuckAiController(aiDifficultyRef.current);
+    } else {
+      aiControllerRef.current = null;
+    }
+
     runStep(0);
   }, [clearTimers, startPhysicsLoop]);
 
   const handleStartGame = useCallback(
     (config: SlingPuckConfig) => {
       slingPuckAudio.unlock();
+      const nextMode: SlingPuckGameMode = config.mode ?? 'local';
+      const nextDiff: SlingPuckAiDifficulty = config.aiDifficulty ?? 'casual';
+      gameModeRef.current = nextMode;
+      aiDifficultyRef.current = nextDiff;
+      p2NameRef.current = config.p2Name;
+      setGameMode(nextMode);
+      setAiDifficulty(nextDiff);
       setP1Name(config.p1Name);
       setP2Name(config.p2Name);
       setScreen('play');
@@ -383,8 +498,10 @@ export function SlingPuckGame({
     return (
       <SlingPuckHub
         profile={profile}
+        initialGameMode={gameMode}
         initialP1Name={p1Name}
-        initialP2Name={p2Name}
+        initialP2Name={gameMode === 'local' ? p2Name : 'Player 2'}
+        initialAiDifficulty={aiDifficulty}
         themeId={themeId}
         onChangeTheme={handleChangeTheme}
         onStartGame={handleStartGame}
@@ -538,11 +655,13 @@ export function SlingPuckGame({
           draggedPuckIdsRef={draggedPuckIdsRef}
           pendingEventsRef={pendingEventsRef}
           themeId={themeId}
-          interactive={phase === 'playing'}
+          interactive={phase === 'playing' && !isPaused}
+          disableTopHalf={gameMode === 'ai'}
           winnerSide={winner}
           finishStartedAtMs={finishStartedAtMs}
           onSling={handleSling}
           redrawRef={redrawRef}
+          externalDragControlRef={externalDragControlRef}
         />
 
         {/* Brief celebratory flash on final winning gate clear */}

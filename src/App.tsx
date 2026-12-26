@@ -27,6 +27,12 @@ import {
   probePoolRoom,
   sanitizePoolRoomCode,
 } from './pool/onlineProtocol';
+import {
+  getSlingPuckRoomCodeFromUrl,
+  hasSavedSlingPuckSeatToken,
+  probeSlingPuckRoom,
+  sanitizeSlingPuckRoomCode,
+} from './slingpuck/onlineProtocol';
 import { ChatDrawer } from './components/ChatDrawer';
 import { LandingPage } from './components/LandingPage';
 import { LocalSetup } from './components/LocalSetup';
@@ -142,6 +148,7 @@ function getQueryDefaults(): {
   carromRoomFromUrl: string;
   flappyRoomFromUrl: string;
   poolRoomFromUrl: string;
+  slingPuckRoomFromUrl: string;
   playersFromUrl: 2 | 3 | 4 | null;
 } {
   if (typeof window === 'undefined') {
@@ -153,6 +160,7 @@ function getQueryDefaults(): {
       carromRoomFromUrl: '',
       flappyRoomFromUrl: '',
       poolRoomFromUrl: '',
+      slingPuckRoomFromUrl: '',
       playersFromUrl: null,
     };
   }
@@ -165,6 +173,10 @@ function getQueryDefaults(): {
     rawRoute === '/flappy' ? sanitizeFlappyRoomCode(params.get('room') ?? params.get('game') ?? '') : '';
   const poolRoomFromUrl =
     rawRoute === '/pool' ? sanitizePoolRoomCode(params.get('room') ?? params.get('game') ?? '') : '';
+  const slingPuckRoomFromUrl =
+    rawRoute === '/slingpuck'
+      ? sanitizeSlingPuckRoomCode(params.get('room') ?? params.get('game') ?? '')
+      : '';
   // Carrom, Flappy, Pool, and Sling Puck do not treat ?room= as a Ludo invite
   const roomFromUrl =
     rawRoute === '/carrom' ||
@@ -189,6 +201,7 @@ function getQueryDefaults(): {
     carromRoomFromUrl,
     flappyRoomFromUrl,
     poolRoomFromUrl,
+    slingPuckRoomFromUrl,
     playersFromUrl,
   };
 }
@@ -294,6 +307,16 @@ export default function App() {
   const [activePoolInvite, setActivePoolInvite] = useState<string | null>(() =>
     loadProfile() && queryDefaults.route === '/pool' && queryDefaults.poolRoomFromUrl
       ? queryDefaults.poolRoomFromUrl
+      : null,
+  );
+  const [pendingSlingPuckInvite, setPendingSlingPuckInvite] = useState<string | null>(() =>
+    !loadProfile() && queryDefaults.route === '/slingpuck' && queryDefaults.slingPuckRoomFromUrl
+      ? queryDefaults.slingPuckRoomFromUrl
+      : null,
+  );
+  const [activeSlingPuckInvite, setActiveSlingPuckInvite] = useState<string | null>(() =>
+    loadProfile() && queryDefaults.route === '/slingpuck' && queryDefaults.slingPuckRoomFromUrl
+      ? queryDefaults.slingPuckRoomFromUrl
       : null,
   );
   const probedFlappyInviteRef = useRef<string | null>(null);
@@ -1723,6 +1746,47 @@ export default function App() {
         return;
       }
 
+      if (pendingSlingPuckInvite) {
+        const invitedCode = pendingSlingPuckInvite;
+        setPendingSlingPuckInvite(null);
+        setCheckingRoom(true);
+        const result = await probeSlingPuckRoom(invitedCode, 2500);
+        setCheckingRoom(false);
+
+        if (!result.exists) {
+          redirectToHomeWithNotice(
+            result.unreachable
+              ? 'Could not reach the Sling Puck server. Taking you to the home page…'
+              : `Room ${invitedCode} doesn't exist anymore. Taking you to the home page…`,
+            false,
+          );
+          return;
+        }
+        if (!result.canJoin && !hasSavedSlingPuckSeatToken(invitedCode)) {
+          redirectToHomeWithNotice(
+            result.full ||
+              result.status === 'waiting' ||
+              result.status === 'playing' ||
+              result.status === 'finished'
+              ? `Room ${invitedCode} is full. Taking you to the home page…`
+              : `Room ${invitedCode} doesn't exist anymore. Taking you to the home page…`,
+            false,
+          );
+          return;
+        }
+
+        setActiveSlingPuckInvite(invitedCode);
+        setRoute('/slingpuck');
+        if (typeof window !== 'undefined') {
+          window.history.replaceState(
+            null,
+            '',
+            `/slingpuck?room=${encodeURIComponent(invitedCode)}`,
+          );
+        }
+        return;
+      }
+
       if (pendingInviteRoom) {
         const invitedCode = pendingInviteRoom;
         setPendingInviteRoom(null);
@@ -1737,6 +1801,7 @@ export default function App() {
       pendingFlappyInvite,
       pendingInviteRoom,
       pendingPoolInvite,
+      pendingSlingPuckInvite,
       queryDefaults.playersFromUrl,
       redirectToHomeWithNotice,
     ],
@@ -1929,7 +1994,8 @@ export default function App() {
             pendingChessInvite ??
             pendingCarromInvite ??
             pendingFlappyInvite ??
-            pendingPoolInvite
+            pendingPoolInvite ??
+            pendingSlingPuckInvite
           }
           onSave={handleSaveOnboardingProfile}
         />
@@ -2072,12 +2138,21 @@ export default function App() {
   }
 
   if (route === '/slingpuck') {
+    const inviteCode = activeSlingPuckInvite ?? getSlingPuckRoomCodeFromUrl();
     return (
       <>
         <Suspense fallback={gameRouteFallback}>
           <SlingPuckGame
             profile={profile}
-            onBackHome={() => navigateTo('/')}
+            initialOnlineRoomCode={inviteCode || undefined}
+            onRoomUnavailable={(message) => {
+              setActiveSlingPuckInvite(null);
+              redirectToHomeWithNotice(message, false);
+            }}
+            onBackHome={() => {
+              setActiveSlingPuckInvite(null);
+              navigateTo('/');
+            }}
             onOpenProfile={() => setProfileMenuOpen(true)}
           />
         </Suspense>

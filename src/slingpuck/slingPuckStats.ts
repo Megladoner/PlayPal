@@ -10,6 +10,16 @@ export interface SlingPuckDifficultyRecord {
   losses: number;
 }
 
+export interface SlingPuckOnlineStats {
+  played: number;
+  wins: number;
+  losses: number;
+  currentStreak: number;
+  bestStreak: number;
+  fastestWinMs: number | null;
+  totalPucksSlung: number;
+}
+
 export interface SlingPuckRecentMatch {
   id: string;
   mode: SlingPuckGameMode;
@@ -31,6 +41,7 @@ export interface SlingPuckStatsStore {
   fastestWinMs: number | null;
   totalPucksSlung: number;
   vsAi: Record<SlingPuckAiDifficulty, SlingPuckDifficultyRecord>;
+  online: SlingPuckOnlineStats;
   localPlayed: number;
   localP1Wins: number;
   localP2Wins: number;
@@ -73,7 +84,7 @@ function toOptionalPositiveInt(value: unknown): number | null {
 }
 
 function isValidMode(raw: unknown): raw is SlingPuckGameMode {
-  return raw === 'ai' || raw === 'local';
+  return raw === 'ai' || raw === 'local' || raw === 'online';
 }
 
 function sanitizeDifficulty(raw: unknown): SlingPuckAiDifficulty | undefined {
@@ -88,6 +99,32 @@ function sanitizeDifficultyRecord(raw: unknown): SlingPuckDifficultyRecord {
   return {
     wins: toNonNegInt(obj.wins),
     losses: toNonNegInt(obj.losses),
+  };
+}
+
+function createEmptyOnlineStats(): SlingPuckOnlineStats {
+  return {
+    played: 0,
+    wins: 0,
+    losses: 0,
+    currentStreak: 0,
+    bestStreak: 0,
+    fastestWinMs: null,
+    totalPucksSlung: 0,
+  };
+}
+
+function sanitizeOnlineStats(raw: unknown): SlingPuckOnlineStats {
+  if (!raw || typeof raw !== 'object') return createEmptyOnlineStats();
+  const obj = raw as Record<string, unknown>;
+  return {
+    played: toNonNegInt(obj.played),
+    wins: toNonNegInt(obj.wins),
+    losses: toNonNegInt(obj.losses),
+    currentStreak: toNonNegInt(obj.currentStreak),
+    bestStreak: toNonNegInt(obj.bestStreak),
+    fastestWinMs: toOptionalPositiveInt(obj.fastestWinMs),
+    totalPucksSlung: toNonNegInt(obj.totalPucksSlung),
   };
 }
 
@@ -107,6 +144,7 @@ export function createEmptySlingPuckStats(): SlingPuckStatsStore {
       club: { wins: 0, losses: 0 },
       master: { wins: 0, losses: 0 },
     },
+    online: createEmptyOnlineStats(),
     localPlayed: 0,
     localP1Wins: 0,
     localP2Wins: 0,
@@ -181,6 +219,7 @@ export function sanitizeSlingPuckStats(raw: unknown): SlingPuckStatsStore {
       club: sanitizeDifficultyRecord(rawVsAi.club),
       master: sanitizeDifficultyRecord(rawVsAi.master),
     },
+    online: sanitizeOnlineStats(obj.online),
     localPlayed: toNonNegInt(obj.localPlayed),
     localP1Wins: toNonNegInt(obj.localP1Wins),
     localP2Wins: toNonNegInt(obj.localP2Wins),
@@ -232,7 +271,7 @@ export function resetSlingPuckStats(storage?: Storage | null): SlingPuckStatsSto
 /**
  * Pure reducer that records a finished Sling Puck match into the stats store.
  * Guards against duplicate match IDs so React re-renders never double-count.
- * Tracks Vs AI and Local matches independently so local games never skew streaks or W/L.
+ * Tracks Vs AI, Online, and Local matches independently.
  */
 export function applySlingPuckMatchToStats(
   current: SlingPuckStatsStore,
@@ -272,6 +311,36 @@ export function applySlingPuckMatchToStats(
         localPlayed: current.localPlayed + 1,
         localP1Wins: current.localP1Wins + (isWin ? 1 : 0),
         localP2Wins: current.localP2Wins + (isWin ? 0 : 1),
+        recentMatches,
+        recordedMatchIds: cappedIds,
+      },
+      recorded: true,
+    };
+  }
+
+  if (input.mode === 'online') {
+    const prevOnline = current.online ?? createEmptyOnlineStats();
+    const nextStreak = isWin ? prevOnline.currentStreak + 1 : 0;
+    const nextBestStreak = Math.max(prevOnline.bestStreak, nextStreak);
+    const nextFastestWinMs =
+      isWin && durationMs > 0
+        ? prevOnline.fastestWinMs === null
+          ? durationMs
+          : Math.min(prevOnline.fastestWinMs, durationMs)
+        : prevOnline.fastestWinMs;
+
+    return {
+      store: {
+        ...current,
+        online: {
+          played: prevOnline.played + 1,
+          wins: prevOnline.wins + (isWin ? 1 : 0),
+          losses: prevOnline.losses + (isWin ? 0 : 1),
+          currentStreak: nextStreak,
+          bestStreak: nextBestStreak,
+          fastestWinMs: nextFastestWinMs,
+          totalPucksSlung: prevOnline.totalPucksSlung + pucksSlung,
+        },
         recentMatches,
         recordedMatchIds: cappedIds,
       },

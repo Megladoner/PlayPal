@@ -1,0 +1,19 @@
+{
+  "name": "playpal-slingpuck-rooms",
+  "main": "slingpuck-worker.ts",
+  "compatibility_date": "2025-05-01",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SLINGPUCK_ROOMS",
+        "class_name": "SlingPuckRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["SlingPuckRoom"]
+    }
+  ]
+}

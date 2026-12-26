@@ -244,3 +244,117 @@ test('falls back safely on corrupt JSON and negative/invalid fields, persists & 
   assert.deepEqual(cleared, createEmptySlingPuckStats());
   assert.equal(storage.getItem(SLINGPUCK_STATS_STORAGE_KEY), null);
 });
+
+test('tracks Online 1v1 stats independently from Vs AI and Local with duplicate-ID guard', () => {
+  let store = createEmptySlingPuckStats();
+
+  // Seed one Vs AI win and one Local match
+  store = applySlingPuckMatchToStats(store, {
+    id: 'ai-seed',
+    mode: 'ai',
+    difficulty: 'club',
+    opponentLabel: 'AI (Club)',
+    result: 'win',
+    durationMs: 12000,
+    pucksSlung: 8,
+  }).store;
+
+  store = applySlingPuckMatchToStats(store, {
+    id: 'loc-seed',
+    mode: 'local',
+    opponentLabel: 'Jordan',
+    result: 'win',
+    durationMs: 9000,
+    pucksSlung: 14,
+  }).store;
+
+  // Online win #1
+  let res = applySlingPuckMatchToStats(store, {
+    id: 'online-ROOM12-1',
+    mode: 'online',
+    opponentLabel: 'Taylor',
+    result: 'win',
+    durationMs: 8400,
+    pucksSlung: 6,
+  });
+  assert.equal(res.recorded, true);
+  store = res.store;
+
+  // Duplicate online match ID must be ignored
+  res = applySlingPuckMatchToStats(store, {
+    id: 'online-ROOM12-1',
+    mode: 'online',
+    opponentLabel: 'Taylor',
+    result: 'win',
+    durationMs: 4000,
+    pucksSlung: 5,
+  });
+  assert.equal(res.recorded, false);
+
+  // Online win #2 (faster win)
+  store = applySlingPuckMatchToStats(store, {
+    id: 'online-ROOM12-2',
+    mode: 'online',
+    opponentLabel: 'Taylor',
+    result: 'win',
+    durationMs: 6200,
+    pucksSlung: 5,
+  }).store;
+
+  // Online loss (resets current streak, preserves bestStreak and fastestWinMs)
+  store = applySlingPuckMatchToStats(store, {
+    id: 'online-ROOM12-3',
+    mode: 'online',
+    opponentLabel: 'Riley',
+    result: 'loss',
+    durationMs: 2500,
+    pucksSlung: 3,
+  }).store;
+
+  // Online section assertions
+  assert.deepEqual(store.online, {
+    played: 3,
+    wins: 2,
+    losses: 1,
+    currentStreak: 0,
+    bestStreak: 2,
+    fastestWinMs: 6200,
+    totalPucksSlung: 14,
+  });
+
+  // Vs AI and Local must remain untouched
+  assert.equal(store.played, 1);
+  assert.equal(store.wins, 1);
+  assert.equal(store.currentStreak, 1);
+  assert.equal(store.fastestWinMs, 12000);
+  assert.equal(store.totalPucksSlung, 8);
+  assert.equal(store.localPlayed, 1);
+  assert.equal(store.localP1Wins, 1);
+  assert.equal(store.recentMatches[0].mode, 'online');
+});
+
+test('sanitizes legacy v1 stats JSON without online section seamlessly', () => {
+  const migrated = sanitizeSlingPuckStats({
+    version: 1,
+    played: 4,
+    wins: 3,
+    losses: 1,
+    currentStreak: 2,
+    bestStreak: 2,
+    fastestWinMs: 7500,
+    totalPucksSlung: 24,
+    localPlayed: 1,
+    localP1Wins: 1,
+    localP2Wins: 0,
+  });
+  assert.equal(migrated.played, 4);
+  assert.deepEqual(migrated.online, {
+    played: 0,
+    wins: 0,
+    losses: 0,
+    currentStreak: 0,
+    bestStreak: 0,
+    fastestWinMs: null,
+    totalPucksSlung: 0,
+  });
+});

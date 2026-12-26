@@ -1,22 +1,35 @@
 import {
-  ArrowLeft,
   BookOpen,
+  Eye,
+  Flag,
+  MessageSquare,
   RotateCcw,
   Settings,
   Trophy,
   Volume2,
   VolumeX,
+  WifiOff,
   X,
+  ArrowLeft,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSuppressThemeMusic } from '../audio/themeMusic';
 import type { UserProfile } from '../profile/profileStore';
+import {
+  SLINGPUCK_COUNTDOWN_STEP_MS,
+  SLINGPUCK_GO_BANNER_MS,
+  type SlingPuckCompactFrame,
+  type SlingPuckOnlineRoomSnapshot,
+  type SlingPuckOnlineShotFx,
+} from './onlineProtocol';
+import { OnlineSlingPuckLobby } from './OnlineSlingPuckLobby';
 import {
   SlingPuckAiController,
   type SlingPuckAiDragCallbacks,
 } from './slingPuckAI';
 import { slingPuckAudio } from './slingPuckAudio';
 import { SlingPuckBoard } from './SlingPuckBoard';
+import { SlingPuckChatPanel } from './SlingPuckChat';
 import { SlingPuckHub } from './SlingPuckHub';
 import {
   countPucksBySide,
@@ -33,6 +46,11 @@ import {
 import {
   FIXED_DT,
   PHYSICS_SUBSTEPS,
+  PLAY_MAX_X,
+  PLAY_MAX_Y,
+  PLAY_MIN_X,
+  PLAY_MIN_Y,
+  PUCK_RADIUS,
   SLINGPUCK_AI_LEVELS,
   type SlingPuck,
   type SlingPuckAiDifficulty,
@@ -44,9 +62,12 @@ import {
   type SlingPuckSide,
   type SlingPuckThemeId,
 } from './slingPuckTypes';
+import { useOnlineSlingPuckRoom } from './useOnlineSlingPuckRoom';
 
 interface SlingPuckGameProps {
   profile: UserProfile | null;
+  initialOnlineRoomCode?: string;
+  onRoomUnavailable?: (message: string) => void;
   onBackHome: () => void;
   onOpenProfile?: () => void;
 }
@@ -74,13 +95,26 @@ function makeMatchId(): string {
   return `sp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+interface RemoteTarget {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  side: SlingPuckSide;
+  receivedAtMs: number;
+}
+
 export function SlingPuckGame({
   profile,
+  initialOnlineRoomCode,
+  onRoomUnavailable,
   onBackHome,
   onOpenProfile,
 }: SlingPuckGameProps) {
   const [screen, setScreen] = useState<'hub' | 'play'>('hub');
-  const [gameMode, setGameMode] = useState<SlingPuckGameMode>('local');
+  const [gameMode, setGameMode] = useState<SlingPuckGameMode>(() =>
+    initialOnlineRoomCode ? 'online' : 'local',
+  );
   const [aiDifficulty, setAiDifficulty] = useState<SlingPuckAiDifficulty>('casual');
   const [p1Name, setP1Name] = useState(() => profile?.name || 'Player 1');
   const [p2Name, setP2Name] = useState('Player 2');
@@ -103,15 +137,21 @@ export function SlingPuckGame({
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [resignConfirmOpen, setResignConfirmOpen] = useState(false);
+  const [hubOnlineError, setHubOnlineError] = useState<string | null>(null);
 
   const pucksRef = useRef<SlingPuck[]>(createInitialPucks());
   const draggedPuckIdsRef = useRef<Set<number>>(new Set());
+  const remoteDraggedPuckIdsRef = useRef<Partial<Record<SlingPuckSide, number>>>({});
+  const externalTwangRef = useRef<
+    ((side: SlingPuckSide, power: number, stretch: number, x: number) => void) | null
+  >(null);
   const pendingEventsRef = useRef<SlingPuckEvent[]>([]);
   const redrawRef = useRef<(() => void) | null>(null);
   const externalDragControlRef = useRef<SlingPuckAiDragCallbacks | null>(null);
   const aiControllerRef = useRef<SlingPuckAiController | null>(null);
   const phaseRef = useRef<SlingPuckMatchPhase>('countdown');
-  const gameModeRef = useRef<SlingPuckGameMode>('local');
+  const gameModeRef = useRef<SlingPuckGameMode>(initialOnlineRoomCode ? 'online' : 'local');
   const aiDifficultyRef = useRef<SlingPuckAiDifficulty>('casual');
   const p2NameRef = useRef<string>('Player 2');
   const matchIdRef = useRef<string>('');
@@ -130,11 +170,29 @@ export function SlingPuckGame({
   const countsRef = useRef<SlingPuckCounts>({ p1: 5, p2: 5 });
   const settingsRef = useRef<HTMLDivElement | null>(null);
 
+  // Online real-time interpolation refs (updated imperatively at 30 Hz -> rendered at 60fps)
+  const onlineTargetsRef = useRef<Map<number, RemoteTarget>>(new Map());
+  const onlinePrevSidesRef = useRef<Map<number, SlingPuckSide>>(new Map());
+  const onlineLastSeqRef = useRef<number>(-1);
+  const onlineLocalDragIdRef = useRef<number | null>(null);
+  const onlineRafRef = useRef<number | null>(null);
+  const onlineLastInterpMsRef = useRef<number>(0);
+  const onlineCountdownTimerRef = useRef<number | null>(null);
+  const onlineGoTimerRef = useRef<number | null>(null);
+  const onlineServerOffsetMsRef = useRef<number>(0);
+  const onlineGameNumberRef = useRef<number>(0);
+  const onlineFinishedGameRef = useRef<number>(-1);
+  const onlineLastCountdownTickRef = useRef<string>('');
+  const onlineSnapshotRef = useRef<SlingPuckOnlineRoomSnapshot | null>(null);
+  const autoJoinedRoomRef = useRef<string | null>(null);
+  const onRoomUnavailableRef = useRef(onRoomUnavailable);
+  onRoomUnavailableRef.current = onRoomUnavailable;
+
   gameModeRef.current = gameMode;
   aiDifficultyRef.current = aiDifficulty;
   p2NameRef.current = p2Name;
 
-  // Pause active Vs AI play while Settings or Rules overlay is open
+  // Pause active Vs AI play while Settings or Rules overlay is open (never pause Online!)
   const isPaused =
     screen === 'play' &&
     phase === 'playing' &&
@@ -145,6 +203,22 @@ export function SlingPuckGame({
   // Suppress site-wide theme music during active countdown/playing match; fade back in on Hub/end
   const inActiveMatch = screen === 'play' && phase !== 'gameover';
   useSuppressThemeMusic(inActiveMatch);
+
+  const clearOnlineTimers = useCallback(() => {
+    if (onlineRafRef.current !== null) {
+      cancelAnimationFrame(onlineRafRef.current);
+      onlineRafRef.current = null;
+    }
+    if (onlineCountdownTimerRef.current !== null) {
+      window.clearTimeout(onlineCountdownTimerRef.current);
+      onlineCountdownTimerRef.current = null;
+    }
+    if (onlineGoTimerRef.current !== null) {
+      window.clearTimeout(onlineGoTimerRef.current);
+      onlineGoTimerRef.current = null;
+    }
+    onlineLastInterpMsRef.current = 0;
+  }, []);
 
   const clearTimers = useCallback(() => {
     if (rafRef.current !== null) {
@@ -159,12 +233,13 @@ export function SlingPuckGame({
       window.clearTimeout(finishTimerRef.current);
       finishTimerRef.current = null;
     }
+    clearOnlineTimers();
     aiControllerRef.current?.cancel(externalDragControlRef.current);
     pauseStartedMsRef.current = null;
     finishCoastUntilRef.current = 0;
     lastFrameMsRef.current = 0;
     accumulatorRef.current = 0;
-  }, []);
+  }, [clearOnlineTimers]);
 
   useEffect(() => {
     return () => {
@@ -175,7 +250,10 @@ export function SlingPuckGame({
 
   // Close settings popover on outside pointer tap or Escape
   useEffect(() => {
-    if (!settingsOpen) return;
+    if (!settingsOpen) {
+      setResignConfirmOpen(false);
+      return;
+    }
     const handlePointerDown = (e: PointerEvent) => {
       if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
         setSettingsOpen(false);
@@ -454,6 +532,455 @@ export function SlingPuckGame({
     runStep(0);
   }, [clearTimers, startPhysicsLoop]);
 
+  // Smooth 60fps dead-reckoning + lerp loop for Online 1v1 (never overwrites local player's dragged puck)
+  const startOnlineInterpolationLoop = useCallback(() => {
+    if (onlineRafRef.current !== null) return;
+    const tick = (nowMs: number) => {
+      const currentPhase = phaseRef.current;
+      if (
+        gameModeRef.current !== 'online' ||
+        (currentPhase !== 'playing' && currentPhase !== 'gameover')
+      ) {
+        onlineRafRef.current = null;
+        return;
+      }
+      if (currentPhase === 'gameover' && nowMs >= finishCoastUntilRef.current) {
+        onlineRafRef.current = null;
+        return;
+      }
+
+      if (onlineLastInterpMsRef.current === 0) {
+        onlineLastInterpMsRef.current = nowMs;
+      }
+      const dt = Math.min(0.05, Math.max(0.001, (nowMs - onlineLastInterpMsRef.current) / 1000));
+      onlineLastInterpMsRef.current = nowMs;
+
+      const pucks = pucksRef.current;
+      const targets = onlineTargetsRef.current;
+      const remoteDrags = remoteDraggedPuckIdsRef.current;
+      const localDragId = onlineLocalDragIdRef.current;
+      const dragAlpha = 1 - Math.exp(-26 * dt);
+      const glideAlpha = 1 - Math.exp(-19 * dt);
+      const minX = PLAY_MIN_X + PUCK_RADIUS;
+      const maxX = PLAY_MAX_X - PUCK_RADIUS;
+      const minY = PLAY_MIN_Y + PUCK_RADIUS;
+      const maxY = PLAY_MAX_Y - PUCK_RADIUS;
+
+      for (let i = 0; i < pucks.length; i += 1) {
+        const p = pucks[i];
+        if (localDragId === p.id) continue;
+
+        const target = targets.get(p.id);
+        if (!target) continue;
+
+        const isRemoteDragged = remoteDrags.p1 === p.id || remoteDrags.p2 === p.id;
+        let goalX = target.x;
+        let goalY = target.y;
+
+        if (!isRemoteDragged) {
+          const leadSec = Math.min(0.085, Math.max(0, (nowMs - target.receivedAtMs) / 1000));
+          goalX = Math.max(minX, Math.min(maxX, target.x + target.vx * leadSec));
+          goalY = Math.max(minY, Math.min(maxY, target.y + target.vy * leadSec));
+        }
+
+        const dx = goalX - p.x;
+        const dy = goalY - p.y;
+        const distSq = dx * dx + dy * dy;
+        if (distSq > 90 * 90) {
+          p.x = goalX;
+          p.y = goalY;
+        } else {
+          const alpha = isRemoteDragged ? dragAlpha : glideAlpha;
+          p.x += dx * alpha;
+          p.y += dy * alpha;
+        }
+
+        p.vx = target.vx;
+        p.vy = target.vy;
+        p.side = target.side;
+        const speed = Math.hypot(p.vx, p.vy);
+        if (speed > 40) {
+          p.spinAngle += (speed * 0.0022) * dt;
+        }
+      }
+
+      redrawRef.current?.();
+      onlineRafRef.current = requestAnimationFrame(tick);
+    };
+    onlineLastInterpMsRef.current = 0;
+    onlineRafRef.current = requestAnimationFrame(tick);
+  }, []);
+
+  const seedOnlineTargetsFromSnapshot = useCallback((pucks: SlingPuck[]) => {
+    const nowMs = performance.now();
+    const targets = new Map<number, RemoteTarget>();
+    const prevSides = new Map<number, SlingPuckSide>();
+    for (let i = 0; i < pucks.length; i += 1) {
+      const pk = pucks[i];
+      targets.set(pk.id, {
+        x: pk.x,
+        y: pk.y,
+        vx: pk.vx,
+        vy: pk.vy,
+        side: pk.side,
+        receivedAtMs: nowMs,
+      });
+      prevSides.set(pk.id, pk.side);
+    }
+    onlineTargetsRef.current = targets;
+    onlinePrevSidesRef.current = prevSides;
+  }, []);
+
+  const handleOnlineFrame = useCallback((frame: SlingPuckCompactFrame) => {
+    if (frame.seq <= onlineLastSeqRef.current) return;
+    onlineLastSeqRef.current = frame.seq;
+
+    const nowMs = performance.now();
+    const targets = onlineTargetsRef.current;
+    const prevSides = onlinePrevSidesRef.current;
+    const localSide = onlineSnapshotRef.current?.yourSide ?? null;
+    const localDragId = onlineLocalDragIdRef.current;
+
+    for (let i = 0; i < frame.p.length; i += 1) {
+      const [id, x, y, vx, vy, sideNum] = frame.p[i];
+      const side: SlingPuckSide = sideNum === 0 ? 'p1' : 'p2';
+      const prevSide = prevSides.get(id);
+      if (prevSide && prevSide !== side && phaseRef.current === 'playing') {
+        slingPuckAudio.playGateCross();
+        pendingEventsRef.current.push({
+          type: 'gate_cross',
+          intensity: 0.7,
+          x,
+          y,
+          puckId: id,
+        });
+      }
+      prevSides.set(id, side);
+      targets.set(id, { x, y, vx, vy, side, receivedAtMs: nowMs });
+    }
+
+    const nextRemoteDrags: Partial<Record<SlingPuckSide, number>> = {};
+    if (typeof frame.d[0] === 'number' && !(localSide === 'p1' && localDragId !== null)) {
+      nextRemoteDrags.p1 = frame.d[0];
+    }
+    if (typeof frame.d[1] === 'number' && !(localSide === 'p2' && localDragId !== null)) {
+      nextRemoteDrags.p2 = frame.d[1];
+    }
+    remoteDraggedPuckIdsRef.current = nextRemoteDrags;
+
+    const nextP1 = frame.c[0];
+    const nextP2 = frame.c[1];
+    if (nextP1 !== countsRef.current.p1 || nextP2 !== countsRef.current.p2) {
+      const nextCounts = { p1: nextP1, p2: nextP2 };
+      countsRef.current = nextCounts;
+      setCounts(nextCounts);
+    }
+  }, []);
+
+  const handleOnlineShotFx = useCallback((fx: SlingPuckOnlineShotFx) => {
+    const yourSide = onlineSnapshotRef.current?.yourSide ?? null;
+    // Skip replaying twang for our own shot since it already fired instantaneously on release
+    if (yourSide === fx.side) return;
+    externalTwangRef.current?.(fx.side, fx.power, fx.stretch, fx.x);
+  }, []);
+
+  const handleOnlineSnapshotSync = useCallback(
+    (nextSnap: SlingPuckOnlineRoomSnapshot) => {
+      onlineSnapshotRef.current = nextSnap;
+      onlineServerOffsetMsRef.current = nextSnap.serverNow - Date.now();
+      gameModeRef.current = 'online';
+
+      const seatedP1 = nextSnap.participants.find((p) => p.role === 'player' && p.side === 'p1');
+      const seatedP2 = nextSnap.participants.find((p) => p.role === 'player' && p.side === 'p2');
+      if (seatedP1) setP1Name(seatedP1.name);
+      if (seatedP2) setP2Name(seatedP2.name);
+
+      if (nextSnap.status === 'waiting') {
+        clearTimers();
+        draggedPuckIdsRef.current.clear();
+        remoteDraggedPuckIdsRef.current = {};
+        onlineLocalDragIdRef.current = null;
+        onlineLastSeqRef.current = -1;
+        onlineFinishedGameRef.current = -1;
+        onlineGameNumberRef.current = nextSnap.gameNumber;
+        setWinner(null);
+        setFinishPhase('none');
+        setFinishStartedAtMs(null);
+        setShowGoBanner(false);
+        setSettingsOpen(false);
+        setRulesOpen(false);
+        setResignConfirmOpen(false);
+        phaseRef.current = 'countdown';
+        setPhase('countdown');
+        setScreen('hub');
+        return;
+      }
+
+      setScreen('play');
+
+      if (nextSnap.status === 'countdown') {
+        const isNewGame = nextSnap.gameNumber !== onlineGameNumberRef.current;
+        if (isNewGame) {
+          onlineGameNumberRef.current = nextSnap.gameNumber;
+          onlineFinishedGameRef.current = -1;
+          onlineLastSeqRef.current = -1;
+          onlineLastCountdownTickRef.current = '';
+          onlineLocalDragIdRef.current = null;
+          draggedPuckIdsRef.current.clear();
+          remoteDraggedPuckIdsRef.current = {};
+          pucksRef.current = nextSnap.pucks.map((pk) => ({ ...pk }));
+          seedOnlineTargetsFromSnapshot(pucksRef.current);
+          countsRef.current = { ...nextSnap.counts };
+          setCounts({ ...nextSnap.counts });
+          setWinner(null);
+          setFinishPhase('none');
+          setFinishStartedAtMs(null);
+          setShowGoBanner(false);
+          setSettingsOpen(false);
+          setRulesOpen(false);
+          setResignConfirmOpen(false);
+          redrawRef.current?.();
+        }
+        phaseRef.current = 'countdown';
+        setPhase('countdown');
+
+        if (onlineCountdownTimerRef.current !== null) {
+          window.clearTimeout(onlineCountdownTimerRef.current);
+          onlineCountdownTimerRef.current = null;
+        }
+        const updateCountdown = () => {
+          const snap = onlineSnapshotRef.current;
+          if (!snap || snap.status !== 'countdown' || !snap.countdownEndsAt) return;
+          const remainingMs = snap.countdownEndsAt - (Date.now() + onlineServerOffsetMsRef.current);
+          if (remainingMs <= 0) {
+            setCountdownLabel('GO!');
+            setShowGoBanner(true);
+            return;
+          }
+          const stepIndex = Math.min(2, Math.max(0, Math.floor((remainingMs - 1) / SLINGPUCK_COUNTDOWN_STEP_MS)));
+          const label = String(stepIndex + 1);
+          if (onlineLastCountdownTickRef.current !== label) {
+            onlineLastCountdownTickRef.current = label;
+            setCountdownLabel(label);
+            slingPuckAudio.playCountdownTick(false);
+          }
+          const nextBoundary = remainingMs - stepIndex * SLINGPUCK_COUNTDOWN_STEP_MS;
+          onlineCountdownTimerRef.current = window.setTimeout(
+            updateCountdown,
+            Math.max(40, Math.min(180, nextBoundary + 12)),
+          );
+        };
+        updateCountdown();
+        return;
+      }
+
+      if (nextSnap.status === 'playing') {
+        if (onlineCountdownTimerRef.current !== null) {
+          window.clearTimeout(onlineCountdownTimerRef.current);
+          onlineCountdownTimerRef.current = null;
+        }
+        const isEnteringGame =
+          nextSnap.gameNumber !== onlineGameNumberRef.current || phaseRef.current !== 'playing';
+        if (nextSnap.gameNumber !== onlineGameNumberRef.current) {
+          onlineGameNumberRef.current = nextSnap.gameNumber;
+          onlineFinishedGameRef.current = -1;
+          onlineLastSeqRef.current = -1;
+          onlineLocalDragIdRef.current = null;
+          draggedPuckIdsRef.current.clear();
+          pucksRef.current = nextSnap.pucks.map((pk) => ({ ...pk }));
+          seedOnlineTargetsFromSnapshot(pucksRef.current);
+        }
+        if (isEnteringGame) {
+          const wasCountdown = phaseRef.current === 'countdown';
+          phaseRef.current = 'playing';
+          setPhase('playing');
+          setWinner(null);
+          setFinishPhase('none');
+          setFinishStartedAtMs(null);
+          countsRef.current = { ...nextSnap.counts };
+          setCounts({ ...nextSnap.counts });
+          if (wasCountdown) {
+            setCountdownLabel('GO!');
+            setShowGoBanner(true);
+            slingPuckAudio.playCountdownTick(true);
+            if (onlineGoTimerRef.current !== null) {
+              window.clearTimeout(onlineGoTimerRef.current);
+            }
+            onlineGoTimerRef.current = window.setTimeout(() => {
+              onlineGoTimerRef.current = null;
+              setShowGoBanner(false);
+            }, SLINGPUCK_GO_BANNER_MS);
+          }
+        }
+        startOnlineInterpolationLoop();
+        return;
+      }
+
+      if (nextSnap.status === 'finished' && nextSnap.gameOver) {
+        if (onlineCountdownTimerRef.current !== null) {
+          window.clearTimeout(onlineCountdownTimerRef.current);
+          onlineCountdownTimerRef.current = null;
+        }
+        if (onlineGoTimerRef.current !== null) {
+          window.clearTimeout(onlineGoTimerRef.current);
+          onlineGoTimerRef.current = null;
+        }
+        setShowGoBanner(false);
+        setResignConfirmOpen(false);
+
+        if (onlineFinishedGameRef.current === nextSnap.gameNumber) return;
+        onlineFinishedGameRef.current = nextSnap.gameNumber;
+        onlineGameNumberRef.current = nextSnap.gameNumber;
+
+        pucksRef.current = nextSnap.pucks.map((pk) => ({ ...pk }));
+        seedOnlineTargetsFromSnapshot(pucksRef.current);
+        draggedPuckIdsRef.current.clear();
+        remoteDraggedPuckIdsRef.current = {};
+        onlineLocalDragIdRef.current = null;
+        countsRef.current = { ...nextSnap.counts };
+        setCounts({ ...nextSnap.counts });
+
+        const over = nextSnap.gameOver;
+        phaseRef.current = 'gameover';
+        setPhase('gameover');
+        setWinner(over.winnerSide);
+        setResultStats({
+          p1Slings: over.p1Slings,
+          p2Slings: over.p2Slings,
+          totalSlings: over.p1Slings + over.p2Slings,
+          durationMs: over.durationMs,
+        });
+        slingPuckAudio.playWin();
+
+        // Spectators must NEVER record online stats!
+        if (nextSnap.yourRole === 'player' && nextSnap.yourSide) {
+          const matchId = `online-${nextSnap.roomCode}-${nextSnap.gameNumber}`;
+          if (matchRecordedIdRef.current !== matchId) {
+            matchRecordedIdRef.current = matchId;
+            const oppSide: SlingPuckSide = nextSnap.yourSide === 'p1' ? 'p2' : 'p1';
+            const opp = nextSnap.participants.find(
+              (p) => p.role === 'player' && p.side === oppSide,
+            );
+            recordSlingPuckMatch({
+              id: matchId,
+              mode: 'online',
+              opponentLabel: opp?.name || 'Opponent',
+              result: over.winnerSide === nextSnap.yourSide ? 'win' : 'loss',
+              durationMs: over.durationMs,
+              pucksSlung: nextSnap.yourSide === 'p1' ? over.p1Slings : over.p2Slings,
+            });
+          }
+        }
+
+        const reducedMotion =
+          typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        if (reducedMotion) {
+          finishCoastUntilRef.current = 0;
+          setFinishStartedAtMs(null);
+          setFinishPhase('results');
+          redrawRef.current?.();
+          return;
+        }
+
+        const winNow = performance.now();
+        finishCoastUntilRef.current = winNow + FINISH_BEAT_MS + 250;
+        setFinishStartedAtMs(winNow);
+        setFinishPhase('banner');
+        startOnlineInterpolationLoop();
+        if (finishTimerRef.current !== null) {
+          window.clearTimeout(finishTimerRef.current);
+        }
+        finishTimerRef.current = window.setTimeout(() => {
+          finishTimerRef.current = null;
+          setFinishPhase('results');
+        }, FINISH_BEAT_MS);
+      }
+    },
+    [clearTimers, seedOnlineTargetsFromSnapshot, startOnlineInterpolationLoop],
+  );
+
+  const handleOnlineFatalExit = useCallback(
+    (message: string) => {
+      clearTimers();
+      onlineSnapshotRef.current = null;
+      remoteDraggedPuckIdsRef.current = {};
+      onlineLocalDragIdRef.current = null;
+      setHubOnlineError(message);
+      setGameMode('online');
+      setScreen('hub');
+      onRoomUnavailableRef.current?.(message);
+    },
+    [clearTimers],
+  );
+
+  const online = useOnlineSlingPuckRoom({
+    profile,
+    delegateFatalRedirect: Boolean(onRoomUnavailable),
+    onFrame: handleOnlineFrame,
+    onShotFx: handleOnlineShotFx,
+    onSnapshotSync: handleOnlineSnapshotSync,
+    onFatalExit: handleOnlineFatalExit,
+  });
+
+  // Auto-join invited room code from /slingpuck?room=... URL once
+  useEffect(() => {
+    if (!initialOnlineRoomCode) return;
+    if (autoJoinedRoomRef.current === initialOnlineRoomCode) return;
+    autoJoinedRoomRef.current = initialOnlineRoomCode;
+    setGameMode('online');
+    gameModeRef.current = 'online';
+    setHubOnlineError(null);
+    online.enterRoom({
+      mode: 'join',
+      roomCode: initialOnlineRoomCode,
+      playerName: profile?.name || 'Player 1',
+    });
+  }, [initialOnlineRoomCode, online, profile?.name]);
+
+  const handleCreateOnlineRoom = useCallback(
+    (playerName: string, roomCode: string) => {
+      slingPuckAudio.unlock();
+      setHubOnlineError(null);
+      setGameMode('online');
+      gameModeRef.current = 'online';
+      setP1Name(playerName);
+      online.enterRoom({ mode: 'create', roomCode, playerName });
+    },
+    [online],
+  );
+
+  const handleJoinOnlineRoom = useCallback(
+    (playerName: string, roomCode: string) => {
+      slingPuckAudio.unlock();
+      setHubOnlineError(null);
+      setGameMode('online');
+      gameModeRef.current = 'online';
+      setP1Name(playerName);
+      online.enterRoom({ mode: 'join', roomCode, playerName });
+    },
+    [online],
+  );
+
+  const handleLeaveOnlineRoom = useCallback(() => {
+    clearTimers();
+    onlineSnapshotRef.current = null;
+    remoteDraggedPuckIdsRef.current = {};
+    onlineLocalDragIdRef.current = null;
+    onlineFinishedGameRef.current = -1;
+    onlineGameNumberRef.current = 0;
+    setSettingsOpen(false);
+    setRulesOpen(false);
+    setResignConfirmOpen(false);
+    setFinishPhase('none');
+    setFinishStartedAtMs(null);
+    setWinner(null);
+    online.leaveRoom();
+    setScreen('hub');
+  }, [clearTimers, online]);
+
   const handleStartGame = useCallback(
     (config: SlingPuckConfig) => {
       slingPuckAudio.unlock();
@@ -473,10 +1000,15 @@ export function SlingPuckGame({
   );
 
   const handleBackToSetup = useCallback(() => {
+    if (gameModeRef.current === 'online') {
+      handleLeaveOnlineRoom();
+      return;
+    }
     clearTimers();
     draggedPuckIdsRef.current.clear();
     setSettingsOpen(false);
     setRulesOpen(false);
+    setResignConfirmOpen(false);
     setShowGoBanner(false);
     setFinishPhase('none');
     setFinishStartedAtMs(null);
@@ -484,7 +1016,7 @@ export function SlingPuckGame({
     setScreen('hub');
     setPhase('countdown');
     setWinner(null);
-  }, [clearTimers]);
+  }, [clearTimers, handleLeaveOnlineRoom]);
 
   const handleSling = useCallback((side: SlingPuckSide) => {
     if (side === 'p1') {
@@ -494,6 +1026,76 @@ export function SlingPuckGame({
     }
   }, []);
 
+  const handleLocalDragStart = useCallback(
+    (puckId: number, x: number, y: number) => {
+      if (gameModeRef.current !== 'online') return;
+      onlineLocalDragIdRef.current = puckId;
+      online.sendDragStart(puckId, x, y);
+    },
+    [online],
+  );
+
+  const handleLocalDragMove = useCallback(
+    (x: number, y: number, vx: number, vy: number) => {
+      if (gameModeRef.current !== 'online') return;
+      online.sendDragMove(x, y, vx, vy);
+    },
+    [online],
+  );
+
+  const handleLocalDragEnd = useCallback(
+    (cancelled: boolean, x?: number, y?: number, vx?: number, vy?: number) => {
+      if (gameModeRef.current !== 'online') return;
+      onlineLocalDragIdRef.current = null;
+      online.sendDragEnd(cancelled, x, y, vx, vy);
+    },
+    [online],
+  );
+
+  // Fatal room notice overlay when not delegated to App.tsx
+  if (online.fatalNotice) {
+    return (
+      <div className="min-h-dvh w-full ludo-arena-bg flex items-center justify-center p-4">
+        <div
+          role="alert"
+          className="ui-modal-card player-card-frame rounded-3xl px-6 py-6 text-center max-w-[390px] w-full flex flex-col gap-2"
+        >
+          <div className="font-display text-2xl font-bold text-amber-300">Room Unavailable</div>
+          <div className="text-sm font-medium text-blue-100 leading-relaxed">
+            {online.fatalNotice}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Online Waiting Lobby
+  if (
+    online.activeRoom &&
+    (!online.snapshot || online.snapshot.status === 'waiting')
+  ) {
+    return (
+      <OnlineSlingPuckLobby
+        roomCode={online.activeRoom.roomCode}
+        snapshot={online.snapshot}
+        profile={profile}
+        connectionStatus={online.connectionStatus}
+        showReconnectingBanner={online.showReconnectingBanner}
+        errorMessage={online.errorMessage}
+        activeNotice={online.activeNotice}
+        chatOpen={online.chatOpen}
+        messages={online.messages}
+        unreadChat={online.unreadChat}
+        onToggleChat={() => online.setChatOpen((o) => !o)}
+        onSendChat={online.sendChat}
+        onAssignSeat={online.sendAssignSeat}
+        onSwapSides={online.sendSwapSides}
+        onStartMatch={online.sendStartGame}
+        onLeaveRoom={handleLeaveOnlineRoom}
+      />
+    );
+  }
+
   if (screen === 'hub') {
     return (
       <SlingPuckHub
@@ -502,9 +1104,13 @@ export function SlingPuckGame({
         initialP1Name={p1Name}
         initialP2Name={gameMode === 'local' ? p2Name : 'Player 2'}
         initialAiDifficulty={aiDifficulty}
+        initialOnlineRoomCode={initialOnlineRoomCode}
+        onlineError={hubOnlineError}
         themeId={themeId}
         onChangeTheme={handleChangeTheme}
         onStartGame={handleStartGame}
+        onCreateOnlineRoom={handleCreateOnlineRoom}
+        onJoinOnlineRoom={handleJoinOnlineRoom}
         onBackHome={onBackHome}
         onOpenProfile={onOpenProfile}
       />
@@ -512,10 +1118,44 @@ export function SlingPuckGame({
   }
 
   const theme = getSlingPuckTheme(themeId);
-  const p1Urgent = phase === 'playing' && counts.p1 <= 2 && counts.p1 > 0;
-  const p2Urgent = phase === 'playing' && counts.p2 <= 2 && counts.p2 > 0;
+  const isOnline = gameMode === 'online' && Boolean(online.snapshot);
+  const onlineSnap = online.snapshot;
+  const yourSide = isOnline ? onlineSnap?.yourSide ?? null : null;
+  const isSpectatorOnline = isOnline && onlineSnap?.yourRole === 'spectator';
+  const mirrorView = isOnline && yourSide === 'p2';
+  const allowedSide = isOnline
+    ? onlineSnap?.yourRole === 'player'
+      ? yourSide ?? undefined
+      : undefined
+    : undefined;
+  const boardInteractive = isOnline
+    ? phase === 'playing' &&
+      !isSpectatorOnline &&
+      Boolean(yourSide) &&
+      online.connectionStatus === 'connected'
+    : phase === 'playing' && !isPaused;
+
+  const topSide: SlingPuckSide = mirrorView ? 'p1' : 'p2';
+  const bottomSide: SlingPuckSide = mirrorView ? 'p2' : 'p1';
+  const topName = topSide === 'p1' ? p1Name : p2Name;
+  const bottomName = bottomSide === 'p1' ? p1Name : p2Name;
+  const topCount = counts[topSide];
+  const bottomCount = counts[bottomSide];
+  const topUrgent = phase === 'playing' && topCount <= 2 && topCount > 0;
+  const bottomUrgent = phase === 'playing' && bottomCount <= 2 && bottomCount > 0;
+  const topColor = topSide === 'p1' ? theme.p1TopMid : theme.p2TopMid;
+  const bottomColor = bottomSide === 'p1' ? theme.p1TopMid : theme.p2TopMid;
+
   const winnerName = winner === 'p1' ? p1Name : winner === 'p2' ? p2Name : '';
   const showCountdownBadge = phase === 'countdown' || showGoBanner;
+  const selfRematchReady = Boolean(
+    isOnline && onlineSnap && onlineSnap.rematchReadyIds.includes(onlineSnap.yourId),
+  );
+  const oppRematchReady = Boolean(
+    isOnline &&
+      onlineSnap &&
+      onlineSnap.rematchReadyIds.some((id) => id !== onlineSnap.yourId),
+  );
 
   return (
     <div className="relative h-dvh w-full ludo-arena-bg flex flex-col overflow-hidden select-none">
@@ -528,121 +1168,222 @@ export function SlingPuckGame({
           className="h-9 px-2.5 sm:px-3 rounded-xl bg-[#083875]/90 hover:bg-[#0b4ca0] border border-white/25 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
         >
           <ArrowLeft className="w-4 h-4 shrink-0" />
-          <span>Setup</span>
+          <span className="hidden sm:inline">{isOnline ? 'Leave' : 'Setup'}</span>
         </button>
 
-        {/* Live Side Puck-Count Badges */}
+        {/* Live Side Puck-Count Badges (matches viewer orientation: opponent first, your side second) */}
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <div
-            data-testid="slingpuck-count-p2"
+            data-testid={`slingpuck-count-${topSide}`}
             className={`h-9 px-2.5 rounded-xl border inline-flex items-center gap-1.5 text-xs font-bold tabular-nums transition-all min-w-0 ${
-              p2Urgent
+              topUrgent
                 ? 'bg-rose-950/85 border-amber-300 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.45)] animate-pulse'
                 : 'bg-[#052654]/95 border-white/20 text-blue-50'
             }`}
           >
             <span
               className="w-3 h-3 rounded-full shrink-0 border border-white/40"
-              style={{ backgroundColor: theme.p2TopMid }}
+              style={{ backgroundColor: topColor }}
               aria-hidden="true"
             />
-            <span className="truncate max-w-[64px] sm:max-w-[90px]">{p2Name}:</span>
-            <span className="text-amber-300">{counts.p2}</span>
+            <span className="truncate max-w-[54px] sm:max-w-[90px]">{topName}:</span>
+            <span className="text-amber-300">{topCount}</span>
           </div>
 
           <div
-            data-testid="slingpuck-count-p1"
+            data-testid={`slingpuck-count-${bottomSide}`}
             className={`h-9 px-2.5 rounded-xl border inline-flex items-center gap-1.5 text-xs font-bold tabular-nums transition-all min-w-0 ${
-              p1Urgent
+              bottomUrgent
                 ? 'bg-emerald-950/85 border-amber-300 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.45)] animate-pulse'
                 : 'bg-[#052654]/95 border-white/20 text-blue-50'
             }`}
           >
             <span
               className="w-3 h-3 rounded-full shrink-0 border border-white/40"
-              style={{ backgroundColor: theme.p1TopMid }}
+              style={{ backgroundColor: bottomColor }}
               aria-hidden="true"
             />
-            <span className="truncate max-w-[64px] sm:max-w-[90px]">{p1Name}:</span>
-            <span className="text-amber-300">{counts.p1}</span>
+            <span className="truncate max-w-[54px] sm:max-w-[90px]">{bottomName}:</span>
+            <span className="text-amber-300">{bottomCount}</span>
           </div>
         </div>
 
-        {/* Settings Gear Popover */}
-        <div ref={settingsRef} className="relative shrink-0">
-          <button
-            type="button"
-            data-testid="slingpuck-settings-btn"
-            aria-label="Game settings"
-            aria-expanded={settingsOpen}
-            onClick={() => setSettingsOpen((o) => !o)}
-            className={`w-9 h-9 rounded-xl border inline-flex items-center justify-center shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
-              settingsOpen
-                ? 'bg-amber-400 border-amber-200 text-slate-950'
-                : 'bg-[#083875]/90 hover:bg-[#0b4ca0] border-white/25 text-white'
-            }`}
-          >
-            <Settings className="w-4 h-4" />
-          </button>
-
-          {settingsOpen && (
-            <div
-              data-testid="slingpuck-settings-menu"
-              className="ui-modal-card absolute right-0 top-12 z-50 w-[264px] rounded-2xl player-card-frame p-3.5 flex flex-col gap-3 shadow-2xl"
+        {/* Right Controls: Chat (online) + Settings Gear */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {isOnline && (
+            <button
+              type="button"
+              data-testid="slingpuck-match-chat-btn"
+              aria-label="Toggle chat"
+              onClick={() => online.setChatOpen((o) => !o)}
+              className={`relative h-9 w-9 sm:w-auto sm:px-2.5 rounded-xl border inline-flex items-center justify-center gap-1.5 shadow-md transition-colors cursor-pointer ${
+                online.chatOpen
+                  ? 'bg-amber-400 border-amber-200 text-slate-950'
+                  : 'bg-[#083875]/90 hover:bg-[#0b4ca0] border-white/25 text-white'
+              }`}
             >
-              <SlingPuckThemePicker
-                value={themeId}
-                onChange={handleChangeTheme}
-                compact
-              />
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  data-testid="slingpuck-mute-btn"
-                  onClick={handleToggleMute}
-                  className="h-10 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/20 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  {muted ? (
-                    <>
-                      <VolumeX className="w-4 h-4 text-rose-300" />
-                      <span>Muted</span>
-                    </>
-                  ) : (
-                    <>
-                      <Volume2 className="w-4 h-4 text-emerald-300" />
-                      <span>Sound On</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="slingpuck-rules-btn"
-                  onClick={() => {
-                    setSettingsOpen(false);
-                    setRulesOpen(true);
-                  }}
-                  className="h-10 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/20 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <BookOpen className="w-4 h-4 text-amber-300" />
-                  <span>Rules</span>
-                </button>
-              </div>
-
-              <button
-                type="button"
-                data-testid="slingpuck-restart-btn"
-                onClick={beginCountdown}
-                className="w-full h-10 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>Restart Match</span>
-              </button>
-            </div>
+              <MessageSquare className="w-4 h-4 shrink-0" />
+              {online.unreadChat > 0 && !online.chatOpen && (
+                <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center border border-[#052654]">
+                  {online.unreadChat > 9 ? '9+' : online.unreadChat}
+                </span>
+              )}
+            </button>
           )}
+
+          {/* Settings Gear Popover */}
+          <div ref={settingsRef} className="relative shrink-0">
+            <button
+              type="button"
+              data-testid="slingpuck-settings-btn"
+              aria-label="Game settings"
+              aria-expanded={settingsOpen}
+              onClick={() => setSettingsOpen((o) => !o)}
+              className={`w-9 h-9 rounded-xl border inline-flex items-center justify-center shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                settingsOpen
+                  ? 'bg-amber-400 border-amber-200 text-slate-950'
+                  : 'bg-[#083875]/90 hover:bg-[#0b4ca0] border-white/25 text-white'
+              }`}
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+
+            {settingsOpen && (
+              <div
+                data-testid="slingpuck-settings-menu"
+                className="ui-modal-card absolute right-0 top-12 z-50 w-[264px] rounded-2xl player-card-frame p-3.5 flex flex-col gap-3 shadow-2xl"
+              >
+                <SlingPuckThemePicker
+                  value={themeId}
+                  onChange={handleChangeTheme}
+                  compact
+                />
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="slingpuck-mute-btn"
+                    onClick={handleToggleMute}
+                    className="h-10 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/20 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {muted ? (
+                      <>
+                        <VolumeX className="w-4 h-4 text-rose-300" />
+                        <span>Muted</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="w-4 h-4 text-emerald-300" />
+                        <span>Sound On</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="slingpuck-rules-btn"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      setRulesOpen(true);
+                    }}
+                    className="h-10 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/20 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <BookOpen className="w-4 h-4 text-amber-300" />
+                    <span>Rules</span>
+                  </button>
+                </div>
+
+                {isOnline ? (
+                  !isSpectatorOnline && phase === 'playing' ? (
+                    resignConfirmOpen ? (
+                      <div className="rounded-xl bg-rose-950/70 border border-rose-400/50 p-2.5 flex flex-col gap-2">
+                        <p className="text-[11px] text-rose-100 text-center">
+                          Resign this online match?
+                        </p>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setResignConfirmOpen(false)}
+                            className="h-9 rounded-lg bg-[#052654] border border-white/20 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="slingpuck-resign-confirm"
+                            onClick={() => {
+                              setResignConfirmOpen(false);
+                              setSettingsOpen(false);
+                              online.sendResign();
+                            }}
+                            className="h-9 rounded-lg bg-rose-500 hover:bg-rose-400 text-xs font-bold text-white cursor-pointer"
+                          >
+                            Resign
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="slingpuck-resign-btn"
+                        onClick={() => setResignConfirmOpen(true)}
+                        className="w-full h-10 rounded-xl bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Flag className="w-4 h-4" />
+                        <span>Resign Match</span>
+                      </button>
+                    )
+                  ) : null
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="slingpuck-restart-btn"
+                    onClick={beginCountdown}
+                    className="w-full h-10 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    <span>Restart Match</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </header>
+
+      {/* Subtle status pills for Online (1.5s-delayed Reconnecting banner + Spectator badge + join toasts) */}
+      {isOnline && online.showReconnectingBanner && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="slingpuck-match-reconnecting"
+          className="mx-auto mb-1 px-3 py-1 rounded-xl bg-amber-500/20 border border-amber-300/60 text-xs font-semibold text-amber-100 inline-flex items-center gap-1.5 z-30"
+        >
+          <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+          <span>Reconnecting…</span>
+        </div>
+      )}
+
+      {isSpectatorOnline && (
+        <div
+          data-testid="slingpuck-spectator-badge"
+          className="mx-auto mb-1 px-2.5 py-0.5 rounded-full bg-sky-500/20 border border-sky-300/40 text-[11px] font-semibold text-sky-100 inline-flex items-center gap-1.5 z-30"
+        >
+          <Eye className="w-3.5 h-3.5 text-sky-300" />
+          <span>Spectating live 1v1</span>
+        </div>
+      )}
+
+      {isOnline && online.activeNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="slingpuck-match-notice"
+          className="pointer-events-none fixed left-1/2 -translate-x-1/2 top-14 z-40 px-3.5 py-1.5 rounded-xl bg-[#052654]/95 border border-amber-300/60 text-xs font-semibold text-amber-100 shadow-lg max-w-[90vw] truncate"
+        >
+          {online.activeNotice.text}
+        </div>
+      )}
 
       {/* Main Responsive Portrait Canvas Stage */}
       <main
@@ -655,14 +1396,34 @@ export function SlingPuckGame({
           draggedPuckIdsRef={draggedPuckIdsRef}
           pendingEventsRef={pendingEventsRef}
           themeId={themeId}
-          interactive={phase === 'playing' && !isPaused}
+          interactive={boardInteractive}
           disableTopHalf={gameMode === 'ai'}
+          allowedSide={allowedSide}
+          mirrorView={mirrorView}
+          spectatorMode={isSpectatorOnline}
+          remoteDraggedPuckIdsRef={isOnline ? remoteDraggedPuckIdsRef : undefined}
+          externalTwangRef={isOnline ? externalTwangRef : undefined}
+          onLocalDragStart={isOnline ? handleLocalDragStart : undefined}
+          onLocalDragMove={isOnline ? handleLocalDragMove : undefined}
+          onLocalDragEnd={isOnline ? handleLocalDragEnd : undefined}
           winnerSide={winner}
           finishStartedAtMs={finishStartedAtMs}
           onSling={handleSling}
           redrawRef={redrawRef}
           externalDragControlRef={externalDragControlRef}
         />
+
+        {/* Docked floating in-match Chat drawer (usable by both players and spectators) */}
+        {isOnline && online.chatOpen && (
+          <div className="absolute bottom-2 left-1/2 -translate-x-1/2 w-[min(94%,380px)] z-40">
+            <SlingPuckChatPanel
+              open={online.chatOpen}
+              onClose={() => online.setChatOpen(false)}
+              messages={online.messages}
+              onSend={online.sendChat}
+            />
+          </div>
+        )}
 
         {/* Brief celebratory flash on final winning gate clear */}
         {finishPhase === 'banner' && (
@@ -790,6 +1551,12 @@ export function SlingPuckGame({
               </h2>
             </div>
 
+            {isOnline && onlineSnap?.gameOver?.detail && (
+              <p className="flappy-row-stagger text-xs text-blue-100/80 -mt-2">
+                {onlineSnap.gameOver.detail}
+              </p>
+            )}
+
             <div
               className="flappy-row-stagger w-full grid grid-cols-2 gap-2 tabular-nums"
               style={{ ['--stagger-delay' as string]: '140ms' }}
@@ -810,28 +1577,83 @@ export function SlingPuckGame({
               </div>
             </div>
 
-            <div
-              className="flappy-row-stagger w-full grid grid-cols-2 gap-2.5"
-              style={{ ['--stagger-delay' as string]: '190ms' }}
-            >
-              <button
-                type="button"
-                data-testid="slingpuck-rematch-btn"
-                onClick={beginCountdown}
-                className="h-11 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-slate-950 font-display font-bold text-sm inline-flex items-center justify-center gap-1.5 shadow-md cursor-pointer"
+            {isOnline ? (
+              isSpectatorOnline ? (
+                <button
+                  type="button"
+                  data-testid="slingpuck-result-leave-btn"
+                  onClick={handleLeaveOnlineRoom}
+                  className="flappy-row-stagger w-full h-11 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/25 text-white font-display font-bold text-sm inline-flex items-center justify-center cursor-pointer"
+                >
+                  Leave Room
+                </button>
+              ) : (
+                <div
+                  className="flappy-row-stagger w-full flex flex-col gap-2"
+                  style={{ ['--stagger-delay' as string]: '190ms' }}
+                >
+                  {oppRematchReady && !selfRematchReady && (
+                    <div className="text-[11px] font-semibold text-emerald-300">
+                      Opponent wants a rematch!
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      data-testid="slingpuck-rematch-btn"
+                      onClick={() =>
+                        online.sendRematch({
+                          gameNumber: onlineSnap?.gameNumber,
+                          cancel: selfRematchReady,
+                        })
+                      }
+                      className={`h-11 rounded-xl font-display font-bold text-sm inline-flex items-center justify-center gap-1.5 shadow-md cursor-pointer ${
+                        selfRematchReady
+                          ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                          : 'bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-slate-950'
+                      }`}
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      <span>{selfRematchReady ? 'Cancel' : 'Rematch'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="slingpuck-result-lobby-btn"
+                      onClick={() => online.sendRematch({ toLobby: true })}
+                      className="h-11 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/25 text-white font-display font-bold text-sm inline-flex items-center justify-center cursor-pointer"
+                    >
+                      Lobby
+                    </button>
+                  </div>
+                  {selfRematchReady && (
+                    <div className="text-[11px] text-amber-200/85">Waiting for opponent…</div>
+                  )}
+                </div>
+              )
+            ) : (
+              <div
+                className="flappy-row-stagger w-full grid grid-cols-2 gap-2.5"
+                style={{ ['--stagger-delay' as string]: '190ms' }}
               >
-                <RotateCcw className="w-4 h-4" />
-                <span>Rematch</span>
-              </button>
-              <button
-                type="button"
-                data-testid="slingpuck-result-setup-btn"
-                onClick={handleBackToSetup}
-                className="h-11 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/25 text-white font-display font-bold text-sm inline-flex items-center justify-center cursor-pointer"
-              >
-                Setup
-              </button>
-            </div>
+                <button
+                  type="button"
+                  data-testid="slingpuck-rematch-btn"
+                  onClick={beginCountdown}
+                  className="h-11 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-slate-950 font-display font-bold text-sm inline-flex items-center justify-center gap-1.5 shadow-md cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Rematch</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="slingpuck-result-setup-btn"
+                  onClick={handleBackToSetup}
+                  className="h-11 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/25 text-white font-display font-bold text-sm inline-flex items-center justify-center cursor-pointer"
+                >
+                  Setup
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

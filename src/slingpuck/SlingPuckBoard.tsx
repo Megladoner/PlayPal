@@ -101,6 +101,28 @@ interface SlingPuckBoardProps {
   interactive: boolean;
   /** Disable human pointer grabs on the top half (p2) when controlled by the AI */
   disableTopHalf?: boolean;
+  /** Restrict human pointer grabs strictly to one logical side (used in Online 1v1) */
+  allowedSide?: SlingPuckSide;
+  /** Rotate logical coordinates 180° so the local p2 player sits at the bottom */
+  mirrorView?: boolean;
+  /** Spectator mode hides interactive cursor/grab cues cleanly */
+  spectatorMode?: boolean;
+  /** Remote player dragged puck IDs per side (rendered straight from 30 Hz compact frames) */
+  remoteDraggedPuckIdsRef?: MutableRefObject<Partial<Record<SlingPuckSide, number>>>;
+  /** Hook allowing server shot_fx events to trigger remote elastic band twangs */
+  externalTwangRef?: MutableRefObject<
+    ((side: SlingPuckSide, power: number, stretch: number, x: number) => void) | null
+  >;
+  /** Local drag lifecycle callbacks for low-latency online sync */
+  onLocalDragStart?: (puckId: number, x: number, y: number) => void;
+  onLocalDragMove?: (x: number, y: number, vx: number, vy: number) => void;
+  onLocalDragEnd?: (
+    cancelled: boolean,
+    x?: number,
+    y?: number,
+    vx?: number,
+    vy?: number,
+  ) => void;
   winnerSide?: SlingPuckSide | null;
   finishStartedAtMs?: number | null;
   onSling: (side: SlingPuckSide) => void;
@@ -837,6 +859,14 @@ export function SlingPuckBoard({
   themeId,
   interactive,
   disableTopHalf = false,
+  allowedSide,
+  mirrorView = false,
+  spectatorMode = false,
+  remoteDraggedPuckIdsRef,
+  externalTwangRef,
+  onLocalDragStart,
+  onLocalDragMove,
+  onLocalDragEnd,
   winnerSide = null,
   finishStartedAtMs = null,
   onSling,
@@ -863,6 +893,16 @@ export function SlingPuckBoard({
   });
   const interactiveRef = useRef(interactive);
   interactiveRef.current = interactive;
+  const mirrorViewRef = useRef(mirrorView);
+  mirrorViewRef.current = mirrorView;
+  const allowedSideRef = useRef(allowedSide);
+  allowedSideRef.current = allowedSide;
+  const onLocalDragStartRef = useRef(onLocalDragStart);
+  const onLocalDragMoveRef = useRef(onLocalDragMove);
+  const onLocalDragEndRef = useRef(onLocalDragEnd);
+  onLocalDragStartRef.current = onLocalDragStart;
+  onLocalDragMoveRef.current = onLocalDragMove;
+  onLocalDragEndRef.current = onLocalDragEnd;
 
   const theme = getSlingPuckTheme(themeId);
 
@@ -918,6 +958,10 @@ export function SlingPuckBoard({
 
     ctx.translate(offsetX, offsetY);
     ctx.scale(scale, scale);
+    if (mirrorView) {
+      ctx.translate(BOARD_W, BOARD_H);
+      ctx.scale(-1, -1);
+    }
 
     // Cached offscreen board surface (with baked outer drop shadow) and puck sprites
     if (!surfaceCacheRef.current || surfaceCacheRef.current.themeId !== themeId) {
@@ -974,8 +1018,10 @@ export function SlingPuckBoard({
     // Only engage a side's elastic band when a dragged puck is actually BEHIND that band line
     let p1Drag: ActiveDrag | undefined;
     let p2Drag: ActiveDrag | undefined;
+    const allAimDrags: ActiveDrag[] = [];
     for (const drag of activeDragsRef.current.values()) {
       if (!drag.engaged) continue;
+      allAimDrags.push(drag);
       if (drag.side === 'p1' && (!p1Drag || drag.stretch >= p1Drag.stretch)) {
         p1Drag = drag;
       } else if (drag.side === 'p2' && (!p2Drag || drag.stretch >= p2Drag.stretch)) {
@@ -983,14 +1029,49 @@ export function SlingPuckBoard({
       }
     }
 
+    // Synthesize remote player drag visuals directly from 30 Hz compact frame positions
+    const pucks = pucksRef.current;
+    const remoteDrags = remoteDraggedPuckIdsRef?.current;
+    if (remoteDrags) {
+      for (const side of ['p1', 'p2'] as const) {
+        const existing = side === 'p1' ? p1Drag : p2Drag;
+        const rId = remoteDrags[side];
+        if (existing || typeof rId !== 'number') continue;
+        const rPuck = pucks.find((p) => p.id === rId);
+        if (!rPuck || rPuck.side !== side) continue;
+        const launch = computeBandLaunchVelocity(side, rPuck.x, rPuck.y);
+        if (!launch.engaged) continue;
+        const synth: ActiveDrag = {
+          pointerId: -999,
+          puckId: rPuck.id,
+          side,
+          currentX: rPuck.x,
+          currentY: rPuck.y,
+          lastX: rPuck.x,
+          lastY: rPuck.y,
+          lastMoveMs: nowMs,
+          velX: 0,
+          velY: 0,
+          bandArmed: true,
+          engaged: true,
+          power: launch.power,
+          stretch: launch.stretch,
+          dirX: launch.dirX,
+          dirY: launch.dirY,
+          lastPullStep: 0,
+        };
+        if (side === 'p1') p1Drag = synth;
+        else p2Drag = synth;
+        allAimDrags.push(synth);
+      }
+    }
+
     drawElasticBand(ctx, 'p1', theme, p1Drag, bandTwangsRef.current.p1, nowMs);
     drawElasticBand(ctx, 'p2', theme, p2Drag, bandTwangsRef.current.p2, nowMs);
 
     // Subtle forward aim previews ONLY for pucks stretched behind their band line
-    for (const drag of activeDragsRef.current.values()) {
-      if (drag.engaged) {
-        drawAimPreview(ctx, drag, theme);
-      }
+    for (let i = 0; i < allAimDrags.length; i += 1) {
+      drawAimPreview(ctx, allAimDrags[i], theme);
     }
 
     // Crisp transient collision & gate-cross ripples
@@ -1023,18 +1104,20 @@ export function SlingPuckBoard({
     }
 
     // Render resting pucks first, then actively dragged pucks on top for crisp depth
-    const pucks = pucksRef.current;
     const draggedIds = draggedPuckIdsRef.current;
+    const isPuckDraggedVisual = (id: number) =>
+      draggedIds.has(id) ||
+      (remoteDrags !== undefined && (remoteDrags.p1 === id || remoteDrags.p2 === id));
     for (let i = 0; i < pucks.length; i += 1) {
       const p = pucks[i];
-      if (!draggedIds.has(p.id)) {
+      if (!isPuckDraggedVisual(p.id)) {
         const sprite = p.initialOwner === 'p1' ? cache.p1Sprite : cache.p2Sprite;
         drawPuck(ctx, p, theme, sprite, false);
       }
     }
     for (let i = 0; i < pucks.length; i += 1) {
       const p = pucks[i];
-      if (draggedIds.has(p.id)) {
+      if (isPuckDraggedVisual(p.id)) {
         const sprite = p.initialOwner === 'p1' ? cache.p1Sprite : cache.p2Sprite;
         drawPuck(ctx, p, theme, sprite, true);
       }
@@ -1073,7 +1156,17 @@ export function SlingPuckBoard({
     }
 
     ctx.restore();
-  }, [draggedPuckIdsRef, finishStartedAtMs, pendingEventsRef, pucksRef, theme, themeId, winnerSide]);
+  }, [
+    draggedPuckIdsRef,
+    finishStartedAtMs,
+    mirrorView,
+    pendingEventsRef,
+    pucksRef,
+    remoteDraggedPuckIdsRef,
+    theme,
+    themeId,
+    winnerSide,
+  ]);
 
   const scheduleTwangAnimation = useCallback(() => {
     // During active gameplay the parent 60fps loop already redraws every frame; only run fallback RAF at gameover
@@ -1144,16 +1237,38 @@ export function SlingPuckBoard({
     };
   }, [redrawRef, renderFrame]);
 
+  // Expose remote elastic band twang trigger for online shot_fx events
+  useEffect(() => {
+    if (!externalTwangRef) return;
+    const trigger = (side: SlingPuckSide, power: number, stretch: number, x: number) => {
+      slingPuckAudio.playTwang(power);
+      bandTwangsRef.current[side] = {
+        startMs: performance.now(),
+        pullDepth: stretch + PUCK_RADIUS,
+        pullX: x,
+      };
+      scheduleTwangAnimation();
+    };
+    externalTwangRef.current = trigger;
+    return () => {
+      if (externalTwangRef.current === trigger) {
+        externalTwangRef.current = null;
+      }
+    };
+  }, [externalTwangRef, scheduleTwangAnimation]);
+
   const toLogicalCoords = useCallback((clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
     const { scale, offsetX, offsetY } = transformRef.current;
     if (scale <= 0) return null;
-    return {
-      x: (clientX - rect.left - offsetX) / scale,
-      y: (clientY - rect.top - offsetY) / scale,
-    };
+    const lx = (clientX - rect.left - offsetX) / scale;
+    const ly = (clientY - rect.top - offsetY) / scale;
+    if (mirrorViewRef.current) {
+      return { x: BOARD_W - lx, y: BOARD_H - ly };
+    }
+    return { x: lx, y: ly };
   }, []);
 
   const startPuckDrag = useCallback(
@@ -1188,6 +1303,10 @@ export function SlingPuckBoard({
         dirY: initialLaunch.dirY,
         lastPullStep: 0,
       });
+
+      if (pointerId !== AI_POINTER_ID) {
+        onLocalDragStartRef.current?.(puck.id, puck.x, puck.y);
+      }
 
       return true;
     },
@@ -1269,6 +1388,10 @@ export function SlingPuckBoard({
         drag.lastPullStep = 0;
       }
 
+      if (pointerId !== AI_POINTER_ID) {
+        onLocalDragMoveRef.current?.(resolvedPuck.x, resolvedPuck.y, drag.velX, drag.velY);
+      }
+
       return true;
     },
     [draggedPuckIdsRef, pucksRef],
@@ -1283,6 +1406,9 @@ export function SlingPuckBoard({
 
       const puck = pucksRef.current.find((p) => p.id === drag.puckId);
       if (!puck || cancelled || puck.side !== drag.side) {
+        if (pointerId !== AI_POINTER_ID) {
+          onLocalDragEndRef.current?.(true, drag.currentX, drag.currentY, 0, 0);
+        }
         if (shouldRender) renderFrame();
         return false;
       }
@@ -1300,6 +1426,9 @@ export function SlingPuckBoard({
           pullX: drag.currentX,
         };
         scheduleTwangAnimation();
+        if (pointerId !== AI_POINTER_ID) {
+          onLocalDragEndRef.current?.(false, puck.x, puck.y, drag.velX, drag.velY);
+        }
         onSling(drag.side);
         return true;
       }
@@ -1311,6 +1440,9 @@ export function SlingPuckBoard({
           puck.vx = flick.vx;
           puck.vy = flick.vy;
         }
+      }
+      if (pointerId !== AI_POINTER_ID) {
+        onLocalDragEndRef.current?.(false, puck.x, puck.y, drag.velX, drag.velY);
       }
       if (shouldRender) renderFrame();
       return false;
@@ -1353,6 +1485,8 @@ export function SlingPuckBoard({
     const pointerHalf: SlingPuckSide = pt.y > DIVIDER_Y ? 'p1' : 'p2';
     // In Vs AI mode, ignore human pointer grabs on the AI's top half
     if (disableTopHalf && pointerHalf === 'p2') return;
+    // In Online 1v1 mode, allow grabs only on the local player's assigned logical side
+    if (allowedSideRef.current && pointerHalf !== allowedSideRef.current) return;
 
     // Pick closest non-dragged puck within generous thumb grab radius
     const hitRadius = PUCK_RADIUS * 1.48;
@@ -1363,6 +1497,13 @@ export function SlingPuckBoard({
     for (let i = 0; i < pucks.length; i += 1) {
       const p = pucks[i];
       if (draggedPuckIdsRef.current.has(p.id)) continue;
+      if (
+        remoteDraggedPuckIdsRef?.current &&
+        (remoteDraggedPuckIdsRef.current.p1 === p.id ||
+          remoteDraggedPuckIdsRef.current.p2 === p.id)
+      ) {
+        continue;
+      }
       // Players can only grab pucks sitting on their own half
       if (p.side !== pointerHalf) continue;
 
@@ -1429,7 +1570,11 @@ export function SlingPuckBoard({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
         onLostPointerCapture={(e) => releasePointer(e.pointerId, true)}
-        className="w-full h-full block touch-none cursor-grab active:cursor-grabbing"
+        className={`w-full h-full block touch-none ${
+          spectatorMode || !interactive
+            ? 'cursor-default'
+            : 'cursor-grab active:cursor-grabbing'
+        }`}
         style={{ touchAction: 'none' }}
       />
     </div>

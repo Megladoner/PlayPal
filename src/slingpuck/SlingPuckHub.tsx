@@ -16,6 +16,10 @@ import { ProfileButton } from '../components/ProfileButton';
 import { SlidingPillGroup } from '../components/SlidingPill';
 import type { UserProfile } from '../profile/profileStore';
 import {
+  generateSlingPuckRoomCode,
+  sanitizeSlingPuckRoomCode,
+} from './onlineProtocol';
+import {
   loadSlingPuckStats,
   resetSlingPuckStats,
   type SlingPuckStatsStore,
@@ -35,9 +39,13 @@ interface SlingPuckHubProps {
   initialP1Name: string;
   initialP2Name: string;
   initialAiDifficulty?: SlingPuckAiDifficulty;
+  initialOnlineRoomCode?: string;
+  onlineError?: string | null;
   themeId: SlingPuckThemeId;
   onChangeTheme: (themeId: SlingPuckThemeId) => void;
   onStartGame: (config: SlingPuckConfig) => void;
+  onCreateOnlineRoom?: (playerName: string, roomCode: string) => void;
+  onJoinOnlineRoom?: (playerName: string, roomCode: string) => void;
   onBackHome: () => void;
   onOpenProfile?: () => void;
 }
@@ -58,19 +66,31 @@ export function SlingPuckHub({
   initialP1Name,
   initialP2Name,
   initialAiDifficulty = 'casual',
+  initialOnlineRoomCode = '',
+  onlineError = null,
   themeId,
   onChangeTheme,
   onStartGame,
+  onCreateOnlineRoom,
+  onJoinOnlineRoom,
   onBackHome,
   onOpenProfile,
 }: SlingPuckHubProps) {
-  const [gameMode, setGameMode] = useState<SlingPuckGameMode>(initialGameMode);
+  const [gameMode, setGameMode] = useState<SlingPuckGameMode>(
+    initialOnlineRoomCode ? 'online' : initialGameMode,
+  );
   const [p1Name, setP1Name] = useState(initialP1Name);
   const [p2Name, setP2Name] = useState(initialP2Name);
   const [aiDifficulty, setAiDifficulty] = useState<SlingPuckAiDifficulty>(initialAiDifficulty);
+  const [onlineAction, setOnlineAction] = useState<'create' | 'join'>(
+    initialOnlineRoomCode ? 'join' : 'create',
+  );
+  const [joinCode, setJoinCode] = useState(initialOnlineRoomCode);
+  const [joinCodeError, setJoinCodeError] = useState<string | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
 
   const [statsOpen, setStatsOpen] = useState(false);
+  const [statsTab, setStatsTab] = useState<'ai' | 'online' | 'local'>('ai');
   const [stats, setStats] = useState<SlingPuckStatsStore>(() => loadSlingPuckStats());
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -94,6 +114,23 @@ export function SlingPuckHub({
     const resolvedP1 =
       p1Name.trim().slice(0, 18) || profile?.name.trim().slice(0, 18) || 'Player 1';
 
+    if (gameMode === 'online') {
+      if (onlineAction === 'create') {
+        setJoinCodeError(null);
+        const code = generateSlingPuckRoomCode(6);
+        onCreateOnlineRoom?.(resolvedP1, code);
+        return;
+      }
+      const cleanCode = sanitizeSlingPuckRoomCode(joinCode);
+      if (!cleanCode) {
+        setJoinCodeError('Enter a valid 4–12 character room code.');
+        return;
+      }
+      setJoinCodeError(null);
+      onJoinOnlineRoom?.(resolvedP1, cleanCode);
+      return;
+    }
+
     if (gameMode === 'ai') {
       onStartGame({
         mode: 'ai',
@@ -114,6 +151,10 @@ export function SlingPuckHub({
 
   const winRate =
     stats.played > 0 ? Math.round((stats.wins / stats.played) * 100) : 0;
+  const onlineWinRate =
+    stats.online.played > 0
+      ? Math.round((stats.online.wins / stats.online.played) * 100)
+      : 0;
 
   return (
     <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center px-4 py-3 sm:py-5 sm:px-6 lg:px-10 overflow-x-hidden">
@@ -167,7 +208,7 @@ export function SlingPuckHub({
         {/* Match Setup Card */}
         <form onSubmit={handleSubmit} className="flex flex-col gap-4 w-full">
           <div className="player-card-frame rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
-            {/* Mode Tabs: Local and Vs AI active; Online disabled SOON */}
+            {/* Mode Tabs: Local, Vs AI, and Online 1v1 */}
             <SlidingPillGroup
               activeKey={gameMode}
               pillClassName="bg-amber-400 shadow-sm"
@@ -210,23 +251,122 @@ export function SlingPuckHub({
               <button
                 type="button"
                 role="tab"
-                disabled
-                aria-selected="false"
+                aria-selected={gameMode === 'online'}
                 data-testid="slingpuck-tab-online"
-                className="relative z-10 flex flex-col items-center justify-center gap-0 min-h-[44px] px-1.5 rounded-lg text-[11px] sm:text-xs font-semibold whitespace-nowrap text-blue-200/45 cursor-not-allowed"
+                onClick={() => setGameMode('online')}
+                className={`relative z-10 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[44px] px-1.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                  gameMode === 'online'
+                    ? 'text-slate-950'
+                    : 'text-blue-100 hover:bg-white/10'
+                }`}
               >
-                <span className="inline-flex items-center gap-1">
-                  <Link2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>Online</span>
-                </span>
-                <span className="text-[9px] font-bold tracking-wider uppercase text-amber-300/65 leading-none">
-                  SOON
-                </span>
+                <Link2 className="w-4 h-4 shrink-0" />
+                <span>Online</span>
               </button>
             </SlidingPillGroup>
 
             {/* Mode-Specific Setup Fields */}
-            {gameMode === 'local' ? (
+            {gameMode === 'online' ? (
+              <div key="slingpuck-online-fields" className="flex flex-col gap-3 ui-panel-enter">
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="slingpuck-online-name-input"
+                    className="text-xs font-medium text-blue-100"
+                  >
+                    Your name
+                  </label>
+                  <input
+                    id="slingpuck-online-name-input"
+                    data-testid="slingpuck-online-name-input"
+                    type="text"
+                    value={p1Name}
+                    onChange={(e) => setP1Name(e.target.value)}
+                    placeholder={profile?.name || 'Player 1'}
+                    maxLength={18}
+                    className="min-h-[44px] h-11 rounded-xl bg-[#052654] border border-white/25 px-3 text-sm font-medium text-white placeholder:text-blue-200/50 focus:outline-none focus:ring-2 focus:ring-amber-300"
+                  />
+                </div>
+
+                <SlidingPillGroup
+                  activeKey={onlineAction}
+                  pillClassName="bg-sky-400 shadow-sm"
+                  className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#052654]"
+                  role="tablist"
+                  ariaLabel="Create or join Sling Puck room"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="slingpuck-online-create-tab"
+                    aria-selected={onlineAction === 'create'}
+                    onClick={() => {
+                      setOnlineAction('create');
+                      setJoinCodeError(null);
+                    }}
+                    className={`relative z-10 min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      onlineAction === 'create'
+                        ? 'text-slate-950'
+                        : 'text-blue-100 hover:bg-white/10'
+                    }`}
+                  >
+                    Create Room
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="slingpuck-online-join-tab"
+                    aria-selected={onlineAction === 'join'}
+                    onClick={() => setOnlineAction('join')}
+                    className={`relative z-10 min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      onlineAction === 'join'
+                        ? 'text-slate-950'
+                        : 'text-blue-100 hover:bg-white/10'
+                    }`}
+                  >
+                    Join Room
+                  </button>
+                </SlidingPillGroup>
+
+                {onlineAction === 'create' ? (
+                  <p className="text-[11px] text-blue-100/80 leading-relaxed px-0.5">
+                    Creates a live <strong className="text-amber-300">1v1 room</strong> with room
+                    for up to <strong className="text-white">5 spectators</strong> and chat. Share
+                    the link once inside the lobby.
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="slingpuck-join-code-input"
+                      className="text-xs font-medium text-blue-100"
+                    >
+                      Room code
+                    </label>
+                    <input
+                      id="slingpuck-join-code-input"
+                      data-testid="slingpuck-join-code-input"
+                      type="text"
+                      value={joinCode}
+                      onChange={(e) => {
+                        setJoinCode(e.target.value.toUpperCase());
+                        if (joinCodeError) setJoinCodeError(null);
+                      }}
+                      placeholder="e.g. A7K2M9"
+                      maxLength={12}
+                      className="min-h-[44px] h-11 rounded-xl bg-[#052654] border border-white/25 px-3 font-mono text-sm font-bold tracking-widest uppercase text-amber-300 placeholder:text-blue-200/45 placeholder:font-sans placeholder:tracking-normal focus:outline-none focus:ring-2 focus:ring-amber-300"
+                    />
+                  </div>
+                )}
+
+                {(joinCodeError || onlineError) && (
+                  <div
+                    role="alert"
+                    className="rounded-xl bg-rose-950/85 border border-rose-300/60 px-3 py-2 text-xs text-rose-100"
+                  >
+                    {joinCodeError ?? onlineError}
+                  </div>
+                )}
+              </div>
+            ) : gameMode === 'local' ? (
               <div
                 key="slingpuck-local-fields"
                 className="grid grid-cols-1 sm:grid-cols-2 gap-3 ui-panel-enter"
@@ -401,7 +541,13 @@ export function SlingPuckHub({
               className="w-full min-h-[48px] h-12 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 active:scale-[0.99] text-slate-950 font-display font-bold text-lg flex items-center justify-center gap-2 shadow-[0_6px_18px_rgba(16,185,129,0.4)] border-2 border-emerald-200/80 transition-all cursor-pointer"
             >
               <Play className="w-5 h-5 fill-current" />
-              <span>Play Sling Puck</span>
+              <span>
+                {gameMode === 'online'
+                  ? onlineAction === 'create'
+                    ? 'Create Sling Puck Room'
+                    : 'Join Sling Puck Room'
+                  : 'Play Sling Puck'}
+              </span>
             </button>
           </div>
         </form>
@@ -442,70 +588,172 @@ export function SlingPuckHub({
               </button>
             </div>
 
-            {/* Overall Vs AI Summary Grid */}
-            <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
-              <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
-                <div className="text-lg font-display font-bold text-white">
-                  {stats.wins}–{stats.losses}
-                </div>
-                <div className="text-[10px] font-medium text-blue-100/70">
-                  Vs AI ({winRate}%)
-                </div>
-              </div>
-              <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
-                <div className="text-lg font-display font-bold text-amber-300">
-                  {stats.currentStreak}
-                </div>
-                <div className="text-[10px] font-medium text-blue-100/70">
-                  Streak (Best {stats.bestStreak})
-                </div>
-              </div>
-              <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
-                <div className="text-lg font-display font-bold text-emerald-300">
-                  {stats.fastestWinMs !== null ? formatDuration(stats.fastestWinMs) : '—'}
-                </div>
-                <div className="text-[10px] font-medium text-blue-100/70">Fastest Win</div>
-              </div>
-            </div>
+            {/* Stats Tab Switcher: Vs AI | Online | Local */}
+            <SlidingPillGroup
+              activeKey={statsTab}
+              pillClassName="bg-amber-400 shadow-sm"
+              className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#052654]"
+              role="tablist"
+              ariaLabel="Sling Puck stats mode"
+            >
+              {([
+                { key: 'ai', label: 'Vs AI' },
+                { key: 'online', label: 'Online' },
+                { key: 'local', label: 'Local' },
+              ] as const).map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  data-testid={`slingpuck-stats-tab-${tab.key}`}
+                  aria-selected={statsTab === tab.key}
+                  onClick={() => setStatsTab(tab.key)}
+                  className={`relative z-10 min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    statsTab === tab.key
+                      ? 'text-slate-950'
+                      : 'text-blue-100 hover:bg-white/10'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </SlidingPillGroup>
 
-            {/* Secondary Counters */}
-            <div className="grid grid-cols-3 gap-2 text-center tabular-nums text-xs">
-              <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
-                <div className="font-bold text-white">{stats.played}</div>
-                <div className="text-[10px] text-blue-100/65">Matches Played</div>
-              </div>
-              <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
-                <div className="font-bold text-amber-200">{stats.totalPucksSlung}</div>
-                <div className="text-[10px] text-blue-100/65">Pucks Slung</div>
-              </div>
-              <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
-                <div className="font-bold text-sky-200">{stats.localPlayed}</div>
-                <div className="text-[10px] text-blue-100/65">Local Played</div>
-              </div>
-            </div>
-
-            {/* Per-Difficulty Vs AI Breakdown */}
-            <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
-              <div className="text-[11px] font-semibold text-blue-100/80 mb-2">
-                Vs AI by Difficulty
-              </div>
-              <div className="grid grid-cols-2 gap-1.5 text-xs tabular-nums">
-                {SLINGPUCK_AI_LEVELS.map((level) => {
-                  const rec = stats.vsAi[level.id];
-                  return (
-                    <div
-                      key={level.id}
-                      className="rounded-lg bg-[#041d42] border border-white/10 px-2.5 py-1.5 flex items-center justify-between"
-                    >
-                      <span className="font-semibold text-blue-100">{level.label}</span>
-                      <span className="font-bold text-amber-300">
-                        {rec.wins}W–{rec.losses}L
-                      </span>
+            {statsTab === 'ai' && (
+              <div className="flex flex-col gap-3" data-testid="slingpuck-stats-ai-panel">
+                <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-white">
+                      {stats.wins}–{stats.losses}
                     </div>
-                  );
-                })}
+                    <div className="text-[10px] font-medium text-blue-100/70">
+                      Vs AI ({winRate}%)
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-amber-300">
+                      {stats.currentStreak}
+                    </div>
+                    <div className="text-[10px] font-medium text-blue-100/70">
+                      Streak (Best {stats.bestStreak})
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-emerald-300">
+                      {stats.fastestWinMs !== null ? formatDuration(stats.fastestWinMs) : '—'}
+                    </div>
+                    <div className="text-[10px] font-medium text-blue-100/70">Fastest Win</div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-center tabular-nums text-xs">
+                  <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                    <div className="font-bold text-white">{stats.played}</div>
+                    <div className="text-[10px] text-blue-100/65">Matches Played</div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                    <div className="font-bold text-amber-200">{stats.totalPucksSlung}</div>
+                    <div className="text-[10px] text-blue-100/65">Pucks Slung</div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
+                  <div className="text-[11px] font-semibold text-blue-100/80 mb-2">
+                    Vs AI by Difficulty
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 text-xs tabular-nums">
+                    {SLINGPUCK_AI_LEVELS.map((level) => {
+                      const rec = stats.vsAi[level.id];
+                      return (
+                        <div
+                          key={level.id}
+                          className="rounded-lg bg-[#041d42] border border-white/10 px-2.5 py-1.5 flex items-center justify-between"
+                        >
+                          <span className="font-semibold text-blue-100">{level.label}</span>
+                          <span className="font-bold text-amber-300">
+                            {rec.wins}W–{rec.losses}L
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
+
+            {statsTab === 'online' && (
+              <div className="flex flex-col gap-3" data-testid="slingpuck-stats-online-panel">
+                <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-white">
+                      {stats.online.wins}–{stats.online.losses}
+                    </div>
+                    <div className="text-[10px] font-medium text-blue-100/70">
+                      W–L ({onlineWinRate}%)
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-amber-300">
+                      {stats.online.currentStreak}
+                    </div>
+                    <div className="text-[10px] font-medium text-blue-100/70">
+                      Streak (Best {stats.online.bestStreak})
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-emerald-300">
+                      {stats.online.fastestWinMs !== null
+                        ? formatDuration(stats.online.fastestWinMs)
+                        : '—'}
+                    </div>
+                    <div className="text-[10px] font-medium text-blue-100/70">Fastest Win</div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-center tabular-nums text-xs">
+                  <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                    <div className="font-bold text-white">{stats.online.played}</div>
+                    <div className="text-[10px] text-blue-100/65">Online Matches</div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                    <div className="font-bold text-amber-200">{stats.online.totalPucksSlung}</div>
+                    <div className="text-[10px] text-blue-100/65">Pucks Slung</div>
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-blue-100/70 text-center">
+                  Online 1v1 matches are tracked separately. Spectated games never count.
+                </p>
+              </div>
+            )}
+
+            {statsTab === 'local' && (
+              <div className="flex flex-col gap-3" data-testid="slingpuck-stats-local-panel">
+                <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-white">
+                      {stats.localPlayed}
+                    </div>
+                    <div className="text-[10px] font-medium text-blue-100/70">Played</div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-amber-300">
+                      {stats.localP1Wins}
+                    </div>
+                    <div className="text-[10px] font-medium text-blue-100/70">P1 Wins</div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-sky-300">
+                      {stats.localP2Wins}
+                    </div>
+                    <div className="text-[10px] font-medium text-blue-100/70">P2 Wins</div>
+                  </div>
+                </div>
+                <p className="text-[11px] text-blue-100/70 text-center">
+                  Local pass-and-play matches are tracked separately from Vs AI and Online streaks.
+                </p>
+              </div>
+            )}
 
             {/* Recent Matches */}
             {stats.recentMatches.length > 0 && (
@@ -515,11 +763,14 @@ export function SlingPuckHub({
                 </div>
                 <div className="divide-y divide-white/10 text-xs max-h-[220px] overflow-y-auto pr-0.5">
                   {stats.recentMatches.map((m) => {
-                    const badgeLabel = m.mode === 'ai' ? 'Vs AI' : 'Local';
+                    const badgeLabel =
+                      m.mode === 'online' ? 'Online' : m.mode === 'ai' ? 'Vs AI' : 'Local';
                     const badgeTone =
-                      m.mode === 'ai'
-                        ? 'bg-amber-500/20 text-amber-200'
-                        : 'bg-blue-400/15 text-blue-100';
+                      m.mode === 'online'
+                        ? 'bg-sky-500/20 text-sky-200'
+                        : m.mode === 'ai'
+                          ? 'bg-amber-500/20 text-amber-200'
+                          : 'bg-blue-400/15 text-blue-100';
 
                     return (
                       <div
@@ -586,8 +837,10 @@ export function SlingPuckHub({
                 data-testid="slingpuck-stats-reset-btn"
                 disabled={
                   stats.played === 0 &&
+                  stats.online.played === 0 &&
                   stats.localPlayed === 0 &&
                   stats.totalPucksSlung === 0 &&
+                  stats.online.totalPucksSlung === 0 &&
                   stats.recentMatches.length === 0
                 }
                 onClick={() => setConfirmReset(true)}

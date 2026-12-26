@@ -138,7 +138,7 @@ test('host leave in lobby transfers host to opponent, else longest-waiting spect
 
 test('spectators can only chat and all gameplay/lobby actions are rejected', () => {
   const { engine } = createFullLobby();
-  assert.equal(engine.handleSetMode('spectator', { matchMode: 'first-to-clear' }).ok, false);
+  assert.equal(engine.handleSetMode('spectator', { matchMode: 'tower' }).ok, false);
   assert.equal(engine.handleStartGame('spectator').ok, false);
   assert.equal(engine.handleSwapSpectator('spectator', { spectatorId: 'sp-1' }).ok, false);
 
@@ -383,3 +383,37 @@ test('no alarms scheduled during active connected match, and finished rooms neve
   assert.equal(cleanupRes.deleteStorage, true);
   assert.equal(engine.getNextAlarmTime(clock.now()), null);
 });
+
+test('validates Tower foul_return choices server-side (blocks spectator and wrong side)', () => {
+  const engine = new CarromRoomEngine();
+  engine.createRoom('TOWR01', { name: 'Alice', token: TOKENS.host, matchMode: 'tower' });
+  engine.joinRoom({ name: 'Bob', token: TOKENS.opp });
+  engine.joinRoom({ name: 'Cara', token: TOKENS.spec1 });
+  assert.equal(engine.handleStartGame('white').ok, true);
+
+  const g = engine.state!.gameState;
+  g.pieces = g.pieces.filter((p) => !['w-1', 'b-1', 'b-2'].includes(p.id));
+  g.playerPotted = {
+    white: { white: 1, black: 2 },
+    black: { white: 0, black: 0 },
+  };
+  g.turnPhase = 'penalty';
+  g.pendingPenalty = {
+    side: 'white',
+    canReturnWhite: true,
+    canReturnTwoBlack: true,
+    queenReturned: false,
+  };
+
+  assert.equal(engine.handleTowerFoulChoice('spectator', { choice: 'white' }).error?.code, 'spectator_not_allowed');
+  assert.equal(engine.handleTowerFoulChoice('black', { choice: 'white' }).ok, false);
+
+  const okRes = engine.handleTowerFoulChoice('white', { choice: 'two-black' });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.broadcastState, true);
+  assert.equal(engine.state!.gameState.turnPhase, 'aiming');
+  assert.equal(engine.state!.gameState.currentTurn, 'black');
+  assert.equal(engine.state!.gameState.pendingPenalty, null);
+  assert.deepEqual(engine.state!.gameState.playerPotted?.white, { white: 1, black: 0 });
+});
+

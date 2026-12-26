@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getBaselineY } from './carromPhysics';
+import {
+  getBaselineY,
+  TOWER_COIN_THICKNESS,
+  TOWER_VISUAL_LAYER_STEP,
+} from './carromPhysics';
 import {
   BASELINE_BLACK_Y,
   BASELINE_END_RADIUS,
@@ -44,6 +48,7 @@ interface CarromBoardProps {
   onSlideStriker: (targetX: number) => void;
   onAimPreviewChange?: (aim: { angleRad: number; power: number } | null) => void;
   onShoot: (dirX: number, dirY: number, power: number) => void;
+  onRegisterDraw?: (draw: (() => void) | null) => void;
 }
 
 interface DragState {
@@ -59,6 +64,35 @@ interface DragState {
 
 const BOARD_SURFACE_VERSION = 3;
 const cachedBoardSurfaces = new Map<string, HTMLCanvasElement>();
+const TOWER_LIFT_PER_Z = TOWER_VISUAL_LAYER_STEP / TOWER_COIN_THICKNESS;
+
+interface PieceSprite {
+  canvas: HTMLCanvasElement;
+  logicalRadius: number;
+  pad: number;
+}
+const cachedPieceSprites = new Map<PieceKind, PieceSprite>();
+
+function getPieceSprite(kind: PieceKind, baseRadius: number): PieceSprite | null {
+  if (typeof document === 'undefined') return null;
+  const cached = cachedPieceSprites.get(kind);
+  if (cached && Math.abs(cached.logicalRadius - baseRadius) < 0.01) {
+    return cached;
+  }
+  const pad = 8;
+  const logicalHalf = baseRadius + pad;
+  const scale = 3;
+  const off = document.createElement('canvas');
+  off.width = Math.ceil(logicalHalf * 2 * scale);
+  off.height = Math.ceil(logicalHalf * 2 * scale);
+  const sctx = off.getContext('2d');
+  if (!sctx) return null;
+  sctx.scale(scale, scale);
+  drawPieceDirect(sctx, kind, logicalHalf, logicalHalf, baseRadius, 1, false);
+  const sprite: PieceSprite = { canvas: off, logicalRadius: baseRadius, pad };
+  cachedPieceSprites.set(kind, sprite);
+  return sprite;
+}
 
 /**
  * Draws a single Carrom baseline centered at (cx, cy) rotated by `angleRad`,
@@ -405,22 +439,24 @@ function getBoardSurfaceCanvas(
   return off;
 }
 
-function drawPiece(
+function drawPieceDirect(
   ctx: CanvasRenderingContext2D,
   kind: PieceKind,
   x: number,
   y: number,
   r: number,
   alpha = 1,
+  withShadow = true,
 ): void {
   ctx.save();
   ctx.globalAlpha = alpha;
 
-  // Soft contact drop shadow
-  ctx.beginPath();
-  ctx.arc(x + 1.8, y + 2.8, r * 0.99, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(28, 14, 4, 0.34)';
-  ctx.fill();
+  if (withShadow) {
+    ctx.beginPath();
+    ctx.arc(x + 1.8, y + 2.8, r * 0.99, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(28, 14, 4, 0.34)';
+    ctx.fill();
+  }
 
   const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.32, r * 0.1, x, y, r);
   if (kind === 'white') {
@@ -516,6 +552,38 @@ function drawPiece(
   ctx.restore();
 }
 
+function drawPiece(
+  ctx: CanvasRenderingContext2D,
+  kind: PieceKind,
+  x: number,
+  y: number,
+  r: number,
+  alpha = 1,
+  withShadow = true,
+): void {
+  const sprite = getPieceSprite(kind, kind === 'striker' ? 18.5 : 13.5);
+  if (!sprite) {
+    drawPieceDirect(ctx, kind, x, y, r, alpha, withShadow);
+    return;
+  }
+
+  const prevAlpha = ctx.globalAlpha;
+  if (alpha < 1) ctx.globalAlpha = prevAlpha * alpha;
+
+  if (withShadow) {
+    ctx.beginPath();
+    ctx.arc(x + 1.8, y + 2.8, r * 0.99, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(28, 14, 4, 0.34)';
+    ctx.fill();
+  }
+
+  const ratio = r / sprite.logicalRadius;
+  const drawHalf = (sprite.logicalRadius + sprite.pad) * ratio;
+  ctx.drawImage(sprite.canvas, x - drawHalf, y - drawHalf, drawHalf * 2, drawHalf * 2);
+
+  if (alpha < 1) ctx.globalAlpha = prevAlpha;
+}
+
 export function CarromBoard({
   pieces,
   pocketingAnims,
@@ -530,6 +598,7 @@ export function CarromBoard({
   onSlideStriker,
   onAimPreviewChange,
   onShoot,
+  onRegisterDraw,
 }: CarromBoardProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -538,6 +607,8 @@ export function CarromBoard({
   const paletteRef = useRef<CarromThemePalette>(DEFAULT_CARROM_PALETTE);
   const paletteCacheKeyRef = useRef<string>(`${BOARD_SURFACE_VERSION}:default`);
   const [themeTick, setThemeTick] = useState(0);
+  const stackedCoinsBufRef = useRef<CarromPiece[]>([]);
+  const looseCoinsBufRef = useRef<CarromPiece[]>([]);
 
   // Re-read computed CSS custom properties whenever the active data-carrom-theme changes
   useEffect(() => {
@@ -547,23 +618,29 @@ export function CarromBoard({
     setThemeTick((v) => v + 1);
   }, [themeId]);
 
-  // Latest props ref so window pointer listeners never read stale state during a drag
+  // Latest props ref so window pointer listeners and imperative 60fps draws never read stale state
   const latestRef = useRef({
     pieces,
+    pocketingAnims,
     currentTurn,
     turnPhase,
     flipped,
+    sizePx,
     isInputDisabled,
+    aiAimPreview,
     onSlideStriker,
     onAimPreviewChange,
     onShoot,
   });
   latestRef.current = {
     pieces,
+    pocketingAnims,
     currentTurn,
     turnPhase,
     flipped,
+    sizePx,
     isInputDisabled,
+    aiAimPreview,
     onSlideStriker,
     onAimPreviewChange,
     onShoot,
@@ -726,15 +803,26 @@ export function CarromBoard({
     };
   }, [finishDrag, processDragMove]);
 
-  // Render crisp high-DPI board, coins, pocketing drops, and slingshot aim helper
-  useEffect(() => {
+  // Imperative 60fps board painter — called directly from physics rAF without triggering React re-renders
+  const renderBoard = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const {
+      pieces: curPieces,
+      pocketingAnims: curAnims,
+      currentTurn: curTurn,
+      turnPhase: curPhase,
+      flipped: curFlipped,
+      sizePx: curSizePx,
+      isInputDisabled: curDisabled,
+      aiAimPreview: curAiAim,
+    } = latestRef.current;
+
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    const backingPx = Math.max(BOARD_SIZE, Math.round(sizePx * dpr));
+    const backingPx = Math.max(BOARD_SIZE, Math.round(curSizePx * dpr));
     if (canvas.width !== backingPx || canvas.height !== backingPx) {
       canvas.width = backingPx;
       canvas.height = backingPx;
@@ -745,7 +833,7 @@ export function CarromBoard({
     ctx.clearRect(0, 0, BOARD_SIZE, BOARD_SIZE);
 
     ctx.save();
-    if (flipped) {
+    if (curFlipped) {
       ctx.translate(BOARD_SIZE, BOARD_SIZE);
       ctx.rotate(Math.PI);
     }
@@ -756,8 +844,8 @@ export function CarromBoard({
     }
 
     // Highlight active shooter's baseline cleanly without touching side baseline circles
-    if (turnPhase === 'aiming') {
-      const by = getBaselineY(currentTurn);
+    if (curPhase === 'aiming') {
+      const by = getBaselineY(curTurn);
       ctx.save();
       ctx.strokeStyle = 'rgba(16, 185, 129, 0.78)';
       ctx.lineWidth = 2.8;
@@ -774,20 +862,37 @@ export function CarromBoard({
     }
 
     // Pocketing drop animations (rendered under active coins)
-    for (const anim of pocketingAnims) {
+    for (let i = 0; i < curAnims.length; i += 1) {
+      const anim = curAnims[i];
       const eased = 1 - (1 - anim.progress) ** 2;
       const ax = anim.startX + (anim.targetX - anim.startX) * eased;
       const ay = anim.startY + (anim.targetY - anim.startY) * eased;
       const ar = Math.max(2, anim.radius * (1 - eased * 0.72));
-      drawPiece(ctx, anim.kind, ax, ay, ar, Math.max(0, 1 - eased * 0.9));
+      drawPiece(ctx, anim.kind, ax, ay, ar, Math.max(0, 1 - eased * 0.9), true);
     }
 
-    const striker = pieces.find((p) => p.kind === 'striker') ?? null;
+    let striker: CarromPiece | null = null;
+    const stackedCoins = stackedCoinsBufRef.current;
+    const looseCoins = looseCoinsBufRef.current;
+    stackedCoins.length = 0;
+    looseCoins.length = 0;
+
+    for (let i = 0; i < curPieces.length; i += 1) {
+      const p = curPieces[i];
+      if (p.kind === 'striker') {
+        striker = p;
+      } else if (p.stackIndex !== undefined) {
+        stackedCoins.push(p);
+      } else {
+        looseCoins.push(p);
+      }
+    }
+
     const drag = dragRef.current;
 
     // Resolve active slingshot vector from either user drag or AI aim preview
     let activeAim: { ux: number; uy: number; pullDist: number; power: number } | null = null;
-    if (drag && drag.mode === 'aim' && striker && turnPhase === 'aiming' && !isInputDisabled) {
+    if (drag && drag.mode === 'aim' && striker && curPhase === 'aiming' && !curDisabled) {
       const pullX = striker.x - drag.curX;
       const pullY = striker.y - drag.curY;
       const pullDist = Math.hypot(pullX, pullY);
@@ -798,18 +903,18 @@ export function CarromBoard({
         pullDist,
         power,
       };
-    } else if (aiAimPreview && striker && turnPhase === 'aiming') {
-      const clampedPower = Math.max(0, Math.min(1, aiAimPreview.power));
+    } else if (curAiAim && striker && curPhase === 'aiming') {
+      const clampedPower = Math.max(0, Math.min(1, curAiAim.power));
       activeAim = {
-        ux: Math.cos(aiAimPreview.angleRad),
-        uy: Math.sin(aiAimPreview.angleRad),
+        ux: Math.cos(curAiAim.angleRad),
+        uy: Math.sin(curAiAim.angleRad),
         pullDist: clampedPower * DRAG_MAX_DISTANCE,
         power: clampedPower,
       };
     }
 
     // Draw aiming helper underneath striker when dragging back or previewing AI shot
-    if (activeAim && striker && turnPhase === 'aiming') {
+    if (activeAim && striker && curPhase === 'aiming') {
       const { ux, uy, pullDist, power } = activeAim;
 
       const powerColor =
@@ -822,7 +927,6 @@ export function CarromBoard({
               : '#ef4444';
 
       ctx.save();
-      // Slingshot power ring around striker
       ctx.beginPath();
       ctx.arc(striker.x, striker.y, striker.radius + 9 + power * 18, 0, Math.PI * 2);
       ctx.strokeStyle = powerColor;
@@ -830,7 +934,6 @@ export function CarromBoard({
       ctx.globalAlpha = 0.86;
       ctx.stroke();
 
-      // Rear pull cord
       const rearDist = Math.min(pullDist, DRAG_MAX_DISTANCE);
       const rearX = striker.x - ux * rearDist;
       const rearY = striker.y - uy * rearDist;
@@ -843,7 +946,6 @@ export function CarromBoard({
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Small rear handle puck
       ctx.beginPath();
       ctx.arc(rearX, rearY, 6.5, 0, Math.PI * 2);
       ctx.fillStyle = powerColor;
@@ -852,7 +954,6 @@ export function CarromBoard({
       ctx.lineWidth = 1.6;
       ctx.stroke();
 
-      // Forward directional aim arrow
       if (power >= MIN_SHOT_POWER) {
         const arrowLen = 62 + power * 210;
         const pad = 16;
@@ -879,7 +980,6 @@ export function CarromBoard({
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Crisp forward arrowhead
         const angle = Math.atan2(uy, ux);
         ctx.beginPath();
         ctx.moveTo(tipX + Math.cos(angle) * 4, tipY + Math.sin(angle) * 4);
@@ -893,8 +993,7 @@ export function CarromBoard({
         ctx.stroke();
       }
       ctx.restore();
-    } else if (striker && turnPhase === 'aiming' && !isInputDisabled) {
-      // Subtle ring around striker — brighter solid glow while held or sliding
+    } else if (striker && curPhase === 'aiming' && !curDisabled) {
       const isHeld = Boolean(drag);
       ctx.save();
       ctx.beginPath();
@@ -907,7 +1006,6 @@ export function CarromBoard({
       ctx.stroke();
       ctx.restore();
 
-      // Left / right slide chevrons while sliding horizontally so the player sees it moving
       if (drag && drag.mode === 'slide') {
         ctx.save();
         ctx.strokeStyle = 'rgba(16, 185, 129, 0.9)';
@@ -927,17 +1025,161 @@ export function CarromBoard({
       }
     }
 
-    // Draw coins first, then striker on top
-    for (const p of pieces) {
-      if (p.kind !== 'striker') {
-        drawPiece(ctx, p.kind, p.x, p.y, p.radius);
+    const upY = curFlipped ? 1 : -1; // Always rise visually upward toward top of screen
+
+    // Pass 1: grounded flat coins (ultra-fast sprite blits)
+    let hasAirborne = false;
+    for (let i = 0; i < looseCoins.length; i += 1) {
+      const p = looseCoins[i];
+      if ((p.z ?? 0) > 0.25) {
+        hasAirborne = true;
+      } else {
+        drawPiece(ctx, p.kind, p.x, p.y, p.radius, 1, true);
       }
     }
+
+    // Pass 2: airborne coins sorted by height so upper coins smoothly overlap lower ones
+    if (hasAirborne) {
+      looseCoins.sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
+
+      // Draw soft detached plywood shadows first (reads cleanly beneath falling tower cascade)
+      for (let i = 0; i < looseCoins.length; i += 1) {
+        const p = looseCoins[i];
+        const z = p.z ?? 0;
+        if (z <= 0.25) continue;
+        const shadowScale = 1 + Math.min(0.14, z * 0.0028);
+        const shadowAlpha = Math.max(0.06, 0.26 - z * 0.0038);
+        const sx = p.x + (curFlipped ? -1 : 1) * (1.8 + z * 0.14);
+        const sy = p.y + (curFlipped ? -1 : 1) * (2.6 + z * 0.18);
+        ctx.beginPath();
+        ctx.arc(sx, sy, p.radius * shadowScale, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(12, 8, 4, ${shadowAlpha.toFixed(3)})`;
+        ctx.fill();
+      }
+
+      // Draw lifted/tilting coin bodies matching intact tower lift & scale 1:1 (zero frame-0 snap!)
+      for (let i = 0; i < looseCoins.length; i += 1) {
+        const p = looseCoins[i];
+        const z = p.z ?? 0;
+        if (z <= 0.25) continue;
+
+        const liftY = p.y + upY * z * TOWER_LIFT_PER_Z;
+        const visualScale = 1 + Math.min(0.06, z * 0.0012);
+        const tilt = p.tilt ?? 0;
+        const squashY = Math.max(0.62, Math.abs(Math.cos(tilt)));
+        const edgeFill =
+          p.kind === 'white'
+            ? '#c9b28a'
+            : p.kind === 'black'
+              ? '#1b140f'
+              : '#9f1239';
+
+        ctx.save();
+        ctx.translate(p.x, liftY);
+        if (Math.abs(tilt) > 0.01) {
+          ctx.rotate(tilt * 0.28);
+        }
+        ctx.scale(visualScale, visualScale * squashY);
+
+        // Visible wooden disc thickness edge underneath elevated coin
+        ctx.beginPath();
+        ctx.arc(0, -upY * 2.4, p.radius, 0, Math.PI * 2);
+        ctx.fillStyle = edgeFill;
+        ctx.fill();
+
+        drawPiece(ctx, p.kind, 0, 0, p.radius, 1, false);
+        ctx.restore();
+      }
+    }
+
+    if (stackedCoins.length > 0) {
+      stackedCoins.sort((a, b) => (a.stackIndex ?? 0) - (b.stackIndex ?? 0));
+      const base = stackedCoins[0];
+      const edgeThick = 2.8;
+
+      // Grounded ambient shadow beneath the full coin tower
+      ctx.save();
+      const shadowGrad = ctx.createRadialGradient(
+        base.x + (curFlipped ? -4 : 4),
+        base.y + (curFlipped ? -6 : 6),
+        base.radius * 0.25,
+        base.x + (curFlipped ? -6 : 6),
+        base.y + (curFlipped ? -10 : 10),
+        base.radius * 2.15,
+      );
+      shadowGrad.addColorStop(0, 'rgba(12, 8, 4, 0.44)');
+      shadowGrad.addColorStop(0.55, 'rgba(12, 8, 4, 0.18)');
+      shadowGrad.addColorStop(1, 'rgba(12, 8, 4, 0)');
+      ctx.fillStyle = shadowGrad;
+      ctx.beginPath();
+      ctx.arc(
+        base.x + (curFlipped ? -6 : 6),
+        base.y + (curFlipped ? -10 : 10),
+        base.radius * 2.15,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      ctx.restore();
+
+      for (let i = 0; i < stackedCoins.length; i += 1) {
+        const coin = stackedCoins[i];
+        const z = i * TOWER_COIN_THICKNESS;
+        const cy = coin.y + upY * z * TOWER_LIFT_PER_Z;
+        const visualScale = 1 + Math.min(0.06, z * 0.0012);
+        const r = coin.radius * visualScale;
+        const isTop = i === stackedCoins.length - 1;
+        const isQueen = coin.kind === 'queen';
+
+        const edgeFill =
+          coin.kind === 'white'
+            ? '#c9b28a'
+            : coin.kind === 'black'
+              ? '#1b140f'
+              : '#9f1239';
+        const rimHighlight =
+          coin.kind === 'white'
+            ? '#f5ead0'
+            : coin.kind === 'black'
+              ? '#4b3b30'
+              : '#fda4af';
+
+        ctx.beginPath();
+        ctx.arc(coin.x, cy - upY * edgeThick * 0.55, r + (isQueen ? 0.45 : 0), 0, Math.PI * 2);
+        ctx.fillStyle = edgeFill;
+        ctx.fill();
+        ctx.strokeStyle = isQueen ? 'rgba(253, 224, 71, 0.9)' : 'rgba(15, 10, 6, 0.42)';
+        ctx.lineWidth = isQueen ? 1.5 : 0.8;
+        ctx.stroke();
+
+        if (!isTop) {
+          ctx.beginPath();
+          ctx.arc(coin.x, cy, r + (isQueen ? 0.35 : 0), 0, Math.PI * 2);
+          ctx.fillStyle = rimHighlight;
+          ctx.fill();
+          ctx.strokeStyle = isQueen ? '#fde047' : 'rgba(15, 10, 6, 0.35)';
+          ctx.lineWidth = isQueen ? 1.2 : 0.7;
+          ctx.stroke();
+        } else {
+          drawPiece(ctx, coin.kind, coin.x, cy, r, 1, false);
+        }
+      }
+    }
+
     if (striker) {
-      drawPiece(ctx, 'striker', striker.x, striker.y, striker.radius);
+      drawPiece(ctx, 'striker', striker.x, striker.y, striker.radius, 1, true);
     }
 
     ctx.restore();
+  }, []);
+
+  useEffect(() => {
+    onRegisterDraw?.(renderBoard);
+    return () => onRegisterDraw?.(null);
+  }, [onRegisterDraw, renderBoard]);
+
+  useEffect(() => {
+    renderBoard();
   }, [
     aiAimPreview,
     currentTurn,
@@ -946,6 +1188,7 @@ export function CarromBoard({
     isInputDisabled,
     pieces,
     pocketingAnims,
+    renderBoard,
     renderVersion,
     sizePx,
     themeId,

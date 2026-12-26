@@ -145,11 +145,13 @@ export function CarromHub({
 
     if (gameMode === 'computer') {
       const humanSide: PlayerSide =
-        sideChoice === 'random'
-          ? Math.random() < 0.5
-            ? 'white'
-            : 'black'
-          : sideChoice;
+        matchMode === 'tower'
+          ? 'white'
+          : sideChoice === 'random'
+            ? Math.random() < 0.5
+              ? 'white'
+              : 'black'
+            : sideChoice;
       const aiSide: PlayerSide = humanSide === 'white' ? 'black' : 'white';
       const botName = `Computer (${selectedLevel.label})`;
 
@@ -502,7 +504,8 @@ export function CarromHub({
                   </SlidingPillGroup>
                 </div>
 
-                {/* Side Choice (White / Black / Random) */}
+                {/* Side Choice (White / Black / Random) — hidden in Tower mode */}
+                {matchMode !== 'tower' && (
                 <div className="flex flex-col gap-1.5">
                   <span className="text-xs font-medium text-blue-100">Play as</span>
                   <SlidingPillGroup
@@ -567,6 +570,7 @@ export function CarromHub({
                     </button>
                   </SlidingPillGroup>
                 </div>
+                )}
               </div>
             )}
 
@@ -608,22 +612,22 @@ export function CarromHub({
                 <button
                   type="button"
                   role="radio"
-                  aria-checked={matchMode === 'first-to-clear'}
-                  data-testid="carrom-mode-clear"
-                  onClick={() => setMatchMode('first-to-clear')}
+                  aria-checked={matchMode === 'tower'}
+                  data-testid="carrom-mode-tower"
+                  onClick={() => setMatchMode('tower')}
                   className={`relative z-10 min-h-[42px] px-2 rounded-lg text-xs sm:text-sm font-semibold flex flex-col items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
-                    matchMode === 'first-to-clear'
+                    matchMode === 'tower'
                       ? 'text-slate-950'
                       : 'text-blue-100 hover:bg-white/10'
                   }`}
                 >
-                  <span>First to Clear</span>
+                  <span>Tower</span>
                   <span
                     className={`text-[10px] font-medium ${
-                      matchMode === 'first-to-clear' ? 'text-slate-900/75' : 'text-blue-200/65'
+                      matchMode === 'tower' ? 'text-slate-900/75' : 'text-blue-200/65'
                     }`}
                   >
-                    Pot all 9 coins first
+                    W=10 · B=5 · Q=50
                   </span>
                 </button>
               </SlidingPillGroup>

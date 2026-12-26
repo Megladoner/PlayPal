@@ -1,7 +1,7 @@
 export type PieceKind = 'white' | 'black' | 'queen' | 'striker';
 export type PlayerSide = 'white' | 'black';
-export type CarromMatchMode = 'classic' | 'first-to-clear';
-export type CarromTurnPhase = 'aiming' | 'moving' | 'gameover';
+export type CarromMatchMode = 'classic' | 'tower';
+export type CarromTurnPhase = 'aiming' | 'moving' | 'penalty' | 'gameover';
 
 export const BOARD_SIZE = 600;
 export const BOARD_CENTER = BOARD_SIZE / 2;
@@ -19,6 +19,10 @@ export const STRIKER_MASS = 2.6;
 
 export const COINS_PER_PLAYER = 9;
 export const QUEEN_BONUS_POINTS = 3;
+
+export const TOWER_WHITE_POINTS = 10;
+export const TOWER_BLACK_POINTS = 5;
+export const TOWER_QUEEN_POINTS = 50;
 
 // Pocket centers sit right inside the 4 inner corners
 const POCKET_OFFSET = POCKET_RADIUS - 3.5;
@@ -58,6 +62,16 @@ export interface CarromPiece {
   vy: number;
   radius: number;
   mass: number;
+  /** Defined only while a coin is stacked inside the center Tower (0 = bottom, 9 = Queen, 18 = top). */
+  stackIndex?: number;
+  /** Height above board plane (logical px) while toppling/tumbling in Tower mode. */
+  z?: number;
+  /** Vertical velocity (logical px/sec) while falling/bouncing in Tower mode. */
+  vz?: number;
+  /** Visual wobble/tumble tilt angle (radians) while falling. */
+  tilt?: number;
+  /** Tilt angular velocity (rad/sec) while falling. */
+  vtilt?: number;
 }
 
 export interface PocketingAnimation {
@@ -136,6 +150,30 @@ export interface CarromShotSummary {
   message: string;
 }
 
+export interface QueenCoverProgress {
+  white: boolean;
+  black: boolean;
+}
+
+export interface TowerPlayerPotted {
+  white: PottedCounts;
+  black: PottedCounts;
+}
+
+export type TowerFoulChoice = 'white' | 'two-black';
+
+export interface CarromPendingPenalty {
+  side: PlayerSide;
+  canReturnWhite: boolean;
+  canReturnTwoBlack: boolean;
+  queenReturned: boolean;
+}
+
+export interface TowerExtraTurns {
+  white: number;
+  black: number;
+}
+
 export interface CarromGameState {
   config: CarromConfig;
   pieces: CarromPiece[];
@@ -145,8 +183,16 @@ export interface CarromGameState {
   shotCount: number;
   pottedThisShot: PieceKind[];
   pottedCounts: PottedCounts;
+  /** Tracks exact white/black coins potted by each player (used in Tower scoring mode). */
+  playerPotted?: TowerPlayerPotted;
+  /** Pending foul penalty choice in Tower mode when player can return 1 White or 2 Black coins. */
+  pendingPenalty?: CarromPendingPenalty | null;
+  /** Extra consecutive turns owed to a side when the opponent fouled without 10 pts of coins. */
+  extraTurns?: TowerExtraTurns;
   queenOwner: PlayerSide | null;
   queenPendingFor: PlayerSide | null;
+  /** Tracks the required 1 white + 1 black covers for a pending Queen in Tower mode. */
+  queenCoverProgress?: QueenCoverProgress | null;
   statusMessage: string | null;
   statusTone: 'neutral' | 'good' | 'queen' | 'foul';
   result: CarromMatchResult | null;

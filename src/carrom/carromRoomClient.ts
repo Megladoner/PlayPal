@@ -3,7 +3,7 @@ import {
   type CarromEngineActionResult,
   type PersistedCarromRoomState,
 } from './carromRoomEngine';
-import type { CarromMatchMode } from './carromTypes';
+import type { CarromMatchMode, TowerFoulChoice } from './carromTypes';
 import {
   formatCarromOnlineError,
   getCarromWsBaseUrl,
@@ -56,6 +56,7 @@ interface BcActionMessage {
     | 'set_mode'
     | 'swap_spectator'
     | 'carrom_shoot'
+    | 'foul_return'
     | 'striker_preview'
     | 'resign'
     | 'rematch'
@@ -555,6 +556,11 @@ export class CarromRoomClient {
           power: payload.power,
         });
         break;
+      case 'foul_return':
+        result = engine.handleTowerFoulChoice(participant.role, {
+          choice: payload.choice,
+        });
+        break;
       case 'resign':
         result = engine.handleResign(participant.role);
         break;
@@ -707,6 +713,13 @@ export class CarromRoomClient {
       return this.postBcAction('carrom_shoot', { strikerX, angleRad, power });
     }
     return this.rawSend({ type: 'carrom_shoot', strikerX, angleRad, power });
+  }
+
+  public sendFoulReturn(choice: TowerFoulChoice): boolean {
+    if (this.useLocalFallback) {
+      return this.postBcAction('foul_return', { choice });
+    }
+    return this.rawSend({ type: 'foul_return', choice });
   }
 
   public sendResign(): boolean {

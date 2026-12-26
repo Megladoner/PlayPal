@@ -4,13 +4,21 @@ import {
   canPlaceStriker,
   createInitialRack,
   createStrikerPiece,
+  createTowerRack,
   findNearestValidStrikerX,
   getBaselineY,
   getTotalMomentum,
+  hasStackedTower,
   launchStriker,
   stepCarromPhysics,
 } from './carromPhysics';
-import { countCoinsOnBoard, createNewCarromGame, resolveShotOutcome } from './carromRules';
+import {
+  applyTowerFoulChoice,
+  computeScoreBreakdown,
+  countCoinsOnBoard,
+  createNewCarromGame,
+  resolveShotOutcome,
+} from './carromRules';
 import {
   BASELINE_MAX_X,
   BASELINE_MIN_X,
@@ -28,6 +36,9 @@ import {
   POCKETS,
   STRIKER_MASS,
   STRIKER_RADIUS,
+  TOWER_BLACK_POINTS,
+  TOWER_QUEEN_POINTS,
+  TOWER_WHITE_POINTS,
   type CarromPiece,
   type PieceKind,
 } from './carromTypes';
@@ -303,5 +314,249 @@ describe('Carrom determinism', () => {
     };
 
     assert.deepEqual(runShot(), runShot());
+  });
+});
+
+describe('Carrom Tower mode', () => {
+  it('stacks all 19 coins at center with the Queen in the exact middle (stackIndex 9)', () => {
+    const rack = createTowerRack();
+    assert.equal(rack.length, 19);
+    assert.equal(rack.filter((p) => p.kind === 'white').length, 9);
+    assert.equal(rack.filter((p) => p.kind === 'black').length, 9);
+    assert.equal(rack.filter((p) => p.kind === 'queen').length, 1);
+    assert.equal(hasStackedTower(rack), true);
+
+    const queen = rack.find((p) => p.kind === 'queen')!;
+    assert.equal(queen.stackIndex, 9);
+    for (const p of rack) {
+      assert.equal(p.x, BOARD_CENTER);
+      assert.equal(p.y, BOARD_CENTER);
+      assert.equal(typeof p.stackIndex, 'number');
+    }
+  });
+
+  it('stays motionless until struck, breaks in 2.5D with airborne upper coins, and settles flat with zero overlap deterministically', () => {
+    const runBreak = () => {
+      const game = createNewCarromGame({ mode: 'tower', whiteName: 'A', blackName: 'B' });
+      // Verify untouched stack never self-explodes
+      stepCarromPhysics(game.pieces, FIXED_DT, PHYSICS_SUBSTEPS);
+      assert.equal(hasStackedTower(game.pieces), true);
+
+      const striker = game.pieces.find((p) => p.kind === 'striker')!;
+      assert.equal(launchStriker(striker, 0, -1, 0.96), true);
+
+      let frames = 0;
+      let sawTopple = false;
+      let sawAirborne = false;
+      let settled = false;
+      while (frames < 420) {
+        const res = stepCarromPhysics(game.pieces, FIXED_DT, PHYSICS_SUBSTEPS);
+        if (!sawTopple && !hasStackedTower(game.pieces)) {
+          sawTopple = true;
+        }
+        if (sawTopple && game.pieces.some((p) => (p.z ?? 0) > 1)) {
+          sawAirborne = true;
+        }
+        frames += 1;
+        if (res.settled) {
+          settled = true;
+          break;
+        }
+      }
+      assert.equal(sawTopple, true);
+      assert.equal(sawAirborne, true, 'Upper stack coins should briefly be airborne during realistic tower break');
+      assert.equal(settled, true, 'Tower break should come to rest cleanly');
+
+      // After settling, every coin must be flat, in bounds, and non-overlapping
+      for (let i = 0; i < game.pieces.length; i += 1) {
+        const a = game.pieces[i];
+        assert.ok(Number.isFinite(a.x) && Number.isFinite(a.y));
+        assert.equal(a.z ?? 0, 0, `Coin ${a.id} should settle flat on the board`);
+        assert.equal(a.vz ?? 0, 0, `Coin ${a.id} should have zero vertical velocity`);
+        assert.ok(a.x >= PLAY_MIN + a.radius - 1e-4 && a.x <= PLAY_MAX - a.radius + 1e-4);
+        assert.ok(a.y >= PLAY_MIN + a.radius - 1e-4 && a.y <= PLAY_MAX - a.radius + 1e-4);
+        for (let j = i + 1; j < game.pieces.length; j += 1) {
+          const b = game.pieces[j];
+          const dist = Math.hypot(b.x - a.x, b.y - a.y);
+          assert.ok(
+            dist >= a.radius + b.radius - 1e-4,
+            `Overlap after tower settle: ${a.id} & ${b.id} dist=${dist.toFixed(2)}`,
+          );
+        }
+      }
+      return game.pieces.map((p) => ({ id: p.id, x: p.x, y: p.y, z: p.z ?? 0 }));
+    };
+
+    assert.deepEqual(runBreak(), runBreak());
+  });
+
+  it('scores White=10, Black=5, Queen=50 and requires BOTH 1 white + 1 black cover for Queen', () => {
+    // 1. Same-shot double cover (Queen + white + black) awards +50 immediately
+    const sameShot = createNewCarromGame({ mode: 'tower', whiteName: 'A', blackName: 'B' });
+    sameShot.pieces = sameShot.pieces.filter((p) => p.id !== 'queen' && p.id !== 'w-1' && p.id !== 'b-1');
+    const s1 = resolveShotOutcome(sameShot, ['queen', 'white', 'black']);
+    assert.equal(s1.queenCoveredBy, 'white');
+    assert.equal(sameShot.queenOwner, 'white');
+    assert.equal(sameShot.queenPendingFor, null);
+    assert.equal(
+      computeScoreBreakdown(sameShot).whiteTotal,
+      TOWER_WHITE_POINTS + TOWER_BLACK_POINTS + TOWER_QUEEN_POINTS,
+    );
+
+    // 2. Multi-shot two-cover: Queen alone -> white only (still pending, needs black) -> black (covered +50!)
+    const multiShot = createNewCarromGame({ mode: 'tower', whiteName: 'A', blackName: 'B' });
+    multiShot.pieces = multiShot.pieces.filter((p) => p.id !== 'queen');
+    const q1 = resolveShotOutcome(multiShot, ['queen']);
+    assert.equal(q1.keepsTurn, true);
+    assert.equal(multiShot.queenPendingFor, 'white');
+    assert.deepEqual(multiShot.queenCoverProgress, { white: false, black: false });
+
+    multiShot.pieces = multiShot.pieces.filter((p) => p.id !== 'w-1');
+    const q2 = resolveShotOutcome(multiShot, ['white']);
+    assert.equal(q2.keepsTurn, true);
+    assert.equal(multiShot.queenOwner, null);
+    assert.equal(multiShot.queenPendingFor, 'white');
+    assert.deepEqual(multiShot.queenCoverProgress, { white: true, black: false });
+
+    multiShot.pieces = multiShot.pieces.filter((p) => p.id !== 'b-1');
+    const q3 = resolveShotOutcome(multiShot, ['black']);
+    assert.equal(q3.queenCoveredBy, 'white');
+    assert.equal(multiShot.queenOwner, 'white');
+    assert.equal(multiShot.queenPendingFor, null);
+    assert.equal(multiShot.queenCoverProgress, null);
+    assert.equal(
+      computeScoreBreakdown(multiShot).whiteTotal,
+      TOWER_WHITE_POINTS + TOWER_BLACK_POINTS + TOWER_QUEEN_POINTS,
+    );
+
+    // 3. Failing to pot the missing cover color returns Queen to board and passes turn
+    const missed = createNewCarromGame({ mode: 'tower', whiteName: 'A', blackName: 'B' });
+    missed.pieces = missed.pieces.filter((p) => p.id !== 'queen');
+    resolveShotOutcome(missed, ['queen']);
+    missed.pieces = missed.pieces.filter((p) => p.id !== 'w-1');
+    resolveShotOutcome(missed, ['white']);
+    missed.pieces = missed.pieces.filter((p) => p.id !== 'w-2'); // duplicate white does NOT satisfy black cover
+    const qMiss = resolveShotOutcome(missed, ['white']);
+    assert.equal(qMiss.queenReturned, true);
+    assert.equal(missed.queenPendingFor, null);
+    assert.equal(missed.queenCoverProgress, null);
+    assert.equal(countCoinsOnBoard(missed, 'queen'), 1);
+    assert.equal(missed.currentTurn, 'black');
+  });
+
+  it('ends when all white and black coins are cleared and awards victory to the highest score', () => {
+    const game = createNewCarromGame({ mode: 'tower', whiteName: 'Alice', blackName: 'Bob' });
+    game.playerPotted = {
+      white: { white: 2, black: 2 }, // 20 + 10 = 30
+      black: { white: 6, black: 7 }, // 60 + 35 = 95
+    };
+    game.queenOwner = 'white'; // +50 -> Alice = 80, Bob = 95
+    // Leave only one last white coin on board
+    game.pieces = game.pieces.filter((p) => p.kind === 'striker' || p.id === 'w-1');
+    game.pieces = game.pieces.filter((p) => p.id !== 'w-1');
+    game.currentTurn = 'white';
+    // Alice pots last white coin (+10 -> 90, Bob = 95 -> Bob wins!)
+    const summary = resolveShotOutcome(game, ['white']);
+    assert.equal(summary.ownPottedCount, 1);
+    assert.equal(game.turnPhase, 'gameover');
+    assert.equal(game.result?.winner, 'black');
+    assert.equal(game.result?.scores.whiteTotal, 90);
+    assert.equal(game.result?.scores.blackTotal, 95);
+  });
+
+  it('enforces -10 pt striker foul penalty: choice of 1 White or 2 Black, auto-return, and 2 back-to-back opponent turns when < 10 pts', () => {
+    // 1. Both options affordable -> enters penalty phase and lets fouling player pick 1 White OR 2 Black
+    const pickWhite = createNewCarromGame({ mode: 'tower', whiteName: 'Alice', blackName: 'Bob' });
+    pickWhite.pieces = pickWhite.pieces.filter((p) => !['w-1', 'b-1', 'b-2'].includes(p.id));
+    pickWhite.playerPotted = {
+      white: { white: 1, black: 2 }, // 20 pts
+      black: { white: 0, black: 0 },
+    };
+    const pf1 = resolveShotOutcome(pickWhite, ['striker']);
+    assert.equal(pf1.foul, true);
+    assert.equal(pickWhite.turnPhase, 'penalty');
+    assert.equal(pickWhite.pendingPenalty?.side, 'white');
+    // Opponent cannot choose for the fouling player
+    assert.equal(applyTowerFoulChoice(pickWhite, 'black', 'white').ok, false);
+    assert.equal(applyTowerFoulChoice(pickWhite, 'white', 'white').ok, true);
+    assert.equal(pickWhite.pendingPenalty, null);
+    assert.equal(pickWhite.turnPhase, 'aiming');
+    assert.equal(pickWhite.currentTurn, 'black');
+    assert.deepEqual(pickWhite.playerPotted.white, { white: 0, black: 2 });
+    assert.equal(computeScoreBreakdown(pickWhite).whiteTotal, 10);
+    assert.equal(countCoinsOnBoard(pickWhite, 'white'), 9);
+
+    const pickTwoBlack = createNewCarromGame({ mode: 'tower', whiteName: 'Alice', blackName: 'Bob' });
+    pickTwoBlack.pieces = pickTwoBlack.pieces.filter((p) => !['w-1', 'b-1', 'b-2'].includes(p.id));
+    pickTwoBlack.playerPotted = {
+      white: { white: 1, black: 2 },
+      black: { white: 0, black: 0 },
+    };
+    resolveShotOutcome(pickTwoBlack, ['striker']);
+    assert.equal(applyTowerFoulChoice(pickTwoBlack, 'white', 'two-black').ok, true);
+    assert.deepEqual(pickTwoBlack.playerPotted.white, { white: 1, black: 0 });
+    assert.equal(computeScoreBreakdown(pickTwoBlack).whiteTotal, 10);
+    assert.equal(countCoinsOnBoard(pickTwoBlack, 'black'), 9);
+    assert.equal(pickTwoBlack.currentTurn, 'black');
+
+    // 2. Only 1 White affordable -> auto-returns 1 White
+    const autoWhite = createNewCarromGame({ mode: 'tower', whiteName: 'Alice', blackName: 'Bob' });
+    autoWhite.pieces = autoWhite.pieces.filter((p) => !['w-1', 'b-1'].includes(p.id));
+    autoWhite.playerPotted = {
+      white: { white: 1, black: 1 }, // 15 pts, only white option valid
+      black: { white: 0, black: 0 },
+    };
+    const aw = resolveShotOutcome(autoWhite, ['striker']);
+    assert.equal(aw.penaltyReturned, 'white');
+    assert.equal(autoWhite.turnPhase, 'aiming');
+    assert.deepEqual(autoWhite.playerPotted.white, { white: 0, black: 1 });
+    assert.equal(countCoinsOnBoard(autoWhite, 'white'), 9);
+    assert.equal(autoWhite.currentTurn, 'black');
+
+    // 3. Only 2 Black affordable -> auto-returns 2 Black
+    const autoBlack = createNewCarromGame({ mode: 'tower', whiteName: 'Alice', blackName: 'Bob' });
+    autoBlack.pieces = autoBlack.pieces.filter((p) => !['b-1', 'b-2'].includes(p.id));
+    autoBlack.playerPotted = {
+      white: { white: 0, black: 2 }, // 10 pts, only two-black option valid
+      black: { white: 0, black: 0 },
+    };
+    const ab = resolveShotOutcome(autoBlack, ['striker']);
+    assert.equal(ab.penaltyReturned, 'white');
+    assert.equal(autoBlack.turnPhase, 'aiming');
+    assert.deepEqual(autoBlack.playerPotted.white, { white: 0, black: 0 });
+    assert.equal(countCoinsOnBoard(autoBlack, 'black'), 9);
+    assert.equal(autoBlack.currentTurn, 'black');
+
+    // 4. < 10 pts (only 1 Black = 5 pts) -> keeps coin, opponent gets 2 turns back-to-back
+    const skipGame = createNewCarromGame({ mode: 'tower', whiteName: 'Alice', blackName: 'Bob' });
+    skipGame.pieces = skipGame.pieces.filter((p) => p.id !== 'b-1');
+    skipGame.playerPotted = {
+      white: { white: 0, black: 1 }, // 5 pts < 10
+      black: { white: 0, black: 0 },
+    };
+    const sk = resolveShotOutcome(skipGame, ['striker']);
+    assert.equal(sk.penaltyReturned, null);
+    assert.deepEqual(skipGame.playerPotted.white, { white: 0, black: 1 });
+    assert.equal(skipGame.currentTurn, 'black');
+    assert.equal(skipGame.extraTurns?.black, 1);
+    // Bob's 1st turn misses -> Bob keeps turn for his 2nd back-to-back turn
+    resolveShotOutcome(skipGame, []);
+    assert.equal(skipGame.currentTurn, 'black');
+    assert.equal(skipGame.extraTurns?.black, 0);
+    // Bob's 2nd turn misses -> turn passes back to Alice
+    resolveShotOutcome(skipGame, []);
+    assert.equal(skipGame.currentTurn, 'white');
+
+    // 5. Pending Queen + striker foul returns Queen to center
+    const qFoul = createNewCarromGame({ mode: 'tower', whiteName: 'Alice', blackName: 'Bob' });
+    qFoul.pieces = qFoul.pieces.filter((p) => p.id !== 'queen');
+    resolveShotOutcome(qFoul, ['queen']);
+    assert.equal(qFoul.queenPendingFor, 'white');
+    const qf = resolveShotOutcome(qFoul, ['striker']);
+    assert.equal(qf.queenReturned, true);
+    assert.equal(qFoul.queenPendingFor, null);
+    assert.equal(qFoul.queenCoverProgress, null);
+    assert.equal(countCoinsOnBoard(qFoul, 'queen'), 1);
+    assert.equal(qFoul.currentTurn, 'black');
   });
 });

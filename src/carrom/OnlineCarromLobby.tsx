@@ -495,7 +495,7 @@ export function OnlineCarromLobby({
             <span>
               Match mode:{' '}
               <strong className="text-white">
-                {currentMode === 'first-to-clear' ? 'First to Clear' : 'Classic Points'}
+                {currentMode === 'tower' ? 'Tower' : 'Classic Points'}
               </strong>
             </span>
           </div>
@@ -525,22 +525,22 @@ export function OnlineCarromLobby({
               <button
                 type="button"
                 role="radio"
-                aria-checked={currentMode === 'first-to-clear'}
+                aria-checked={currentMode === 'tower'}
                 disabled={!isConnected}
-                onClick={() => onChangeMatchMode('first-to-clear')}
+                onClick={() => onChangeMatchMode('tower')}
                 className={`relative z-10 h-8 px-2 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed ${
-                  currentMode === 'first-to-clear'
+                  currentMode === 'tower'
                     ? 'text-slate-950'
                     : 'text-blue-100 hover:bg-white/10'
                 }`}
               >
-                First to Clear
+                Tower
               </button>
             </SlidingPillGroup>
           ) : (
             <span className="text-blue-200/75 text-[11px]">
-              {currentMode === 'first-to-clear'
-                ? 'Pot all 9 coins first'
+              {currentMode === 'tower'
+                ? 'W=10 · B=5 · Q=50 (W+B cover)'
                 : '+3 pt Queen cover bonus'}
             </span>
           )}

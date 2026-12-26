@@ -423,6 +423,11 @@ export class CarromRoom {
           power: parsed.power,
         });
         break;
+      case 'foul_return':
+        res = this.engine.handleTowerFoulChoice(current.role, {
+          choice: parsed.choice,
+        });
+        break;
       case 'resign':
         res = this.engine.handleResign(current.role);
         break;

@@ -4,7 +4,7 @@ import {
   CarromRoomClient,
   type CarromConnectionStatus,
 } from './carromRoomClient';
-import type { CarromMatchMode } from './carromTypes';
+import type { CarromMatchMode, TowerFoulChoice } from './carromTypes';
 import {
   CARROM_AVATAR_URL_PREFIX,
   clearLastOnlineCarromRoom,
@@ -288,6 +288,10 @@ export function useOnlineCarromRoom({
       clientRef.current?.sendShoot(strikerX, angleRad, power) ?? false,
     [],
   );
+  const sendFoulReturn = useCallback(
+    (choice: TowerFoulChoice) => clientRef.current?.sendFoulReturn(choice) ?? false,
+    [],
+  );
   const sendResign = useCallback(() => clientRef.current?.sendResign() ?? false, []);
   const sendRematch = useCallback(() => clientRef.current?.sendRematch() ?? false, []);
   const sendChat = useCallback((text: string) => clientRef.current?.sendChat(text) ?? false, []);
@@ -311,6 +315,7 @@ export function useOnlineCarromRoom({
       sendSwapSpectator,
       sendStrikerPreview,
       sendShoot,
+      sendFoulReturn,
       sendResign,
       sendRematch,
       sendChat,
@@ -326,6 +331,7 @@ export function useOnlineCarromRoom({
       leaveRoom,
       messages,
       sendChat,
+      sendFoulReturn,
       sendRematch,
       sendResign,
       sendSetMode,

@@ -26,6 +26,7 @@ import {
   stepCarromPhysics,
 } from './carromPhysics';
 import {
+  applyTowerFoulChoice,
   computeScoreBreakdown,
   createNewCarromGame,
   getRemainingCoins,
@@ -52,6 +53,7 @@ import {
   type CarromTurnPhase,
   type PlayerSide,
   type PocketingAnimation,
+  type TowerFoulChoice,
 } from './carromTypes';
 import { OnlineCarromLobby } from './OnlineCarromLobby';
 import {
@@ -73,7 +75,14 @@ interface CarromGameProps {
 }
 
 function clonePiece(p: CarromPiece): CarromPiece {
-  return { ...p };
+  return {
+    ...p,
+    ...(p.stackIndex !== undefined ? { stackIndex: p.stackIndex } : {}),
+    ...(p.z !== undefined ? { z: p.z } : {}),
+    ...(p.vz !== undefined ? { vz: p.vz } : {}),
+    ...(p.tilt !== undefined ? { tilt: p.tilt } : {}),
+    ...(p.vtilt !== undefined ? { vtilt: p.vtilt } : {}),
+  };
 }
 
 function cloneGameState(gs: CarromGameState): CarromGameState {
@@ -83,6 +92,29 @@ function cloneGameState(gs: CarromGameState): CarromGameState {
     pieces: gs.pieces.map(clonePiece),
     pottedThisShot: [...gs.pottedThisShot],
     pottedCounts: { ...gs.pottedCounts },
+    ...(gs.playerPotted
+      ? {
+          playerPotted: {
+            white: { ...gs.playerPotted.white },
+            black: { ...gs.playerPotted.black },
+          },
+        }
+      : {}),
+    ...(gs.pendingPenalty !== undefined
+      ? {
+          pendingPenalty: gs.pendingPenalty ? { ...gs.pendingPenalty } : null,
+        }
+      : {}),
+    ...(gs.extraTurns
+      ? {
+          extraTurns: { ...gs.extraTurns },
+        }
+      : {}),
+    ...(gs.queenCoverProgress !== undefined
+      ? {
+          queenCoverProgress: gs.queenCoverProgress ? { ...gs.queenCoverProgress } : null,
+        }
+      : {}),
     result: gs.result
       ? {
           ...gs.result,
@@ -127,6 +159,11 @@ function PlayerStrip({
   isThinking = false,
   hasQueen,
   queenPending,
+  queenBonusPoints = 3,
+  queenCoverLabel = 'Cover Q',
+  isTowerMode = false,
+  towerPotted,
+  bonusTurns = 0,
   avatarId,
   avatarUrl,
   offline = false,
@@ -139,6 +176,11 @@ function PlayerStrip({
   isThinking?: boolean;
   hasQueen: boolean;
   queenPending: boolean;
+  queenBonusPoints?: number;
+  queenCoverLabel?: string;
+  isTowerMode?: boolean;
+  towerPotted?: { white: number; black: number };
+  bonusTurns?: number;
   avatarId?: string;
   avatarUrl?: string;
   offline?: boolean;
@@ -146,13 +188,13 @@ function PlayerStrip({
   return (
     <div
       data-testid={`carrom-player-${side}`}
-      className={`w-full max-w-[540px] h-11 sm:h-12 px-3 rounded-xl flex items-center justify-between gap-2 transition-all duration-200 ${
+      className={`w-full max-w-[540px] h-11 sm:h-12 px-2.5 sm:px-3 rounded-xl flex items-center justify-between gap-2 transition-all duration-200 ${
         isActive
           ? 'bg-[#084692] border-2 border-emerald-400 shadow-[0_0_16px_rgba(16,185,129,0.3)]'
           : 'bg-[#052654]/92 border border-white/15'
       }`}
     >
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
         {avatarId || avatarUrl ? (
           <div className="relative w-7 h-7 rounded-lg overflow-hidden bg-slate-100 border border-white/80 shrink-0">
             <PlayerAvatar
@@ -163,14 +205,14 @@ function PlayerStrip({
           </div>
         ) : null}
         <span
-          className={`w-4 h-4 rounded-full border-2 shrink-0 ${
+          className={`w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full border-2 shrink-0 ${
             side === 'white'
               ? 'bg-[#f6ecd2] border-amber-800/70'
               : 'bg-[#2a211b] border-amber-200/60'
           }`}
           aria-hidden="true"
         />
-        <span className="font-display text-sm font-bold text-white truncate">{name}</span>
+        <span className="font-display text-xs sm:text-sm font-bold text-white truncate">{name}</span>
         {offline && (
           <span className="px-1.5 py-0.5 rounded bg-amber-500/25 border border-amber-300/60 text-[10px] font-bold text-amber-200 shrink-0">
             Offline
@@ -178,22 +220,53 @@ function PlayerStrip({
         )}
         {hasQueen && (
           <span
-            title="Queen covered (+3)"
+            title={`Queen covered (+${queenBonusPoints})`}
             className="inline-flex items-center gap-0.5 text-[11px] font-bold text-rose-300 shrink-0"
           >
             <Crown className="w-3.5 h-3.5 fill-rose-400/30" />
-            <span>+3</span>
+            <span>+{queenBonusPoints}</span>
           </span>
         )}
         {queenPending && !hasQueen && (
-          <span className="text-[11px] font-bold text-amber-300 shrink-0">Cover Q</span>
+          <span className="text-[10px] sm:text-[11px] font-bold text-amber-300 shrink-0">{queenCoverLabel}</span>
+        )}
+        {bonusTurns > 0 && (
+          <span
+            data-testid={`carrom-bonus-turns-${side}`}
+            title="Opponent fouled without 10 pts — bonus turn banked"
+            className="px-1.5 py-0.5 rounded bg-emerald-500/25 border border-emerald-300/60 text-[10px] font-bold text-emerald-200 shrink-0 tabular-nums"
+          >
+            +{bonusTurns} turn
+          </span>
         )}
       </div>
 
-      <div className="flex items-center gap-3 shrink-0 tabular-nums text-xs">
-        <span className="text-blue-100/80">
-          {remaining}/{COINS_PER_PLAYER} left
-        </span>
+      <div className="flex items-center gap-2 sm:gap-3 shrink-0 tabular-nums text-xs">
+        {isTowerMode ? (
+          <div
+            data-testid={`carrom-tower-tracker-${side}`}
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-slate-950/45 border border-white/15"
+            aria-label={`${towerPotted?.white ?? 0} white coins, ${towerPotted?.black ?? 0} black coins`}
+          >
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#f6ecd2]">
+              <span
+                className="w-2.5 h-2.5 rounded-full bg-[#f6ecd2] border border-amber-800/80 inline-block shrink-0"
+                aria-hidden="true"
+              />
+              {towerPotted?.white ?? 0}
+            </span>
+            <span className="w-px h-3 bg-white/15" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-200">
+              <span
+                className="w-2.5 h-2.5 rounded-full bg-[#2a211b] border border-amber-200/75 inline-block shrink-0"
+                aria-hidden="true"
+              />
+              {towerPotted?.black ?? 0}
+            </span>
+          </div>
+        ) : (
+          <span className="text-blue-100/80">{`${remaining}/${COINS_PER_PLAYER} left`}</span>
+        )}
         <span className="font-display text-sm font-bold text-amber-300">
           {score} {score === 1 ? 'pt' : 'pts'}
         </span>
@@ -279,6 +352,10 @@ export function CarromGame({
   >(() => false);
 
   const stageRef = useRef<HTMLElement | null>(null);
+  const boardDrawRef = useRef<(() => void) | null>(null);
+  const registerBoardDraw = useCallback((draw: (() => void) | null) => {
+    boardDrawRef.current = draw;
+  }, []);
 
   const cancelPendingAi = useCallback(() => {
     aiRunTokenRef.current += 1;
@@ -428,6 +505,7 @@ export function CarromGame({
     snapshot: onlineSnapshot,
     sendStrikerPreview: onlineSendStrikerPreview,
     sendShoot: onlineSendShoot,
+    sendFoulReturn: onlineSendFoulReturn,
     enterRoom: onlineEnterRoom,
   } = online;
   onlineSendStrikerPreviewRef.current = onlineSendStrikerPreview;
@@ -553,12 +631,17 @@ export function CarromGame({
         return;
       }
       const playerSide = snap.yourSide;
+      const towerPot = snap.gameState.playerPotted?.[playerSide];
+      const onlineCoinsPotted =
+        snap.gameState.config.mode === 'tower' && towerPot
+          ? towerPot.white + towerPot.black
+          : snap.gameState.pottedCounts[playerSide];
       recordCarromGame({
         id: `online:${roomCode}:g${snap.gameNumber}`,
         mode: 'online',
         playerSide,
         winner: snap.gameOver.winner,
-        coinsPotted: snap.gameState.pottedCounts[playerSide],
+        coinsPotted: onlineCoinsPotted,
         queenCovered: snap.gameState.queenOwner === playerSide,
         isSpectator: false,
       });
@@ -574,13 +657,18 @@ export function CarromGame({
           ? 'black'
           : 'white'
         : 'white';
+    const localTowerPot = g.playerPotted?.[playerSide];
+    const coinsPotted =
+      g.config.mode === 'tower' && localTowerPot
+        ? localTowerPot.white + localTowerPot.black
+        : g.pottedCounts[playerSide];
 
     recordCarromGame({
       id: matchIdRef.current,
       mode,
       playerSide,
       winner: g.result.winner,
-      coinsPotted: g.pottedCounts[playerSide],
+      coinsPotted,
       queenCovered: g.queenOwner === playerSide,
     });
   }, [
@@ -659,6 +747,33 @@ export function CarromGame({
   const handleShootRef = useRef(handleShoot);
   handleShootRef.current = handleShoot;
 
+  const handleTowerFoulChoice = useCallback(
+    (choice: TowerFoulChoice) => {
+      carromAudio.unlock();
+      const g = gameRef.current;
+      if (g.turnPhase !== 'penalty' || !g.pendingPenalty) return;
+
+      if (isOnlineSession) {
+        if (
+          !onlineSnapshot ||
+          onlineSnapshot.status !== 'playing' ||
+          onlineSnapshot.yourSide !== g.pendingPenalty.side
+        ) {
+          return;
+        }
+        onlineSendFoulReturn(choice);
+        return;
+      }
+
+      const res = applyTowerFoulChoice(g, g.pendingPenalty.side, choice);
+      if (res.ok) {
+        carromAudio.playWallHit(0.45);
+        syncHudFromState();
+      }
+    },
+    [isOnlineSession, onlineSendFoulReturn, onlineSnapshot, syncHudFromState],
+  );
+
   // Measure available board space so 360x740 mobile shows maximum board + both cards with zero scroll
   useLayoutEffect(() => {
     if (screen !== 'playing') return;
@@ -710,14 +825,17 @@ export function CarromGame({
       }
 
       const g = gameRef.current;
+      let peakCoinHit = 0;
+      let peakWallHit = 0;
       if (g.turnPhase === 'moving') {
         while (accumulator >= FIXED_DT && g.turnPhase === 'moving') {
           const { settled, events } = stepCarromPhysics(g.pieces, FIXED_DT);
-          for (const ev of events) {
+          for (let eIdx = 0; eIdx < events.length; eIdx += 1) {
+            const ev = events[eIdx];
             if (ev.type === 'coin_hit') {
-              carromAudio.playCoinHit(ev.intensity);
+              if (ev.intensity > peakCoinHit) peakCoinHit = ev.intensity;
             } else if (ev.type === 'wall_hit') {
-              carromAudio.playWallHit(ev.intensity);
+              if (ev.intensity > peakWallHit) peakWallHit = ev.intensity;
             } else if (ev.type === 'pocket') {
               g.pottedThisShot.push(ev.kind);
               const target = POCKETS[ev.pocketIndex] ?? POCKETS[0];
@@ -756,7 +874,8 @@ export function CarromGame({
               }
             } else {
               const summary = resolveShotOutcome(g, g.pottedThisShot);
-              if (g.result === null) {
+              const resolvedPhase = g.turnPhase as CarromTurnPhase;
+              if (g.result === null && resolvedPhase === 'aiming') {
                 ensureAimingStriker(g);
               }
               if (summary.foul) {
@@ -768,9 +887,11 @@ export function CarromGame({
                 carromAudio.playWin();
               }
             }
+            if (peakCoinHit > 0) carromAudio.playCoinHit(peakCoinHit);
+            if (peakWallHit > 0) carromAudio.playWallHit(peakWallHit);
             syncHudFromState();
             accumulator = 0;
-            dirty = true;
+            dirty = false;
             break;
           }
 
@@ -800,8 +921,19 @@ export function CarromGame({
         }
       }
 
+      if (peakCoinHit > 0 && g.turnPhase === 'moving') {
+        carromAudio.playCoinHit(peakCoinHit);
+      }
+      if (peakWallHit > 0 && g.turnPhase === 'moving') {
+        carromAudio.playWallHit(peakWallHit);
+      }
+
       if (dirty) {
-        setRenderVersion((v) => v + 1);
+        if (boardDrawRef.current) {
+          boardDrawRef.current();
+        } else {
+          setRenderVersion((v) => v + 1);
+        }
       }
 
       rafId = window.requestAnimationFrame(tick);
@@ -852,7 +984,11 @@ export function CarromGame({
         curStriker.x = curX;
         curStriker.y = by;
         live.strikerX = curX;
-        setRenderVersion((v) => v + 1);
+        if (boardDrawRef.current) {
+          boardDrawRef.current();
+        } else {
+          setRenderVersion((v) => v + 1);
+        }
 
         if (t < 1) {
           aiRafRef.current = window.requestAnimationFrame(stepSlide);
@@ -897,6 +1033,30 @@ export function CarromGame({
       cancelPendingAi();
     };
   }, [cancelPendingAi, currentTurn, isOnlineSession, screen, shotCount, turnPhase]);
+
+  // AI auto-choice when computer player owes a Tower -10pt foul penalty return
+  useEffect(() => {
+    if (isOnlineSession || screen !== 'playing' || turnPhase !== 'penalty') return;
+    const g = gameRef.current;
+    const pending = g.pendingPenalty;
+    if (!pending || g.config.gameMode !== 'computer' || g.config.aiSide !== pending.side) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const live = gameRef.current;
+      if (live.turnPhase !== 'penalty' || !live.pendingPenalty) return;
+      if (live.pendingPenalty.side !== live.config.aiSide) return;
+      const pp = live.playerPotted?.[live.pendingPenalty.side];
+      const choice: TowerFoulChoice =
+        pp && pp.black >= 2 && (pp.black >= 3 || pp.white === 1) ? 'two-black' : 'white';
+      const res = applyTowerFoulChoice(live, live.pendingPenalty.side, choice);
+      if (res.ok) {
+        carromAudio.playWallHit(0.45);
+        syncHudFromState();
+      }
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [isOnlineSession, screen, syncHudFromState, turnPhase]);
 
   // Cancel any pending AI timers on unmount
   useEffect(() => cancelPendingAi, [cancelPendingAi]);
@@ -1018,11 +1178,33 @@ export function CarromGame({
   }
 
   const g = gameRef.current;
+  const isTowerMode = g.config.mode === 'tower';
+  const queenBonusPoints = isTowerMode ? 50 : 3;
+  const towerCoverLabel = (() => {
+    if (!isTowerMode) return 'Cover Q';
+    const prog = g.queenCoverProgress;
+    if (prog?.white && !prog?.black) return 'Cover B';
+    if (prog?.black && !prog?.white) return 'Cover W';
+    return 'Cover W+B';
+  })();
+  const getTowerPotted = (side: PlayerSide): { white: number; black: number } | undefined => {
+    if (!isTowerMode) return undefined;
+    return g.playerPotted?.[side] ?? { white: 0, black: 0 };
+  };
   const scores = computeScoreBreakdown(g);
   const whiteLeft = getRemainingCoins(g, 'white');
   const blackLeft = getRemainingCoins(g, 'black');
   const topSide: PlayerSide = flipped ? 'white' : 'black';
   const bottomSide: PlayerSide = flipped ? 'black' : 'white';
+  const pendingPenalty = turnPhase === 'penalty' ? g.pendingPenalty ?? null : null;
+  const canPickPenaltyChoice = Boolean(
+    pendingPenalty &&
+      (isOnlineSession
+        ? !isOnlineSpectator &&
+          online.snapshot?.status === 'playing' &&
+          online.snapshot.yourSide === pendingPenalty.side
+        : g.config.gameMode !== 'computer' || g.config.aiSide !== pendingPenalty.side),
+  );
   const isAiTurnActive =
     !isOnlineSession &&
     g.config.gameMode === 'computer' &&
@@ -1034,7 +1216,7 @@ export function CarromGame({
       online.snapshot.status !== 'playing' ||
       online.snapshot.yourSide !== currentTurn ||
       turnPhase !== 'aiming'
-    : isAiTurnActive;
+    : isAiTurnActive || turnPhase === 'penalty';
   const hasProgress = g.shotCount > 0 && turnPhase !== 'gameover';
   const topSeat = isOnlineSession ? online.snapshot?.seats[topSide] : null;
   const bottomSeat = isOnlineSession ? online.snapshot?.seats[bottomSide] : null;
@@ -1176,6 +1358,11 @@ export function CarromGame({
         isThinking={aiBusy && currentTurn === topSide && isAiTurnActive}
         hasQueen={g.queenOwner === topSide}
         queenPending={g.queenPendingFor === topSide}
+        queenBonusPoints={queenBonusPoints}
+        queenCoverLabel={towerCoverLabel}
+        isTowerMode={isTowerMode}
+        towerPotted={getTowerPotted(topSide)}
+        bonusTurns={isTowerMode ? g.extraTurns?.[topSide] ?? 0 : 0}
         avatarId={topSeat?.avatarId}
         avatarUrl={topSeat?.avatarUrl}
         offline={Boolean(topSeat && !topSeat.connected)}
@@ -1200,6 +1387,7 @@ export function CarromGame({
           onSlideStriker={handleSlideStriker}
           onAimPreviewChange={handleAimPreviewChange}
           onShoot={handleShoot}
+          onRegisterDraw={registerBoardDraw}
         />
 
         {statusMessage && turnPhase !== 'gameover' && (
@@ -1222,6 +1410,64 @@ export function CarromGame({
               Slide sideways · Drag up or down to aim &amp; shoot
             </div>
           )}
+        {pendingPenalty && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center p-3 bg-slate-950/35 backdrop-blur-[1px]">
+            <div
+              role="dialog"
+              aria-modal="false"
+              data-testid="carrom-tower-penalty-modal"
+              className="ui-modal-card player-card-frame w-full max-w-[320px] rounded-2xl p-4 text-center flex flex-col items-center gap-3"
+            >
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-rose-300">
+                  Striker Foul · –10 pts
+                </span>
+                <div className="font-display text-base font-bold text-white">
+                  {pendingPenalty.side === 'white' ? g.config.whiteName : g.config.blackName}
+                </div>
+                <p className="text-[11px] text-blue-100/80">
+                  {pendingPenalty.queenReturned
+                    ? 'Queen returned · Return 10 pts of coins:'
+                    : 'Choose 10 pts of coins to return to the board:'}
+                </p>
+              </div>
+
+              {canPickPenaltyChoice ? (
+                <div className="grid grid-cols-2 gap-2.5 w-full">
+                  <button
+                    type="button"
+                    data-testid="carrom-foul-return-white"
+                    onClick={() => handleTowerFoulChoice('white')}
+                    className="h-16 rounded-xl bg-[#052654] hover:bg-[#083875] border-2 border-amber-300/70 hover:border-amber-200 px-2 py-2 flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <span className="w-5 h-5 rounded-full bg-[#f6ecd2] border-2 border-amber-800/80 shadow-sm" />
+                    <span className="font-display text-xs font-bold text-white">1 White</span>
+                    <span className="text-[10px] font-semibold text-amber-300 tabular-nums">–10 pts</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="carrom-foul-return-two-black"
+                    onClick={() => handleTowerFoulChoice('two-black')}
+                    className="h-16 rounded-xl bg-[#052654] hover:bg-[#083875] border-2 border-amber-300/70 hover:border-amber-200 px-2 py-2 flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <span className="inline-flex items-center -space-x-1.5">
+                      <span className="w-5 h-5 rounded-full bg-[#2a211b] border-2 border-amber-200/70 shadow-sm" />
+                      <span className="w-5 h-5 rounded-full bg-[#2a211b] border-2 border-amber-200/70 shadow-sm" />
+                    </span>
+                    <span className="font-display text-xs font-bold text-white">2 Black</span>
+                    <span className="text-[10px] font-semibold text-amber-300 tabular-nums">–10 pts</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="w-full rounded-xl bg-[#052654]/90 border border-white/15 px-3 py-2 text-xs text-blue-100/85">
+                  Waiting for{' '}
+                  {pendingPenalty.side === 'white' ? g.config.whiteName : g.config.blackName} to
+                  return 10 pts of coins…
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </main>
 
       {/* Bottom Player Card */}
@@ -1234,6 +1480,11 @@ export function CarromGame({
         isThinking={aiBusy && currentTurn === bottomSide && isAiTurnActive}
         hasQueen={g.queenOwner === bottomSide}
         queenPending={g.queenPendingFor === bottomSide}
+        queenBonusPoints={queenBonusPoints}
+        queenCoverLabel={towerCoverLabel}
+        isTowerMode={isTowerMode}
+        towerPotted={getTowerPotted(bottomSide)}
+        bonusTurns={isTowerMode ? g.extraTurns?.[bottomSide] ?? 0 : 0}
         avatarId={bottomSeat?.avatarId}
         avatarUrl={bottomSeat?.avatarUrl}
         offline={Boolean(bottomSeat && !bottomSeat.connected)}

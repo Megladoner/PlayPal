@@ -3,6 +3,7 @@ import {
   createStrikerPiece,
   findNearestValidStrikerX,
   getBaselineY,
+  hasStackedTower,
   launchStriker,
   stepCarromPhysics,
 } from './carromPhysics';
@@ -173,6 +174,11 @@ function clonePiece(p: CarromPiece): CarromPiece {
     vy: p.vy,
     radius: p.radius,
     mass: p.mass,
+    ...(p.stackIndex !== undefined ? { stackIndex: p.stackIndex } : {}),
+    ...(p.z !== undefined ? { z: p.z } : {}),
+    ...(p.vz !== undefined ? { vz: p.vz } : {}),
+    ...(p.tilt !== undefined ? { tilt: p.tilt } : {}),
+    ...(p.vtilt !== undefined ? { vtilt: p.vtilt } : {}),
   };
 }
 
@@ -189,8 +195,19 @@ function cloneGameStateForRollout(state: CarromGameState): CarromGameState {
       white: state.pottedCounts.white,
       black: state.pottedCounts.black,
     },
+    ...(state.playerPotted
+      ? {
+          playerPotted: {
+            white: { ...state.playerPotted.white },
+            black: { ...state.playerPotted.black },
+          },
+        }
+      : {}),
+    pendingPenalty: state.pendingPenalty ? { ...state.pendingPenalty } : null,
+    ...(state.extraTurns ? { extraTurns: { ...state.extraTurns } } : {}),
     queenOwner: state.queenOwner,
     queenPendingFor: state.queenPendingFor,
+    queenCoverProgress: state.queenCoverProgress ? { ...state.queenCoverProgress } : null,
     statusMessage: null,
     statusTone: 'neutral',
     result: null,
@@ -324,6 +341,7 @@ function generateCandidates(
   side: PlayerSide,
   profile: DifficultyProfile,
 ): CandidateShot[] {
+  const isTower = state.config.mode === 'tower';
   const baselineY = getBaselineY(side);
   const shootSignY = side === 'white' ? -1 : 1;
   const nonStrikerPieces = state.pieces.filter((p) => p.kind !== 'striker');
@@ -333,14 +351,49 @@ function generateCandidates(
   const queenPending = state.queenPendingFor === side;
   const shouldTargetQueen = Boolean(queen) && !queenPending && state.queenOwner === null;
 
-  const targets: Array<{ piece: CarromPiece; bonus: number }> = [];
-  for (const c of ownCoins) {
-    // When covering a pending Queen, own coins get massive priority
-    targets.push({ piece: c, bonus: queenPending ? 60 : 12 });
+  // In Tower mode, while the stack stands intact, aim directly at the center tower to break it!
+  if (isTower && hasStackedTower(nonStrikerPieces)) {
+    const breakXs = [BOARD_CENTER, BOARD_CENTER - 36, BOARD_CENTER + 36, BOARD_CENTER - 72, BOARD_CENTER + 72];
+    const breakCandidates: CandidateShot[] = [];
+    for (const bx of breakXs) {
+      if (!canPlaceStriker(nonStrikerPieces, bx, baselineY)) continue;
+      const angleRad = Math.atan2(BOARD_CENTER - baselineY, BOARD_CENTER - bx);
+      breakCandidates.push({
+        strikerX: bx,
+        angleRad,
+        power: bx === BOARD_CENTER ? 0.96 : 0.88,
+        priority: bx === BOARD_CENTER ? 200 : 175,
+        label: 'Tower break',
+      });
+    }
+    if (breakCandidates.length > 0) {
+      return breakCandidates;
+    }
   }
-  if (shouldTargetQueen && queen) {
-    // Prioritize Queen when eligible (slightly higher in Classic Points)
-    targets.push({ piece: queen, bonus: state.config.mode === 'classic' ? 32 : 8 });
+
+  const targets: Array<{ piece: CarromPiece; bonus: number }> = [];
+  if (isTower) {
+    const needWhite = queenPending && !(state.queenCoverProgress?.white ?? false);
+    const needBlack = queenPending && !(state.queenCoverProgress?.black ?? false);
+    for (const c of nonStrikerPieces) {
+      if (c.kind === 'white') {
+        targets.push({ piece: c, bonus: needWhite ? 85 : 24 });
+      } else if (c.kind === 'black') {
+        targets.push({ piece: c, bonus: needBlack ? 85 : 14 });
+      }
+    }
+    if (shouldTargetQueen && queen) {
+      targets.push({ piece: queen, bonus: 60 });
+    }
+  } else {
+    for (const c of ownCoins) {
+      // When covering a pending Queen, own coins get massive priority
+      targets.push({ piece: c, bonus: queenPending ? 60 : 12 });
+    }
+    if (shouldTargetQueen && queen) {
+      // Prioritize Queen when eligible in Classic Points
+      targets.push({ piece: queen, bonus: 32 });
+    }
   }
 
   // Fallback if somehow only Queen/empty remain
@@ -631,31 +684,54 @@ function evaluateCandidateByRollout(
 
   let score = 0;
 
-  // 1. Own coin(s) pocketed
-  score += summary.ownPottedCount * CARROM_AI_WEIGHTS.ownCoinPocketed;
-
-  // 2. Queen pocketed & covered (extra high priority if Queen cover is pending!)
-  if (summary.queenCoveredBy === side) {
-    score += wasQueenPending
-      ? CARROM_AI_WEIGHTS.queenPendingCoverBonus
-      : CARROM_AI_WEIGHTS.queenPocketedAndCovered;
-  } else if (summary.queenPotted && !summary.foul) {
-    score += CARROM_AI_WEIGHTS.queenPocketedUncovered;
-  }
-  if (summary.queenReturned) {
-    score += CARROM_AI_WEIGHTS.queenReturnedPenalty;
-  }
-
-  // 3. Striker foul risk
-  if (summary.foul) {
-    score += CARROM_AI_WEIGHTS.strikerFoulPenalty;
-    if (summary.penaltyReturned === side) {
-      score += CARROM_AI_WEIGHTS.strikerFoulCoinLostExtra;
+  if (state.config.mode === 'tower') {
+    const whitePotted = potted.filter((k) => k === 'white').length;
+    const blackPotted = potted.filter((k) => k === 'black').length;
+    score += whitePotted * 140 + blackPotted * 85;
+    if (summary.queenCoveredBy === side) {
+      score += wasQueenPending ? 560 : 480;
+    } else if (summary.queenPotted && !summary.foul) {
+      score += 210;
+    } else if (wasQueenPending && summary.keepsTurn && !summary.foul) {
+      // Reward making progress on the 2-cover Queen rule
+      score += 260;
     }
-  }
+    if (summary.queenReturned) {
+      score += -280;
+    }
+    if (summary.foul) {
+      score += CARROM_AI_WEIGHTS.strikerFoulPenalty;
+      if (summary.penaltyReturned === side) {
+        score += CARROM_AI_WEIGHTS.strikerFoulCoinLostExtra;
+      }
+    }
+  } else {
+    // 1. Own coin(s) pocketed
+    score += summary.ownPottedCount * CARROM_AI_WEIGHTS.ownCoinPocketed;
 
-  // 4. Opponent coin pocketed
-  score += summary.opponentPottedCount * CARROM_AI_WEIGHTS.opponentCoinPenalty;
+    // 2. Queen pocketed & covered (extra high priority if Queen cover is pending!)
+    if (summary.queenCoveredBy === side) {
+      score += wasQueenPending
+        ? CARROM_AI_WEIGHTS.queenPendingCoverBonus
+        : CARROM_AI_WEIGHTS.queenPocketedAndCovered;
+    } else if (summary.queenPotted && !summary.foul) {
+      score += CARROM_AI_WEIGHTS.queenPocketedUncovered;
+    }
+    if (summary.queenReturned) {
+      score += CARROM_AI_WEIGHTS.queenReturnedPenalty;
+    }
+
+    // 3. Striker foul risk
+    if (summary.foul) {
+      score += CARROM_AI_WEIGHTS.strikerFoulPenalty;
+      if (summary.penaltyReturned === side) {
+        score += CARROM_AI_WEIGHTS.strikerFoulCoinLostExtra;
+      }
+    }
+
+    // 4. Opponent coin pocketed
+    score += summary.opponentPottedCount * CARROM_AI_WEIGHTS.opponentCoinPenalty;
+  }
 
   // 5. Match win / loss terminal value
   if (sim.result) {

@@ -6,7 +6,12 @@ import {
   launchStriker,
   stepCarromPhysics,
 } from './carromPhysics';
-import { createNewCarromGame, getOppositeSide, resolveShotOutcome } from './carromRules';
+import {
+  applyTowerFoulChoice,
+  createNewCarromGame,
+  getOppositeSide,
+  resolveShotOutcome,
+} from './carromRules';
 import {
   BASELINE_MAX_X,
   BASELINE_MIN_X,
@@ -18,6 +23,7 @@ import {
   type CarromPiece,
   type PieceKind,
   type PlayerSide,
+  type TowerFoulChoice,
 } from './carromTypes';
 import {
   CARROM_AVATAR_URL_MAX_LENGTH,
@@ -123,7 +129,7 @@ export function sanitizeCarromToken(raw: unknown): string {
 }
 
 function sanitizeMatchMode(raw: unknown): CarromMatchMode {
-  return raw === 'first-to-clear' ? 'first-to-clear' : 'classic';
+  return raw === 'tower' ? 'tower' : 'classic';
 }
 
 function sanitizeAvatarId(raw: unknown): string | undefined {
@@ -159,6 +165,11 @@ function clonePiece(p: CarromPiece): CarromPiece {
     vy: p.vy,
     radius: p.radius,
     mass: p.mass,
+    ...(p.stackIndex !== undefined ? { stackIndex: p.stackIndex } : {}),
+    ...(p.z !== undefined ? { z: p.z } : {}),
+    ...(p.vz !== undefined ? { vz: p.vz } : {}),
+    ...(p.tilt !== undefined ? { tilt: p.tilt } : {}),
+    ...(p.vtilt !== undefined ? { vtilt: p.vtilt } : {}),
   };
 }
 
@@ -169,6 +180,25 @@ function cloneGameState(gs: CarromGameState): CarromGameState {
     pieces: gs.pieces.map(clonePiece),
     pottedThisShot: [...gs.pottedThisShot],
     pottedCounts: { ...gs.pottedCounts },
+    ...(gs.playerPotted
+      ? {
+          playerPotted: {
+            white: { ...gs.playerPotted.white },
+            black: { ...gs.playerPotted.black },
+          },
+        }
+      : {}),
+    ...(gs.pendingPenalty !== undefined
+      ? {
+          pendingPenalty: gs.pendingPenalty ? { ...gs.pendingPenalty } : null,
+        }
+      : {}),
+    ...(gs.extraTurns ? { extraTurns: { ...gs.extraTurns } } : {}),
+    ...(gs.queenCoverProgress !== undefined
+      ? {
+          queenCoverProgress: gs.queenCoverProgress ? { ...gs.queenCoverProgress } : null,
+        }
+      : {}),
     result: gs.result
       ? {
           ...gs.result,
@@ -890,13 +920,50 @@ export class CarromRoomEngine {
       this.state.finishedAt = now;
       this.state.gameOver = {
         winner: g.result.winner,
-        reason: this.state.matchMode === 'first-to-clear' ? 'cleared' : 'points',
+        reason: 'points',
         subtitle: g.result.reason,
       };
       this.state.rematchAccepted = [];
     }
 
     return { ok: true, broadcastState: true, shotEvent };
+  }
+
+  public handleTowerFoulChoice(
+    actorRole: CarromOnlineRole,
+    payload: { choice?: unknown },
+  ): CarromEngineActionResult {
+    if (actorRole === 'spectator') {
+      return {
+        ok: false,
+        error: { code: 'spectator_not_allowed', message: 'Spectators cannot resolve penalties.' },
+      };
+    }
+    if (!this.state || this.state.status !== 'playing') {
+      return { ok: false, error: { code: 'not_playing', message: 'Match is not active.' } };
+    }
+    const rawChoice = payload.choice;
+    if (rawChoice !== 'white' && rawChoice !== 'two-black') {
+      return { ok: false, error: { code: 'invalid_choice', message: 'Choose 1 White or 2 Black coins.' } };
+    }
+    const g = this.state.gameState;
+    const outcome = applyTowerFoulChoice(g, actorRole, rawChoice as TowerFoulChoice);
+    if (!outcome.ok) {
+      return { ok: false, error: { code: 'penalty_error', message: outcome.error ?? 'Invalid penalty choice.' } };
+    }
+    const now = this.nowFn();
+    this.state.updatedAt = now;
+    if (g.result) {
+      this.state.status = 'finished';
+      this.state.finishedAt = now;
+      this.state.gameOver = {
+        winner: g.result.winner,
+        reason: 'points',
+        subtitle: g.result.reason,
+      };
+      this.state.rematchAccepted = [];
+    }
+    return { ok: true, broadcastState: true };
   }
 
   public handleResign(actorRole: CarromOnlineRole): CarromEngineActionResult {

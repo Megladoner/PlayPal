@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Link2,
   Play,
+  PlayCircle,
   RotateCcw,
   Shuffle,
   Users,
@@ -22,7 +23,13 @@ import {
   sanitizePoolRoomCode,
   type PoolMatchMode,
 } from './onlineProtocol';
-import { loadPoolStats, resetPoolStats, type PoolStatsStore } from './poolStats';
+import { PoolReplayModal } from './PoolReplayModal';
+import {
+  loadPoolStats,
+  resetPoolStats,
+  type PoolReplayData,
+  type PoolStatsStore,
+} from './poolStats';
 import {
   POOL_AI_LEVELS,
   type PoolAiDifficulty,
@@ -84,8 +91,10 @@ export function PoolHub({
   const [rulesOpen, setRulesOpen] = useState(false);
 
   const [statsOpen, setStatsOpen] = useState(false);
+  const [statsTab, setStatsTab] = useState<'ai' | 'online' | 'local'>('ai');
   const [stats, setStats] = useState<PoolStatsStore>(() => loadPoolStats());
   const [confirmReset, setConfirmReset] = useState(false);
+  const [activeReplay, setActiveReplay] = useState<PoolReplayData | null>(null);
 
   const selectedLevel =
     POOL_AI_LEVELS.find((l) => l.id === aiDifficulty) ?? POOL_AI_LEVELS[1];
@@ -157,6 +166,10 @@ export function PoolHub({
 
   const winRate =
     stats.played > 0 ? Math.round((stats.wins / stats.played) * 100) : 0;
+  const onlineWinRate =
+    stats.online.played > 0
+      ? Math.round((stats.online.wins / stats.online.played) * 100)
+      : 0;
 
   return (
     <div className="relative min-h-screen w-full ludo-arena-bg flex flex-col items-center px-4 py-3 sm:py-5 sm:px-6 lg:px-10 overflow-x-hidden">
@@ -641,7 +654,7 @@ export function PoolHub({
       {/* Lifetime Stats Modal / Drawer */}
       {statsOpen && (
         <div
-          className="ui-modal-backdrop fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="ui-modal-backdrop fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4"
           onClick={() => {
             setStatsOpen(false);
             setConfirmReset(false);
@@ -652,7 +665,7 @@ export function PoolHub({
             aria-modal="true"
             aria-label="8 Ball Pool Stats"
             data-testid="pool-stats-modal"
-            className="ui-modal-card player-card-frame w-full max-w-[400px] rounded-2xl p-5 flex flex-col gap-3.5 max-h-[88dvh] overflow-y-auto"
+            className="ui-modal-card player-card-frame w-full max-w-[420px] rounded-2xl p-4 sm:p-5 flex flex-col gap-3 max-h-[88dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">
@@ -667,80 +680,212 @@ export function PoolHub({
                   setStatsOpen(false);
                   setConfirmReset(false);
                 }}
-                className="w-8 h-8 rounded-lg bg-[#052654] hover:bg-[#083875] text-blue-100 inline-flex items-center justify-center cursor-pointer"
+                className="min-w-[36px] min-h-[36px] w-9 h-9 rounded-lg bg-[#052654] hover:bg-[#083875] text-blue-100 inline-flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Overall Vs AI Summary Grid */}
-            <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
-              <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
-                <div className="text-lg font-display font-bold text-white">
-                  {stats.wins}–{stats.losses}
-                </div>
-                <div className="text-[10px] font-medium text-blue-100/70">Vs AI ({winRate}%)</div>
-              </div>
-              <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
-                <div className="text-lg font-display font-bold text-amber-300">
-                  {stats.currentStreak}
-                </div>
-                <div className="text-[10px] font-medium text-blue-100/70">
-                  Streak (Best {stats.bestStreak})
-                </div>
-              </div>
-              <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
-                <div className="text-lg font-display font-bold text-emerald-300">
-                  {stats.ballsPocketed}
-                </div>
-                <div className="text-[10px] font-medium text-blue-100/70">Balls Potted</div>
-              </div>
-            </div>
+            {/* Stats Tab Switcher: Vs AI | Online | Local */}
+            <SlidingPillGroup
+              activeKey={statsTab}
+              pillClassName="bg-amber-400 shadow-sm"
+              className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#052654]"
+              role="tablist"
+              ariaLabel="Pool stats mode"
+            >
+              {([
+                { key: 'ai', label: 'Vs AI' },
+                { key: 'online', label: 'Online' },
+                { key: 'local', label: 'Local' },
+              ] as const).map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  data-testid={`pool-stats-tab-${tab.key}`}
+                  aria-selected={statsTab === tab.key}
+                  onClick={() => setStatsTab(tab.key)}
+                  className={`relative z-10 h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    statsTab === tab.key
+                      ? 'text-slate-950'
+                      : 'text-blue-100 hover:bg-white/10'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </SlidingPillGroup>
 
-            {/* Secondary Counters */}
-            <div className="grid grid-cols-3 gap-2 text-center tabular-nums text-xs">
-              <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
-                <div className="font-bold text-white">{stats.played}</div>
-                <div className="text-[10px] text-blue-100/65">AI Matches</div>
-              </div>
-              <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
-                <div className="font-bold text-amber-200">{stats.cleanEightBallWins}</div>
-                <div className="text-[10px] text-blue-100/65">8-Ball Wins</div>
-              </div>
-              <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
-                <div className="font-bold text-rose-200">{stats.foulsCommitted}</div>
-                <div className="text-[10px] text-blue-100/65">Fouls</div>
-              </div>
-            </div>
-
-            {/* Per-Difficulty Vs AI Breakdown */}
-            <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
-              <div className="text-[11px] font-semibold text-blue-100/80 mb-2">
-                Vs AI by Difficulty
-              </div>
-              <div className="grid grid-cols-2 gap-1.5 text-xs tabular-nums">
-                {POOL_AI_LEVELS.map((level) => {
-                  const rec = stats.vsAi[level.id];
-                  return (
-                    <div
-                      key={level.id}
-                      className="rounded-lg bg-[#041d42] border border-white/10 px-2.5 py-1.5 flex items-center justify-between"
-                    >
-                      <span className="font-semibold text-blue-100">{level.label}</span>
-                      <span className="font-bold text-amber-300">
-                        {rec.wins}W–{rec.losses}L
-                      </span>
+            {statsTab === 'ai' && (
+              <div className="flex flex-col gap-3">
+                {/* Overall Vs AI Summary Grid */}
+                <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-white">
+                      {stats.wins}–{stats.losses}
                     </div>
-                  );
-                })}
-              </div>
-              {stats.localPlayed > 0 && (
-                <div className="mt-2 pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-blue-100/75 tabular-nums">
-                  <span>Local matches played</span>
-                  <span className="font-semibold text-white">{stats.localPlayed}</span>
+                    <div className="text-[10px] font-medium text-blue-100/70">
+                      Vs AI ({winRate}%)
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-amber-300">
+                      {stats.currentStreak}
+                    </div>
+                    <div className="text-[10px] font-medium text-blue-100/70">
+                      Streak (Best {stats.bestStreak})
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-emerald-300">
+                      {stats.ballsPocketed}
+                    </div>
+                    <div className="text-[10px] font-medium text-blue-100/70">Balls Potted</div>
+                  </div>
                 </div>
-              )}
-            </div>
+
+                {/* Secondary Counters */}
+                <div className="grid grid-cols-3 gap-2 text-center tabular-nums text-xs">
+                  <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                    <div className="font-bold text-white">{stats.played}</div>
+                    <div className="text-[10px] text-blue-100/65">AI Matches</div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                    <div className="font-bold text-amber-200">{stats.cleanEightBallWins}</div>
+                    <div className="text-[10px] text-blue-100/65">8-Ball Wins</div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                    <div className="font-bold text-rose-200">{stats.foulsCommitted}</div>
+                    <div className="text-[10px] text-blue-100/65">Fouls</div>
+                  </div>
+                </div>
+
+                {/* Per-Difficulty Vs AI Breakdown */}
+                <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
+                  <div className="text-[11px] font-semibold text-blue-100/80 mb-2">
+                    Vs AI by Difficulty
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 text-xs tabular-nums">
+                    {POOL_AI_LEVELS.map((level) => {
+                      const rec = stats.vsAi[level.id];
+                      return (
+                        <div
+                          key={level.id}
+                          className="rounded-lg bg-[#041d42] border border-white/10 px-2.5 py-1.5 flex items-center justify-between"
+                        >
+                          <span className="font-semibold text-blue-100">{level.label}</span>
+                          <span className="font-bold text-amber-300">
+                            {rec.wins}W–{rec.losses}L
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {statsTab === 'online' && (
+              <div className="flex flex-col gap-3" data-testid="pool-stats-online-panel">
+                {/* Online Summary Grid */}
+                <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-white">
+                      {stats.online.wins}–{stats.online.losses}
+                    </div>
+                    <div className="text-[10px] font-medium text-blue-100/70">
+                      W–L ({onlineWinRate}%)
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-amber-300">
+                      {stats.online.currentStreak}
+                    </div>
+                    <div className="text-[10px] font-medium text-blue-100/70">
+                      Streak (Best {stats.online.bestStreak})
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-emerald-300">
+                      {stats.online.ballsPocketed}
+                    </div>
+                    <div className="text-[10px] font-medium text-blue-100/70">Balls Potted</div>
+                  </div>
+                </div>
+
+                {/* Secondary Counters */}
+                <div className="grid grid-cols-3 gap-2 text-center tabular-nums text-xs">
+                  <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                    <div className="font-bold text-white">{stats.online.played}</div>
+                    <div className="text-[10px] text-blue-100/65">Played</div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                    <div className="font-bold text-amber-200">
+                      {stats.online.cleanEightBallWins}
+                    </div>
+                    <div className="text-[10px] text-blue-100/65">8-Ball Wins</div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                    <div className="font-bold text-rose-200">{stats.online.foulsCommitted}</div>
+                    <div className="text-[10px] text-blue-100/65">Fouls</div>
+                  </div>
+                </div>
+
+                {/* Per-Format Breakdown */}
+                <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
+                  <div className="text-[11px] font-semibold text-blue-100/80 mb-2">
+                    By Format
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 text-xs tabular-nums">
+                    {ONLINE_MODE_OPTIONS.map((fmt) => {
+                      const rec = stats.online.byFormat[fmt];
+                      return (
+                        <div
+                          key={fmt}
+                          className="rounded-lg bg-[#041d42] border border-white/10 px-2 py-2 flex flex-col items-center gap-0.5"
+                        >
+                          <span className="font-semibold text-blue-100">
+                            {POOL_MODE_LABELS[fmt]}
+                          </span>
+                          <span className="font-bold text-amber-300 text-[11px]">
+                            {rec.wins}W–{rec.losses}L
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {statsTab === 'local' && (
+              <div className="flex flex-col gap-3" data-testid="pool-stats-local-panel">
+                <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-white">
+                      {stats.localPlayed}
+                    </div>
+                    <div className="text-[10px] font-medium text-blue-100/70">Played</div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-amber-300">
+                      {stats.localP1Wins}
+                    </div>
+                    <div className="text-[10px] font-medium text-blue-100/70">P1 Wins</div>
+                  </div>
+                  <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                    <div className="text-lg font-display font-bold text-sky-300">
+                      {stats.localP2Wins}
+                    </div>
+                    <div className="text-[10px] font-medium text-blue-100/70">P2 Wins</div>
+                  </div>
+                </div>
+                <p className="text-[11px] text-blue-100/70 text-center">
+                  Local pass-and-play matches are tracked separately from Vs AI and Online streaks.
+                </p>
+              </div>
+            )}
 
             {/* Recent Matches */}
             {stats.recentMatches.length > 0 && (
@@ -748,29 +893,64 @@ export function PoolHub({
                 <div className="text-[11px] font-semibold text-blue-100/80 mb-1.5">
                   Recent Matches
                 </div>
-                <div className="divide-y divide-white/10 text-xs">
-                  {stats.recentMatches.slice(0, 5).map((m) => (
-                    <div
-                      key={m.id}
-                      className="py-1.5 flex items-center justify-between gap-2 tabular-nums"
-                    >
-                      <div className="min-w-0 truncate">
-                        <span className="font-semibold text-white">{m.opponentLabel}</span>
-                        <span className="text-[10px] text-blue-200/60 ml-1.5">
-                          {m.mode === 'ai' ? 'Vs AI' : 'Local'} · {m.shotCount} shots
-                        </span>
-                      </div>
-                      <span
-                        className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 ${
-                          m.result === 'win'
-                            ? 'bg-emerald-500/20 text-emerald-300'
-                            : 'bg-rose-500/20 text-rose-300'
-                        }`}
+                <div className="divide-y divide-white/10 text-xs max-h-[240px] overflow-y-auto pr-0.5">
+                  {stats.recentMatches.map((m) => {
+                    const badgeLabel =
+                      m.mode === 'online'
+                        ? `Online · ${m.matchMode ?? '1v1'}`
+                        : m.mode === 'ai'
+                          ? 'Vs AI'
+                          : 'Local';
+                    const badgeTone =
+                      m.mode === 'online'
+                        ? 'bg-sky-500/20 text-sky-200'
+                        : m.mode === 'ai'
+                          ? 'bg-amber-500/20 text-amber-200'
+                          : 'bg-blue-400/15 text-blue-100';
+
+                    return (
+                      <div
+                        key={m.id}
+                        className="py-1.5 flex items-center justify-between gap-2 tabular-nums"
                       >
-                        {m.mode === 'local' ? (m.result === 'win' ? 'P1' : 'P2') : m.result}
-                      </span>
-                    </div>
-                  ))}
+                        <div className="min-w-0 flex flex-col gap-0.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-semibold text-white truncate">
+                              {m.opponentLabel}
+                            </span>
+                            <span
+                              className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 ${
+                                m.result === 'win'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-rose-500/20 text-rose-300'
+                              }`}
+                            >
+                              {m.mode === 'local' ? (m.result === 'win' ? 'P1' : 'P2') : m.result}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 text-[10px] text-blue-200/65">
+                            <span className={`px-1.5 py-0.5 rounded font-semibold ${badgeTone}`}>
+                              {badgeLabel}
+                            </span>
+                            <span>{m.shotCount} shots</span>
+                          </div>
+                        </div>
+
+                        {m.replay && (
+                          <button
+                            type="button"
+                            data-testid={`pool-replay-btn-${m.id}`}
+                            aria-label={`Watch replay vs ${m.opponentLabel}`}
+                            onClick={() => setActiveReplay(m.replay!)}
+                            className="min-h-[44px] px-2.5 rounded-lg bg-[#041d42] hover:bg-[#0b4ca0] border border-amber-300/45 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                          >
+                            <PlayCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>Replay</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -803,7 +983,12 @@ export function PoolHub({
               <button
                 type="button"
                 data-testid="pool-stats-reset-btn"
-                disabled={stats.played === 0 && stats.localPlayed === 0 && stats.ballsPocketed === 0}
+                disabled={
+                  stats.played === 0 &&
+                  stats.online.played === 0 &&
+                  stats.localPlayed === 0 &&
+                  stats.ballsPocketed === 0
+                }
                 onClick={() => setConfirmReset(true)}
                 className="w-full h-10 rounded-xl bg-[#052654] hover:bg-[#083875] disabled:opacity-40 disabled:cursor-not-allowed border border-white/20 text-xs font-semibold text-blue-100 inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
@@ -813,6 +998,15 @@ export function PoolHub({
             )}
           </div>
         </div>
+      )}
+
+      {/* Shot-by-Shot Match Replay Modal */}
+      {activeReplay && (
+        <PoolReplayModal
+          replay={activeReplay}
+          themeId={themeId}
+          onClose={() => setActiveReplay(null)}
+        />
       )}
     </div>
   );

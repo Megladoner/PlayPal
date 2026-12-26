@@ -45,7 +45,13 @@ import {
   getGroupBallIds,
   isPlayerOnEightBall,
 } from './poolRules';
-import { recordPoolMatch } from './poolStats';
+import {
+  MAX_REPLAY_SHOTS,
+  recordPoolMatch,
+  type PoolReplayData,
+  type PoolReplayReason,
+  type PoolReplayShot,
+} from './poolStats';
 import { loadPoolTheme, POOL_THEMES, savePoolTheme } from './poolThemes';
 import {
   CUE_BALL_ID,
@@ -353,8 +359,17 @@ export function PoolGame({
   const recordedMatchIdRef = useRef<string>('');
   const humanBallsPocketedRef = useRef<number>(0);
   const humanFoulsRef = useRef<number>(0);
+  const replayShotsRef = useRef<PoolReplayShot[]>([]);
+  const pendingShotMetaRef = useRef<{
+    shooterSide: PoolPlayerId;
+    shooterName: string;
+    angle: number;
+    power: number;
+    cuePlacement?: { x: number; y: number };
+    preGameState?: PoolGameState;
+  } | null>(null);
 
-  // Online sync refs
+  // Online sync & stats/replay refs
   const isOnlineRef = useRef<boolean>(false);
   const pendingOnlineSnapshotRef = useRef<PoolOnlineRoomSnapshot | null>(null);
   const lastProcessedShotSeqRef = useRef<number>(0);
@@ -362,6 +377,11 @@ export function PoolGame({
   const onlineShotInFlightRef = useRef<boolean>(false);
   const onlineAutoEnteredRef = useRef<boolean>(false);
   const onlineSnapshotRef = useRef<PoolOnlineRoomSnapshot | null>(null);
+  const onlineTeamBallsRef = useRef<number>(0);
+  const onlineTeamFoulsRef = useRef<number>(0);
+  const onlineReplayShotsRef = useRef<PoolReplayShot[]>([]);
+  const onlineReplayCompleteRef = useRef<boolean>(false);
+  const onlineRecordedMatchIdRef = useRef<string>('');
 
   // AI animation & timer refs
   const aiTimersRef = useRef<number[]>([]);
@@ -491,6 +511,8 @@ export function PoolGame({
       recordedMatchIdRef.current = '';
       humanBallsPocketedRef.current = 0;
       humanFoulsRef.current = 0;
+      replayShotsRef.current = [];
+      pendingShotMetaRef.current = null;
 
       setGameMode(config.mode);
       if (config.mode === 'ai') {
@@ -559,6 +581,61 @@ export function PoolGame({
     [clearResultTimer],
   );
 
+  const recordFinishedOnlineMatch = useCallback(
+    (snap: PoolOnlineRoomSnapshot, nextState: PoolGameState) => {
+      // Spectators must NEVER record online stats or replays
+      if (snap.yourRole !== 'player' || snap.yourTeam === null) return;
+      if (snap.status !== 'finished') return;
+
+      const matchId = `online-${snap.roomCode}-${snap.gameNumber}`;
+      if (onlineRecordedMatchIdRef.current === matchId) return;
+      onlineRecordedMatchIdRef.current = matchId;
+
+      const mySide: PoolPlayerId = snap.yourTeam === 0 ? 'p1' : 'p2';
+      const oppSide: PoolPlayerId = snap.yourTeam === 0 ? 'p2' : 'p1';
+      const winnerSide: PoolPlayerId = snap.gameOver
+        ? snap.gameOver.winnerTeam === 0
+          ? 'p1'
+          : 'p2'
+        : (nextState.result?.winner ?? 'p1');
+      const reason: PoolReplayReason =
+        snap.gameOver?.reason ?? nextState.result?.reason ?? 'legal_8ball';
+      const humanWon = winnerSide === mySide;
+      const oppLabel = nextState.players[oppSide].name;
+
+      const canAttachReplay =
+        onlineReplayCompleteRef.current &&
+        onlineReplayShotsRef.current.length > 0 &&
+        onlineReplayShotsRef.current.length === nextState.shotCount;
+
+      const replay: PoolReplayData | undefined = canAttachReplay
+        ? {
+            p1Name: nextState.players.p1.name,
+            p2Name: nextState.players.p2.name,
+            mode: 'online',
+            matchMode: snap.matchMode,
+            winnerSide,
+            reason,
+            shots: [...onlineReplayShotsRef.current],
+          }
+        : undefined;
+
+      recordPoolMatch({
+        id: matchId,
+        mode: 'online',
+        matchMode: snap.matchMode,
+        result: humanWon ? 'win' : 'loss',
+        opponentLabel: oppLabel,
+        shotCount: nextState.shotCount,
+        ballsPocketed: onlineTeamBallsRef.current,
+        foulsCommitted: onlineTeamFoulsRef.current,
+        cleanEightBallWin: humanWon && reason === 'legal_8ball',
+        replay,
+      });
+    },
+    [],
+  );
+
   // Fixed-timestep 60 Hz physics loop
   const runPhysicsLoop = useCallback(() => {
     const step = (nowMs: number) => {
@@ -617,8 +694,63 @@ export function PoolGame({
         if (isOnlineRef.current) {
           // Online mode: apply server-authoritative post-shot state
           const authoritative = pendingOnlineSnapshotRef.current;
+          const pendingMeta = pendingShotMetaRef.current;
+          const shotTeam = preShotShooterRef.current === 'p1' ? 0 : 1;
           pendingOnlineSnapshotRef.current = null;
+          pendingShotMetaRef.current = null;
           onlineShotInFlightRef.current = false;
+
+          let shotNote: string | undefined;
+          let shotFoul = false;
+          let pocketedCount = telemetry.pocketedBallIds.filter((id) => id !== CUE_BALL_ID).length;
+
+          if (pendingMeta?.preGameState) {
+            try {
+              const evalRes = evaluatePoolShot(
+                pendingMeta.preGameState,
+                preShotBallsRef.current,
+                g.balls,
+                telemetry,
+              );
+              shotNote = evalRes.summary.message;
+              shotFoul = evalRes.summary.foul;
+              pocketedCount = evalRes.summary.pocketedObjectIds.filter(
+                (id) => id !== CUE_BALL_ID,
+              ).length;
+            } catch {
+              shotNote = authoritative?.gameState.statusMessage ?? undefined;
+              shotFoul = authoritative?.gameState.statusTone === 'foul';
+            }
+          } else if (authoritative) {
+            shotNote = authoritative.gameState.statusMessage ?? undefined;
+            shotFoul = authoritative.gameState.statusTone === 'foul';
+          }
+
+          if (pendingMeta && onlineReplayCompleteRef.current && onlineReplayShotsRef.current.length < MAX_REPLAY_SHOTS) {
+            const shotRecord: PoolReplayShot = {
+              shooterSide: pendingMeta.shooterSide,
+              shooterName: pendingMeta.shooterName,
+              angle: pendingMeta.angle,
+              power: pendingMeta.power,
+            };
+            if (pendingMeta.cuePlacement) shotRecord.cuePlacement = pendingMeta.cuePlacement;
+            if (shotNote) shotRecord.note = shotNote.slice(0, 80);
+            if (shotFoul) shotRecord.foul = true;
+            onlineReplayShotsRef.current.push(shotRecord);
+          }
+
+          if (
+            authoritative &&
+            authoritative.yourRole === 'player' &&
+            authoritative.yourTeam !== null &&
+            authoritative.yourTeam === shotTeam
+          ) {
+            onlineTeamBallsRef.current += pocketedCount;
+            if (shotFoul) {
+              onlineTeamFoulsRef.current += 1;
+            }
+          }
+
           telemetryRef.current = null;
           preShotBallsRef.current = null;
 
@@ -630,6 +762,7 @@ export function PoolGame({
             gameRef.current = nextState;
             if (nextState.turnPhase === 'gameover') {
               poolAudio.playWin();
+              recordFinishedOnlineMatch(authoritative, nextState);
               scheduleFinishTransition(1100);
             } else {
               if (nextState.statusTone === 'foul') {
@@ -640,12 +773,27 @@ export function PoolGame({
           }
         } else {
           const shooter = preShotShooterRef.current;
+          const pendingMeta = pendingShotMetaRef.current;
+          pendingShotMetaRef.current = null;
           const { nextState, summary } = evaluatePoolShot(
             g,
             preShotBallsRef.current,
             g.balls,
             telemetry,
           );
+
+          if (pendingMeta && replayShotsRef.current.length < MAX_REPLAY_SHOTS) {
+            const shotRecord: PoolReplayShot = {
+              shooterSide: pendingMeta.shooterSide,
+              shooterName: pendingMeta.shooterName,
+              angle: pendingMeta.angle,
+              power: pendingMeta.power,
+            };
+            if (pendingMeta.cuePlacement) shotRecord.cuePlacement = pendingMeta.cuePlacement;
+            if (summary.message) shotRecord.note = summary.message.slice(0, 80);
+            if (summary.foul) shotRecord.foul = true;
+            replayShotsRef.current.push(shotRecord);
+          }
 
           // Track stats for human (or P1 in local)
           const trackedPlayer: PoolPlayerId =
@@ -678,6 +826,18 @@ export function PoolGame({
                   ? nextState.players[nextState.config.aiSide ?? 'p2'].name
                   : nextState.players.p2.name;
 
+              const replay: PoolReplayData | undefined =
+                replayShotsRef.current.length > 0
+                  ? {
+                      p1Name: nextState.players.p1.name,
+                      p2Name: nextState.players.p2.name,
+                      mode: nextState.config.mode,
+                      winnerSide: nextState.result.winner,
+                      reason: nextState.result.reason,
+                      shots: [...replayShotsRef.current],
+                    }
+                  : undefined;
+
               recordPoolMatch({
                 id: matchId,
                 mode: nextState.config.mode,
@@ -688,6 +848,7 @@ export function PoolGame({
                 ballsPocketed: humanBallsPocketedRef.current,
                 foulsCommitted: humanFoulsRef.current,
                 cleanEightBallWin: humanWon && nextState.result.reason === 'legal_8ball',
+                replay,
               });
             }
 
@@ -730,7 +891,7 @@ export function PoolGame({
       accumulatorRef.current = 0;
       rafRef.current = requestAnimationFrame(step);
     }
-  }, [aimAtRack, scheduleFinishTransition, setAimAngle, stopAiSequence]);
+  }, [aimAtRack, recordFinishedOnlineMatch, scheduleFinishTransition, setAimAngle, stopAiSequence]);
 
   const applyOnlineSnapshot = useCallback(
     (snap: PoolOnlineRoomSnapshot) => {
@@ -741,6 +902,14 @@ export function PoolGame({
         lastProcessedShotSeqRef.current = snap.lastShot?.seq ?? 0;
         onlineShotInFlightRef.current = false;
         pendingOnlineSnapshotRef.current = null;
+        pendingShotMetaRef.current = null;
+        onlineTeamBallsRef.current = 0;
+        onlineTeamFoulsRef.current = 0;
+        onlineReplayShotsRef.current = [];
+        onlineReplayCompleteRef.current =
+          snap.status === 'waiting' ||
+          (snap.status === 'playing' && snap.gameState.shotCount === 0 && !snap.lastShot);
+        onlineRecordedMatchIdRef.current = '';
         stopPhysicsLoop();
         clearResultTimer();
         pocketAnimsRef.current = [];
@@ -777,6 +946,7 @@ export function PoolGame({
       }
 
       if (snap.status === 'finished' && nextState.turnPhase === 'gameover') {
+        recordFinishedOnlineMatch(snap, nextState);
         if (!showResultCard && !resultTimerRef.current) {
           scheduleFinishTransition(900);
         }
@@ -787,20 +957,54 @@ export function PoolGame({
 
       setRenderVersion((v) => v + 1);
     },
-    [aimAtRack, clearResultTimer, scheduleFinishTransition, showResultCard, stopPhysicsLoop],
+    [
+      aimAtRack,
+      clearResultTimer,
+      recordFinishedOnlineMatch,
+      scheduleFinishTransition,
+      showResultCard,
+      stopPhysicsLoop,
+    ],
   );
 
   const replayOnlineShot = useCallback(
     (shot: PoolOnlineShotEvent, snap: PoolOnlineRoomSnapshot) => {
       onlineSnapshotRef.current = snap;
+      if (snap.gameNumber !== lastOnlineGameNumberRef.current) {
+        lastOnlineGameNumberRef.current = snap.gameNumber;
+        lastProcessedShotSeqRef.current = 0;
+        onlineTeamBallsRef.current = 0;
+        onlineTeamFoulsRef.current = 0;
+        onlineReplayShotsRef.current = [];
+        onlineReplayCompleteRef.current = shot.seq === 1;
+        onlineRecordedMatchIdRef.current = '';
+      }
       if (shot.seq <= lastProcessedShotSeqRef.current) {
         applyOnlineSnapshot(snap);
         return;
+      }
+      if (
+        shot.seq !== lastProcessedShotSeqRef.current + 1 ||
+        (shot.seq > 1 && onlineReplayShotsRef.current.length === 0)
+      ) {
+        onlineReplayCompleteRef.current = false;
       }
       lastProcessedShotSeqRef.current = shot.seq;
       pendingOnlineSnapshotRef.current = snap;
       onlineShotInFlightRef.current = true;
       setRemotePower(null);
+
+      // Capture pre-shot metadata for online stats & replay before mutating state
+      const preGame = gameRef.current;
+      const shooterSide: PoolPlayerId = shot.shooterTeam === 0 ? 'p1' : 'p2';
+      const hadBallInHand = preGame.ballInHand !== 'none';
+      const preGameClone: PoolGameState = {
+        ...preGame,
+        balls: clonePoolBalls(shot.preBalls),
+        currentTurn: shooterSide,
+        turnPhase: 'moving',
+        ballInHand: 'none',
+      };
 
       // Replay deterministically from authoritative preBalls
       stopPhysicsLoop();
@@ -827,8 +1031,16 @@ export function PoolGame({
         power: shot.power,
       });
 
+      pendingShotMetaRef.current = {
+        shooterSide,
+        shooterName: shot.shooterName,
+        angle: shot.angle,
+        power: shot.power,
+        cuePlacement: hadBallInHand ? { x: shot.cueX, y: shot.cueY } : undefined,
+        preGameState: preGameClone,
+      };
       preShotBallsRef.current = clonePoolBalls(shot.preBalls);
-      preShotShooterRef.current = shot.shooterTeam === 0 ? 'p1' : 'p2';
+      preShotShooterRef.current = shooterSide;
       telemetryRef.current = createShotTelemetry();
       gameRef.current = {
         ...gameRef.current,
@@ -915,6 +1127,11 @@ export function PoolGame({
       setGameMode('online');
       lastOnlineGameNumberRef.current = 0;
       lastProcessedShotSeqRef.current = 0;
+      onlineTeamBallsRef.current = 0;
+      onlineTeamFoulsRef.current = 0;
+      onlineReplayShotsRef.current = [];
+      onlineReplayCompleteRef.current = false;
+      onlineRecordedMatchIdRef.current = '';
       online.enterRoom({
         roomCode: generatePoolRoomCode(6),
         mode: 'create',
@@ -932,6 +1149,11 @@ export function PoolGame({
       setGameMode('online');
       lastOnlineGameNumberRef.current = 0;
       lastProcessedShotSeqRef.current = 0;
+      onlineTeamBallsRef.current = 0;
+      onlineTeamFoulsRef.current = 0;
+      onlineReplayShotsRef.current = [];
+      onlineReplayCompleteRef.current = false;
+      onlineRecordedMatchIdRef.current = '';
       online.enterRoom({
         roomCode: opts.roomCode,
         mode: 'join',
@@ -999,11 +1221,23 @@ export function PoolGame({
         poolAudio.unlock();
       }
       const preSnapshot = g.balls.map((b) => ({ ...b }));
+      const cueBefore = getBallById(preSnapshot, CUE_BALL_ID);
+      const cuePlacement =
+        g.ballInHand !== 'none' && cueBefore
+          ? { x: cueBefore.x, y: cueBefore.y }
+          : undefined;
       if (!launchCueBall(g.balls, { angle, power })) {
         return;
       }
 
       poolAudio.playCueStrike(power);
+      pendingShotMetaRef.current = {
+        shooterSide: g.currentTurn,
+        shooterName: g.players[g.currentTurn].name,
+        angle,
+        power,
+        cuePlacement,
+      };
       preShotBallsRef.current = preSnapshot;
       preShotShooterRef.current = g.currentTurn;
       telemetryRef.current = createShotTelemetry();

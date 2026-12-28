@@ -245,6 +245,61 @@ class CarromAudioEngine {
       osc.stop(start + 0.58);
     });
   }
+
+  public playCoinFlip(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const t = ctx.currentTime;
+    // Classic bright metallic thumb-flick "ping!" with subtle shimmer harmonics
+    const freqs = [2280, 3420, 4680];
+    freqs.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = i === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.94, t + 0.42);
+
+      const g = ctx.createGain();
+      const peak = i === 0 ? 0.13 : i === 1 ? 0.055 : 0.025;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(peak, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.46 - i * 0.07);
+
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.48);
+    });
+  }
+
+  public playCoinLand(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const t = ctx.currentTime;
+    // Warm double metallic settle clink + subtle confirm tone
+    const hits = [
+      { delay: 0, freq: 1560, peak: 0.11, dur: 0.14 },
+      { delay: 0.065, freq: 1840, peak: 0.08, dur: 0.18 },
+      { delay: 0.11, freq: 1046.5, peak: 0.065, dur: 0.24 },
+    ];
+    for (const hit of hits) {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(hit.freq, t + hit.delay);
+      osc.frequency.exponentialRampToValueAtTime(hit.freq * 0.92, t + hit.delay + hit.dur);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t + hit.delay);
+      g.gain.linearRampToValueAtTime(hit.peak, t + hit.delay + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + hit.delay + hit.dur);
+
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t + hit.delay);
+      osc.stop(t + hit.delay + hit.dur + 0.02);
+    }
+  }
 }
 
 export const carromAudio = new CarromAudioEngine();

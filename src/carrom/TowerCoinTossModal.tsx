@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { carromAudio } from './carromAudio';
 import { canSupplyTowerCoins, getOppositeSide } from './carromRules';
 import type {
   CarromPendingToss,
@@ -7,7 +8,7 @@ import type {
   TowerTossSupplyChoice,
 } from './carromTypes';
 
-export const TOSS_FLIP_DURATION_MS = 1250;
+export const TOSS_FLIP_DURATION_MS = 1400;
 const TOSS_EXIT_DURATION_MS = 260;
 
 interface TowerCoinTossModalProps {
@@ -23,6 +24,203 @@ interface TowerCoinTossModalProps {
   onCall: (face: CoinFace) => void;
   onChoose: (choice: TowerTossSupplyChoice) => void;
 }
+
+function cloneToss(toss: CarromPendingToss): CarromPendingToss {
+  return {
+    ...toss,
+    missing: [...toss.missing],
+    calls: { ...toss.calls },
+  };
+}
+
+function getTossSignature(toss: CarromPendingToss | null): string {
+  if (!toss) return '';
+  return [
+    toss.tossId,
+    toss.stage,
+    toss.callerSide,
+    toss.calls.white ?? '',
+    toss.calls.black ?? '',
+    toss.flipResult ?? '',
+    toss.winner ?? '',
+    toss.missing.join(','),
+  ].join('|');
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function HeadsCoinSvg() {
+  return (
+    <svg viewBox="0 0 100 100" className="w-full h-full" aria-hidden="true">
+      <defs>
+        <radialGradient id="tossGoldOuter" cx="34%" cy="26%" r="74%">
+          <stop offset="0%" stopColor="#fff7cc" />
+          <stop offset="32%" stopColor="#facc15" />
+          <stop offset="72%" stopColor="#d97706" />
+          <stop offset="100%" stopColor="#78350f" />
+        </radialGradient>
+        <radialGradient id="tossGoldInner" cx="36%" cy="28%" r="72%">
+          <stop offset="0%" stopColor="#fef08a" />
+          <stop offset="48%" stopColor="#eab308" />
+          <stop offset="88%" stopColor="#b45309" />
+          <stop offset="100%" stopColor="#92400e" />
+        </radialGradient>
+        <linearGradient id="tossCrownGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fffbeb" />
+          <stop offset="55%" stopColor="#fde047" />
+          <stop offset="100%" stopColor="#92400e" />
+        </linearGradient>
+      </defs>
+
+      {/* Outer rim */}
+      <circle cx="50" cy="50" r="49" fill="url(#tossGoldOuter)" />
+      {/* Beaded milled border */}
+      <circle
+        cx="50"
+        cy="50"
+        r="43.5"
+        fill="none"
+        stroke="#fef9c3"
+        strokeWidth="2.2"
+        strokeDasharray="1.8 4.2"
+        strokeLinecap="round"
+        opacity="0.9"
+      />
+      {/* Recessed inner groove */}
+      <circle cx="50" cy="50" r="39" fill="url(#tossGoldInner)" stroke="#78350f" strokeWidth="1.6" />
+      <circle cx="50" cy="50" r="36" fill="none" stroke="#fef08a" strokeWidth="0.9" opacity="0.55" />
+
+      {/* Top tiny laurel/star */}
+      <polygon
+        points="50,18 51.6,22.2 56,22.5 52.5,25.2 53.6,29.5 50,27 46.4,29.5 47.5,25.2 44,22.5 48.4,22.2"
+        fill="#78350f"
+        opacity="0.7"
+      />
+
+      {/* Embossed royal crown shadow + highlight */}
+      <g transform="translate(0, 2)">
+        <path
+          d="M28 58 L32 39 L42 48 L50 34 L58 48 L68 39 L72 58 Z"
+          fill="#451a03"
+          opacity="0.4"
+          transform="translate(0, 2)"
+        />
+        <path
+          d="M28 58 L32 39 L42 48 L50 34 L58 48 L68 39 L72 58 Z"
+          fill="url(#tossCrownGrad)"
+          stroke="#78350f"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+        <rect x="29" y="59" width="42" height="5" rx="2.5" fill="#78350f" />
+        <rect x="30" y="59.6" width="40" height="3" rx="1.5" fill="#fef08a" opacity="0.85" />
+        <circle cx="32" cy="37.5" r="2.6" fill="#fffbeb" stroke="#78350f" strokeWidth="1.2" />
+        <circle cx="50" cy="32.5" r="3" fill="#fffbeb" stroke="#78350f" strokeWidth="1.2" />
+        <circle cx="68" cy="37.5" r="2.6" fill="#fffbeb" stroke="#78350f" strokeWidth="1.2" />
+        {/* Crown jewel */}
+        <circle cx="50" cy="52" r="2.6" fill="#be123c" stroke="#fef08a" strokeWidth="0.9" />
+      </g>
+
+      {/* Engraved label */}
+      <text
+        x="50"
+        y="78.5"
+        textAnchor="middle"
+        fontSize="10.5"
+        fontWeight="900"
+        letterSpacing="1.6"
+        fill="#451a03"
+        fontFamily="system-ui, -apple-system, sans-serif"
+      >
+        HEADS
+      </text>
+    </svg>
+  );
+}
+
+function TailsCoinSvg() {
+  return (
+    <svg viewBox="0 0 100 100" className="w-full h-full" aria-hidden="true">
+      <defs>
+        <radialGradient id="tossBronzeOuter" cx="34%" cy="26%" r="74%">
+          <stop offset="0%" stopColor="#ffedd5" />
+          <stop offset="30%" stopColor="#fb923c" />
+          <stop offset="72%" stopColor="#c2410c" />
+          <stop offset="100%" stopColor="#431407" />
+        </radialGradient>
+        <radialGradient id="tossBronzeInner" cx="36%" cy="28%" r="72%">
+          <stop offset="0%" stopColor="#fed7aa" />
+          <stop offset="46%" stopColor="#ea580c" />
+          <stop offset="86%" stopColor="#9a3412" />
+          <stop offset="100%" stopColor="#7c2d12" />
+        </radialGradient>
+        <linearGradient id="tossStarGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fff7ed" />
+          <stop offset="55%" stopColor="#fdba74" />
+          <stop offset="100%" stopColor="#7c2d12" />
+        </linearGradient>
+      </defs>
+
+      {/* Outer rim */}
+      <circle cx="50" cy="50" r="49" fill="url(#tossBronzeOuter)" />
+      {/* Beaded milled border */}
+      <circle
+        cx="50"
+        cy="50"
+        r="43.5"
+        fill="none"
+        stroke="#ffedd5"
+        strokeWidth="2.2"
+        strokeDasharray="1.8 4.2"
+        strokeLinecap="round"
+        opacity="0.9"
+      />
+      {/* Recessed inner groove */}
+      <circle cx="50" cy="50" r="39" fill="url(#tossBronzeInner)" stroke="#431407" strokeWidth="1.6" />
+      <circle cx="50" cy="50" r="36" fill="none" stroke="#fed7aa" strokeWidth="0.9" opacity="0.55" />
+
+      {/* Ornate Carrom 8-point compass star */}
+      <g transform="translate(50, 46)">
+        <circle r="19" fill="none" stroke="#431407" strokeWidth="1.3" opacity="0.45" />
+        <polygon
+          points="0,-20 4.5,-6 18,-6 7,3 11,17 0,9 -11,17 -7,3 -18,-6 -4.5,-6"
+          fill="#431407"
+          opacity="0.35"
+          transform="translate(0, 1.8) scale(0.88)"
+        />
+        <polygon
+          points="0,-20 4.5,-6 18,-6 7,3 11,17 0,9 -11,17 -7,3 -18,-6 -4.5,-6"
+          fill="url(#tossStarGrad)"
+          stroke="#431407"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+          transform="scale(0.88)"
+        />
+        <circle r="4.8" fill="#431407" />
+        <circle r="3.4" fill="#ffedd5" />
+      </g>
+
+      {/* Engraved label */}
+      <text
+        x="50"
+        y="78.5"
+        textAnchor="middle"
+        fontSize="10.5"
+        fontWeight="900"
+        letterSpacing="1.6"
+        fill="#431407"
+        fontFamily="system-ui, -apple-system, sans-serif"
+      >
+        TAILS
+      </text>
+    </svg>
+  );
+}
+
+const EDGE_SLICES_Z = [-3, -2, -1, 0, 1, 2, 3];
 
 function MissingCoinsBadges({ missing }: { missing: ReadonlyArray<'white' | 'black'> }) {
   return (
@@ -115,63 +313,96 @@ export function TowerCoinTossModal({
   onCall,
   onChoose,
 }: TowerCoinTossModalProps) {
-  const [displayedToss, setDisplayedToss] = useState<CarromPendingToss | null>(pendingToss);
+  const incomingSig = getTossSignature(pendingToss);
+  const [displayedToss, setDisplayedToss] = useState<CarromPendingToss | null>(() =>
+    pendingToss ? cloneToss(pendingToss) : null,
+  );
   const [isClosing, setIsClosing] = useState(false);
   const [flipState, setFlipState] = useState<'idle' | 'flipping' | 'landed'>('idle');
+  const [showBurst, setShowBurst] = useState(false);
 
   const exitTimerRef = useRef<number | null>(null);
   const flipTimerRef = useRef<number | null>(null);
-  const animatedTossIdRef = useRef<number | null>(null);
+  const animatedFlipKeyRef = useRef<string | null>(null);
+  const displayedTossRef = useRef<CarromPendingToss | null>(displayedToss);
+  displayedTossRef.current = displayedToss;
+  const latestTossRef = useRef<CarromPendingToss | null>(pendingToss ? cloneToss(pendingToss) : null);
+  latestTossRef.current = pendingToss ? cloneToss(pendingToss) : null;
 
+  // Sync incoming toss snapshot using a primitive signature so even in-place mutations always update.
   useEffect(() => {
     if (exitTimerRef.current !== null) {
       window.clearTimeout(exitTimerRef.current);
       exitTimerRef.current = null;
     }
 
-    if (pendingToss) {
-      setDisplayedToss(pendingToss);
+    const latest = latestTossRef.current;
+    if (latest) {
+      setDisplayedToss(latest);
       setIsClosing(false);
       return;
     }
 
-    if (displayedToss) {
+    if (displayedTossRef.current) {
       setIsClosing(true);
       exitTimerRef.current = window.setTimeout(() => {
         exitTimerRef.current = null;
         setDisplayedToss(null);
         setIsClosing(false);
         setFlipState('idle');
-        animatedTossIdRef.current = null;
+        setShowBurst(false);
+        animatedFlipKeyRef.current = null;
       }, TOSS_EXIT_DURATION_MS);
     }
-  }, [pendingToss, displayedToss]);
+  }, [incomingSig]);
+
+  // Trigger the 3D flip animation deterministically whenever a toss enters choose-supplier.
+  const displayedStage = displayedToss?.stage ?? null;
+  const displayedTossId = displayedToss?.tossId ?? null;
+  const displayedFlipResult = displayedToss?.flipResult ?? null;
 
   useEffect(() => {
-    if (!displayedToss || isClosing) return;
+    if (isClosing || !displayedStage || displayedTossId === null) return;
 
-    if (displayedToss.stage === 'calling') {
+    if (displayedStage === 'calling') {
       if (flipTimerRef.current !== null) {
         window.clearTimeout(flipTimerRef.current);
         flipTimerRef.current = null;
       }
+      animatedFlipKeyRef.current = null;
       setFlipState('idle');
+      setShowBurst(false);
       return;
     }
 
-    if (displayedToss.stage === 'choose-supplier' && displayedToss.flipResult) {
-      if (animatedTossIdRef.current === displayedToss.tossId) return;
-      animatedTossIdRef.current = displayedToss.tossId;
-      setFlipState('flipping');
+    if (displayedStage === 'choose-supplier' && displayedFlipResult) {
+      const flipKey = `${displayedTossId}:${displayedFlipResult}`;
+      if (animatedFlipKeyRef.current === flipKey) return;
+      animatedFlipKeyRef.current = flipKey;
+
       if (flipTimerRef.current !== null) {
         window.clearTimeout(flipTimerRef.current);
+        flipTimerRef.current = null;
       }
+
+      if (prefersReducedMotion()) {
+        setFlipState('landed');
+        setShowBurst(true);
+        carromAudio.playCoinLand();
+        return;
+      }
+
+      setShowBurst(false);
+      setFlipState('flipping');
+      carromAudio.playCoinFlip();
       flipTimerRef.current = window.setTimeout(() => {
         flipTimerRef.current = null;
         setFlipState('landed');
+        setShowBurst(true);
+        carromAudio.playCoinLand();
       }, TOSS_FLIP_DURATION_MS);
     }
-  }, [displayedToss, isClosing]);
+  }, [displayedFlipResult, displayedStage, displayedTossId, isClosing]);
 
   useEffect(() => {
     return () => {
@@ -194,6 +425,9 @@ export function TowerCoinTossModal({
     toss.stage === 'calling' &&
     (mode === 'online' ? !isSpectator && yourSide !== null : true);
 
+  const isFlipping = toss.stage === 'choose-supplier' && flipState !== 'landed';
+  const showLandedResult = toss.stage === 'choose-supplier' && flipState === 'landed';
+
   const winner = toss.winner;
   const loser = winner ? getOppositeSide(winner) : null;
   const canWinnerSupply = winner ? canSupplyTowerCoins(sidePotted(winner), toss.missing) : false;
@@ -202,8 +436,7 @@ export function TowerCoinTossModal({
 
   const canChoose =
     !isClosing &&
-    toss.stage === 'choose-supplier' &&
-    flipState === 'landed' &&
+    showLandedResult &&
     winner !== null &&
     (mode === 'online'
       ? !isSpectator && yourSide === winner
@@ -211,16 +444,23 @@ export function TowerCoinTossModal({
         ? aiSide !== winner
         : true);
 
-  const coinAnimClass =
-    toss.stage === 'choose-supplier' && toss.flipResult
-      ? flipState === 'flipping'
+  const coinClass =
+    toss.stage === 'calling'
+      ? 'toss-coin toss-coin-idle'
+      : isFlipping
         ? toss.flipResult === 'heads'
-          ? 'toss-coin-flip-heads'
-          : 'toss-coin-flip-tails'
+          ? 'toss-coin toss-coin-flip-heads'
+          : 'toss-coin toss-coin-flip-tails'
         : toss.flipResult === 'heads'
-          ? 'toss-coin-rest-heads'
-          : 'toss-coin-rest-tails'
-      : 'toss-coin-rest-heads';
+          ? 'toss-coin toss-coin-rest-heads'
+          : 'toss-coin toss-coin-rest-tails';
+
+  const shadowClass =
+    toss.stage === 'calling'
+      ? 'toss-coin-shadow toss-coin-shadow-idle'
+      : isFlipping
+        ? 'toss-coin-shadow toss-coin-shadow-flip'
+        : 'toss-coin-shadow';
 
   const missingText =
     toss.missing.length === 2
@@ -240,7 +480,7 @@ export function TowerCoinTossModal({
         aria-modal="false"
         aria-label="Tower Coin Toss"
         data-testid="carrom-tower-toss-modal"
-        className={`player-card-frame w-full max-w-[332px] rounded-2xl p-3.5 sm:p-4 text-center flex flex-col items-center gap-2.5 shadow-2xl ${
+        className={`player-card-frame w-full max-w-[336px] rounded-2xl p-3.5 sm:p-4 text-center flex flex-col items-center gap-2.5 shadow-2xl ${
           isClosing ? 'toss-modal-exit' : 'toss-modal-enter'
         }`}
       >
@@ -251,7 +491,7 @@ export function TowerCoinTossModal({
           <div className="font-display text-sm sm:text-base font-bold text-white leading-tight">
             {toss.stage === 'calling'
               ? 'Queen needs cover coins'
-              : flipState === 'flipping'
+              : isFlipping
                 ? 'Flipping the coin…'
                 : `${toss.flipResult === 'heads' ? 'Heads' : 'Tails'}! ${
                     winner ? sideName(winner) : ''
@@ -260,20 +500,37 @@ export function TowerCoinTossModal({
           <MissingCoinsBadges missing={toss.missing} />
         </div>
 
-        {/* 3D Flipping Coin */}
-        <div className="toss-coin-scene my-0.5" aria-hidden="true">
-          <div key={`coin-${toss.tossId}-${toss.stage}`} className={`toss-coin ${coinAnimClass}`}>
+        {/* 3D Thick Metallic Coin Stage */}
+        <div className="toss-coin-stage my-0.5" aria-hidden="true">
+          <div
+            key={`shadow-${toss.tossId}-${toss.stage === 'choose-supplier' ? 'flip' : 'idle'}`}
+            className={shadowClass}
+          />
+          {showBurst && showLandedResult && (
+            <div key={`burst-${toss.tossId}`} className="toss-coin-burst" />
+          )}
+          <div
+            key={`coin-${toss.tossId}-${toss.stage === 'choose-supplier' ? toss.flipResult ?? 'flip' : 'idle'}`}
+            className={coinClass}
+          >
+            {EDGE_SLICES_Z.map((z) => (
+              <div
+                key={z}
+                className="toss-coin-edge"
+                style={{ transform: `translateZ(${z}px)` }}
+              />
+            ))}
             <div className="toss-coin-face toss-coin-face-heads">
-              <span className="font-display text-xl font-black leading-none">H</span>
-              <span className="text-[8px] font-extrabold tracking-widest uppercase mt-0.5">
-                Heads
-              </span>
+              <div className="relative w-full h-full rounded-full overflow-hidden">
+                <HeadsCoinSvg />
+                <div className="toss-coin-sheen" />
+              </div>
             </div>
             <div className="toss-coin-face toss-coin-face-tails">
-              <span className="font-display text-xl font-black leading-none">T</span>
-              <span className="text-[8px] font-extrabold tracking-widest uppercase mt-0.5">
-                Tails
-              </span>
+              <div className="relative w-full h-full rounded-full overflow-hidden">
+                <TailsCoinSvg />
+                <div className="toss-coin-sheen" />
+              </div>
             </div>
           </div>
         </div>
@@ -285,14 +542,14 @@ export function TowerCoinTossModal({
             side="white"
             potted={whitePotted}
             call={toss.calls.white}
-            highlight={flipState === 'landed' && winner === 'white'}
+            highlight={showLandedResult && winner === 'white'}
           />
           <MaterialPill
             name={blackName}
             side="black"
             potted={blackPotted}
             call={toss.calls.black}
-            highlight={flipState === 'landed' && winner === 'black'}
+            highlight={showLandedResult && winner === 'black'}
           />
         </div>
 
@@ -323,7 +580,7 @@ export function TowerCoinTossModal({
                     type="button"
                     data-testid="carrom-toss-call-tails"
                     onClick={() => onCall('tails')}
-                    className="h-12 rounded-xl bg-gradient-to-b from-slate-200 to-slate-400 hover:from-white hover:to-slate-300 active:scale-[0.98] text-slate-950 font-display text-sm font-bold border-2 border-white/80 shadow-md cursor-pointer transition-all"
+                    className="h-12 rounded-xl bg-gradient-to-b from-orange-300 to-orange-500 hover:from-orange-200 hover:to-orange-400 active:scale-[0.98] text-amber-950 font-display text-sm font-bold border-2 border-orange-100/80 shadow-md cursor-pointer transition-all"
                   >
                     Tails
                   </button>
@@ -337,14 +594,15 @@ export function TowerCoinTossModal({
           </div>
         )}
 
-        {/* Stage 2: Flipping / Choose Supplier */}
-        {toss.stage === 'choose-supplier' && flipState === 'flipping' && (
-          <div className="w-full rounded-xl bg-[#052654]/85 border border-amber-300/35 px-3 py-2 text-xs font-medium text-amber-100">
+        {/* Stage 2a: Coin tumbling through the air */}
+        {isFlipping && (
+          <div className="w-full rounded-xl bg-[#052654]/85 border border-amber-300/40 px-3 py-2.5 text-xs font-semibold text-amber-100 tracking-wide">
             Coin in the air…
           </div>
         )}
 
-        {toss.stage === 'choose-supplier' && flipState === 'landed' && winner && loser && (
+        {/* Stage 2b: Landed — Winner selects supplier */}
+        {showLandedResult && winner && loser && (
           <div className="w-full flex flex-col gap-2 toss-reveal-enter">
             {isSplitFallback ? (
               <>

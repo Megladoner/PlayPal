@@ -814,7 +814,6 @@ export function CarromGame({
           : g.pendingToss.callerSide;
       const res = callTowerCoinToss(g, callerSide, face);
       if (res.ok) {
-        carromAudio.playCoinHit(0.5);
         syncHudFromState();
       }
     },
@@ -1594,11 +1593,19 @@ export function CarromGame({
           </div>
         )}
         <TowerCoinTossModal
-          pendingToss={turnPhase === 'toss' ? g.pendingToss ?? null : null}
+          pendingToss={
+            turnPhase === 'toss' && g.pendingToss
+              ? {
+                  ...g.pendingToss,
+                  missing: [...g.pendingToss.missing],
+                  calls: { ...g.pendingToss.calls },
+                }
+              : null
+          }
           whiteName={g.config.whiteName}
           blackName={g.config.blackName}
-          whitePotted={g.playerPotted?.white ?? { white: 0, black: 0 }}
-          blackPotted={g.playerPotted?.black ?? { white: 0, black: 0 }}
+          whitePotted={{ ...(g.playerPotted?.white ?? { white: 0, black: 0 }) }}
+          blackPotted={{ ...(g.playerPotted?.black ?? { white: 0, black: 0 }) }}
           mode={isOnlineSession ? 'online' : g.config.gameMode === 'computer' ? 'computer' : 'local'}
           aiSide={g.config.aiSide ?? null}
           yourSide={online.snapshot?.yourSide ?? null}

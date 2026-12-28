@@ -428,6 +428,16 @@ export class CarromRoom {
           choice: parsed.choice,
         });
         break;
+      case 'toss_call':
+        res = this.engine.handleTowerTossCall(current.role, {
+          face: parsed.face,
+        });
+        break;
+      case 'toss_choose':
+        res = this.engine.handleTowerTossChoice(current.role, {
+          choice: parsed.choice,
+        });
+        break;
       case 'resign':
         res = this.engine.handleResign(current.role);
         break;

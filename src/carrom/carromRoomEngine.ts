@@ -8,6 +8,8 @@ import {
 } from './carromPhysics';
 import {
   applyTowerFoulChoice,
+  applyTowerTossChoice,
+  callTowerCoinToss,
   createNewCarromGame,
   getOppositeSide,
   resolveShotOutcome,
@@ -21,9 +23,11 @@ import {
   type CarromGameState,
   type CarromMatchMode,
   type CarromPiece,
+  type CoinFace,
   type PieceKind,
   type PlayerSide,
   type TowerFoulChoice,
+  type TowerTossSupplyChoice,
 } from './carromTypes';
 import {
   CARROM_AVATAR_URL_MAX_LENGTH,
@@ -191,6 +195,17 @@ function cloneGameState(gs: CarromGameState): CarromGameState {
     ...(gs.pendingPenalty !== undefined
       ? {
           pendingPenalty: gs.pendingPenalty ? { ...gs.pendingPenalty } : null,
+        }
+      : {}),
+    ...(gs.pendingToss !== undefined
+      ? {
+          pendingToss: gs.pendingToss
+            ? {
+                ...gs.pendingToss,
+                missing: [...gs.pendingToss.missing],
+                calls: { ...gs.pendingToss.calls },
+              }
+            : null,
         }
       : {}),
     ...(gs.extraTurns ? { extraTurns: { ...gs.extraTurns } } : {}),
@@ -963,6 +978,65 @@ export class CarromRoomEngine {
       };
       this.state.rematchAccepted = [];
     }
+    return { ok: true, broadcastState: true };
+  }
+
+  public handleTowerTossCall(
+    actorRole: CarromOnlineRole,
+    payload: { face?: unknown },
+  ): CarromEngineActionResult {
+    if (actorRole === 'spectator') {
+      return {
+        ok: false,
+        error: { code: 'spectator_not_allowed', message: 'Spectators cannot call the coin toss.' },
+      };
+    }
+    if (!this.state || this.state.status !== 'playing') {
+      return { ok: false, error: { code: 'not_playing', message: 'Match is not active.' } };
+    }
+    const rawFace = payload.face;
+    if (rawFace !== 'heads' && rawFace !== 'tails') {
+      return { ok: false, error: { code: 'invalid_face', message: 'Choose Heads or Tails.' } };
+    }
+    const g = this.state.gameState;
+    const flipResult: CoinFace = this.randomFn() < 0.5 ? 'heads' : 'tails';
+    const outcome = callTowerCoinToss(g, actorRole, rawFace, flipResult);
+    if (!outcome.ok) {
+      return {
+        ok: false,
+        error: { code: 'toss_error', message: outcome.error ?? 'Could not call coin toss.' },
+      };
+    }
+    this.state.updatedAt = this.nowFn();
+    return { ok: true, broadcastState: true };
+  }
+
+  public handleTowerTossChoice(
+    actorRole: CarromOnlineRole,
+    payload: { choice?: unknown },
+  ): CarromEngineActionResult {
+    if (actorRole === 'spectator') {
+      return {
+        ok: false,
+        error: { code: 'spectator_not_allowed', message: 'Spectators cannot decide the coin toss.' },
+      };
+    }
+    if (!this.state || this.state.status !== 'playing') {
+      return { ok: false, error: { code: 'not_playing', message: 'Match is not active.' } };
+    }
+    const rawChoice = payload.choice;
+    if (rawChoice !== 'self' && rawChoice !== 'opponent') {
+      return { ok: false, error: { code: 'invalid_choice', message: 'Invalid supply choice.' } };
+    }
+    const g = this.state.gameState;
+    const outcome = applyTowerTossChoice(g, actorRole, rawChoice as TowerTossSupplyChoice);
+    if (!outcome.ok) {
+      return {
+        ok: false,
+        error: { code: 'toss_error', message: outcome.error ?? 'Could not apply toss choice.' },
+      };
+    }
+    this.state.updatedAt = this.nowFn();
     return { ok: true, broadcastState: true };
   }
 

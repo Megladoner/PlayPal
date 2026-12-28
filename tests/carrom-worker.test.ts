@@ -417,3 +417,63 @@ test('validates Tower foul_return choices server-side (blocks spectator and wron
   assert.deepEqual(engine.state!.gameState.playerPotted?.white, { white: 1, black: 0 });
 });
 
+test('validates Tower coin toss server-side (RNG flip, blocks spectator & non-winner, applies 2-turn penalty)', () => {
+  // Deterministic randomFn < 0.5 -> 'heads'
+  const engine = new CarromRoomEngine({ random: () => 0.1 });
+  engine.createRoom('TOSS01', { name: 'Alice', token: TOKENS.host, matchMode: 'tower' });
+  engine.joinRoom({ name: 'Bob', token: TOKENS.opp });
+  engine.joinRoom({ name: 'Cara', token: TOKENS.spec1 });
+  assert.equal(engine.handleStartGame('white').ok, true);
+
+  const g = engine.state!.gameState;
+  // Set up Queen + 1 Black left, 0 White left; Alice has 0 White, Bob has 9 White
+  g.pieces = g.pieces.filter((p) => p.kind === 'striker' || p.kind === 'queen' || p.id === 'b-1');
+  g.playerPotted = {
+    white: { white: 0, black: 8 },
+    black: { white: 9, black: 0 },
+  };
+  g.turnPhase = 'toss';
+  g.pendingToss = {
+    stage: 'calling',
+    missing: ['white'],
+    callerSide: 'white',
+    calls: { white: null, black: null },
+    flipResult: null,
+    winner: null,
+    chosenSupplier: null,
+    actualSupplier: null,
+    resumeTurn: 'white',
+    penaltyTriggered: false,
+    forcedFallback: false,
+    tossId: 12,
+  };
+
+  // Spectator cannot call
+  assert.equal(engine.handleTowerTossCall('spectator', { face: 'heads' }).error?.code, 'spectator_not_allowed');
+  // Invalid face rejected
+  assert.equal(engine.handleTowerTossCall('white', { face: 'edge' }).error?.code, 'invalid_face');
+
+  // Bob calls 'heads' -> RNG returns 0.1 ('heads') -> Bob wins
+  const callRes = engine.handleTowerTossCall('black', { face: 'heads' });
+  assert.equal(callRes.ok, true);
+  assert.equal(callRes.broadcastState, true);
+  assert.equal(engine.state!.gameState.pendingToss?.flipResult, 'heads');
+  assert.equal(engine.state!.gameState.pendingToss?.winner, 'black');
+  assert.deepEqual(engine.state!.gameState.pendingToss?.calls, { white: 'tails', black: 'heads' });
+
+  // Spectator and loser (White) cannot choose supplier
+  assert.equal(engine.handleTowerTossChoice('spectator', { choice: 'opponent' }).error?.code, 'spectator_not_allowed');
+  assert.equal(engine.handleTowerTossChoice('white', { choice: 'self' }).ok, false);
+
+  // Bob chooses opponent (Alice), who has 0 White -> Bob supplies 1W and gets 2 consecutive turns
+  const chooseRes = engine.handleTowerTossChoice('black', { choice: 'opponent' });
+  assert.equal(chooseRes.ok, true);
+  assert.equal(chooseRes.broadcastState, true);
+  assert.equal(engine.state!.gameState.turnPhase, 'aiming');
+  assert.equal(engine.state!.gameState.pendingToss, null);
+  assert.equal(engine.state!.gameState.currentTurn, 'black');
+  assert.equal(engine.state!.gameState.extraTurns?.black, 1);
+  assert.deepEqual(engine.state!.gameState.playerPotted?.black, { white: 8, black: 0 });
+  assert.equal(engine.state!.gameState.pieces.filter((p) => p.kind === 'white').length, 1);
+});
+

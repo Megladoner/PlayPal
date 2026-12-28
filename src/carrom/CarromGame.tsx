@@ -27,6 +27,8 @@ import {
 } from './carromPhysics';
 import {
   applyTowerFoulChoice,
+  applyTowerTossChoice,
+  callTowerCoinToss,
   computeScoreBreakdown,
   createNewCarromGame,
   getRemainingCoins,
@@ -51,11 +53,14 @@ import {
   type CarromPiece,
   type CarromSideChoice,
   type CarromTurnPhase,
+  type CoinFace,
   type PlayerSide,
   type PocketingAnimation,
   type TowerFoulChoice,
+  type TowerTossSupplyChoice,
 } from './carromTypes';
 import { OnlineCarromLobby } from './OnlineCarromLobby';
+import { TOSS_FLIP_DURATION_MS, TowerCoinTossModal } from './TowerCoinTossModal';
 import {
   CARROM_AVATAR_URL_PREFIX,
   sanitizeCarromRoomCode,
@@ -103,6 +108,17 @@ function cloneGameState(gs: CarromGameState): CarromGameState {
     ...(gs.pendingPenalty !== undefined
       ? {
           pendingPenalty: gs.pendingPenalty ? { ...gs.pendingPenalty } : null,
+        }
+      : {}),
+    ...(gs.pendingToss !== undefined
+      ? {
+          pendingToss: gs.pendingToss
+            ? {
+                ...gs.pendingToss,
+                missing: [...gs.pendingToss.missing],
+                calls: { ...gs.pendingToss.calls },
+              }
+            : null,
         }
       : {}),
     ...(gs.extraTurns
@@ -506,6 +522,8 @@ export function CarromGame({
     sendStrikerPreview: onlineSendStrikerPreview,
     sendShoot: onlineSendShoot,
     sendFoulReturn: onlineSendFoulReturn,
+    sendTossCall: onlineSendTossCall,
+    sendTossChoose: onlineSendTossChoose,
     enterRoom: onlineEnterRoom,
   } = online;
   onlineSendStrikerPreviewRef.current = onlineSendStrikerPreview;
@@ -772,6 +790,69 @@ export function CarromGame({
       }
     },
     [isOnlineSession, onlineSendFoulReturn, onlineSnapshot, syncHudFromState],
+  );
+
+  const handleTowerTossCall = useCallback(
+    (face: CoinFace) => {
+      carromAudio.unlock();
+      const g = gameRef.current;
+      if (g.turnPhase !== 'toss' || !g.pendingToss || g.pendingToss.stage !== 'calling') return;
+
+      if (isOnlineSession) {
+        if (!onlineSnapshot || onlineSnapshot.status !== 'playing' || !onlineSnapshot.yourSide) {
+          return;
+        }
+        onlineSendTossCall(face);
+        return;
+      }
+
+      const callerSide: PlayerSide =
+        g.config.gameMode === 'computer' && g.config.aiSide
+          ? g.config.aiSide === 'white'
+            ? 'black'
+            : 'white'
+          : g.pendingToss.callerSide;
+      const res = callTowerCoinToss(g, callerSide, face);
+      if (res.ok) {
+        carromAudio.playCoinHit(0.5);
+        syncHudFromState();
+      }
+    },
+    [isOnlineSession, onlineSendTossCall, onlineSnapshot, syncHudFromState],
+  );
+
+  const handleTowerTossChoice = useCallback(
+    (choice: TowerTossSupplyChoice) => {
+      carromAudio.unlock();
+      const g = gameRef.current;
+      const toss = g.pendingToss;
+      if (g.turnPhase !== 'toss' || !toss || toss.stage !== 'choose-supplier' || !toss.winner) {
+        return;
+      }
+
+      if (isOnlineSession) {
+        if (
+          !onlineSnapshot ||
+          onlineSnapshot.status !== 'playing' ||
+          onlineSnapshot.yourSide !== toss.winner
+        ) {
+          return;
+        }
+        onlineSendTossChoose(choice);
+        return;
+      }
+
+      const res = applyTowerTossChoice(g, toss.winner, choice);
+      if (res.ok) {
+        if (res.penaltyTriggered) {
+          carromAudio.playFoul();
+        } else {
+          carromAudio.playWallHit(0.45);
+        }
+        syncHudFromState();
+      }
+    },
+    [isOnlineSession, onlineSendTossChoose, onlineSnapshot, syncHudFromState],
   );
 
   // Measure available board space so 360x740 mobile shows maximum board + both cards with zero scroll
@@ -1058,6 +1139,50 @@ export function CarromGame({
     return () => window.clearTimeout(timer);
   }, [isOnlineSession, screen, syncHudFromState, turnPhase]);
 
+  // AI auto-choice when computer wins a Tower coin toss (waits for 3D flip animation to land)
+  const aiTossChooseKey = (() => {
+    if (isOnlineSession || screen !== 'playing' || turnPhase !== 'toss') return null;
+    const g = gameRef.current;
+    const toss = g.pendingToss;
+    if (
+      !toss ||
+      toss.stage !== 'choose-supplier' ||
+      g.config.gameMode !== 'computer' ||
+      !toss.winner ||
+      toss.winner !== g.config.aiSide
+    ) {
+      return null;
+    }
+    return `${toss.tossId}:${toss.winner}`;
+  })();
+
+  useEffect(() => {
+    if (!aiTossChooseKey) return;
+    const timer = window.setTimeout(() => {
+      const live = gameRef.current;
+      const toss = live.pendingToss;
+      if (
+        live.turnPhase !== 'toss' ||
+        !toss ||
+        toss.stage !== 'choose-supplier' ||
+        !toss.winner ||
+        toss.winner !== live.config.aiSide
+      ) {
+        return;
+      }
+      const res = applyTowerTossChoice(live, toss.winner, 'opponent');
+      if (res.ok) {
+        if (res.penaltyTriggered) {
+          carromAudio.playFoul();
+        } else {
+          carromAudio.playWallHit(0.45);
+        }
+        syncHudFromState();
+      }
+    }, TOSS_FLIP_DURATION_MS + 650);
+    return () => window.clearTimeout(timer);
+  }, [aiTossChooseKey, syncHudFromState]);
+
   // Cancel any pending AI timers on unmount
   useEffect(() => cancelPendingAi, [cancelPendingAi]);
 
@@ -1216,7 +1341,7 @@ export function CarromGame({
       online.snapshot.status !== 'playing' ||
       online.snapshot.yourSide !== currentTurn ||
       turnPhase !== 'aiming'
-    : isAiTurnActive || turnPhase === 'penalty';
+    : isAiTurnActive || turnPhase === 'penalty' || turnPhase === 'toss';
   const hasProgress = g.shotCount > 0 && turnPhase !== 'gameover';
   const topSeat = isOnlineSession ? online.snapshot?.seats[topSide] : null;
   const bottomSeat = isOnlineSession ? online.snapshot?.seats[bottomSide] : null;
@@ -1468,6 +1593,19 @@ export function CarromGame({
             </div>
           </div>
         )}
+        <TowerCoinTossModal
+          pendingToss={turnPhase === 'toss' ? g.pendingToss ?? null : null}
+          whiteName={g.config.whiteName}
+          blackName={g.config.blackName}
+          whitePotted={g.playerPotted?.white ?? { white: 0, black: 0 }}
+          blackPotted={g.playerPotted?.black ?? { white: 0, black: 0 }}
+          mode={isOnlineSession ? 'online' : g.config.gameMode === 'computer' ? 'computer' : 'local'}
+          aiSide={g.config.aiSide ?? null}
+          yourSide={online.snapshot?.yourSide ?? null}
+          isSpectator={isOnlineSpectator}
+          onCall={handleTowerTossCall}
+          onChoose={handleTowerTossChoice}
+        />
       </main>
 
       {/* Bottom Player Card */}

@@ -1,7 +1,7 @@
 export type PieceKind = 'white' | 'black' | 'queen' | 'striker';
 export type PlayerSide = 'white' | 'black';
 export type CarromMatchMode = 'classic' | 'tower';
-export type CarromTurnPhase = 'aiming' | 'moving' | 'penalty' | 'gameover';
+export type CarromTurnPhase = 'aiming' | 'moving' | 'penalty' | 'toss' | 'gameover';
 
 export const BOARD_SIZE = 600;
 export const BOARD_CENTER = BOARD_SIZE / 2;
@@ -174,6 +174,28 @@ export interface TowerExtraTurns {
   black: number;
 }
 
+export type CoinFace = 'heads' | 'tails';
+export type TowerTossSupplyChoice = 'self' | 'opponent';
+
+export interface CarromPendingToss {
+  stage: 'calling' | 'choose-supplier';
+  missing: Array<'white' | 'black'>;
+  callerSide: PlayerSide;
+  calls: {
+    white: CoinFace | null;
+    black: CoinFace | null;
+  };
+  flipResult: CoinFace | null;
+  winner: PlayerSide | null;
+  chosenSupplier: PlayerSide | null;
+  actualSupplier: PlayerSide | null;
+  resumeTurn: PlayerSide;
+  penaltyTriggered: boolean;
+  forcedFallback: boolean;
+  /** Increments per toss so UI animates each fresh flip independently. */
+  tossId: number;
+}
+
 export interface CarromGameState {
   config: CarromConfig;
   pieces: CarromPiece[];
@@ -187,7 +209,9 @@ export interface CarromGameState {
   playerPotted?: TowerPlayerPotted;
   /** Pending foul penalty choice in Tower mode when player can return 1 White or 2 Black coins. */
   pendingPenalty?: CarromPendingPenalty | null;
-  /** Extra consecutive turns owed to a side when the opponent fouled without 10 pts of coins. */
+  /** Pending coin toss in Tower mode when Queen remains and a required cover color is missing. */
+  pendingToss?: CarromPendingToss | null;
+  /** Extra consecutive turns owed to a side when the opponent fouled or lacked toss material. */
   extraTurns?: TowerExtraTurns;
   queenOwner: PlayerSide | null;
   queenPendingFor: PlayerSide | null;

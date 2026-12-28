@@ -18,11 +18,13 @@ import {
   type CarromMatchResult,
   type CarromScoreBreakdown,
   type CarromShotSummary,
+  type CoinFace,
   type PieceKind,
   type PlayerSide,
   type TowerExtraTurns,
   type TowerFoulChoice,
   type TowerPlayerPotted,
+  type TowerTossSupplyChoice,
 } from './carromTypes';
 
 export function getOppositeSide(side: PlayerSide): PlayerSide {
@@ -56,6 +58,87 @@ function ensureExtraTurns(state: CarromGameState): TowerExtraTurns {
     state.extraTurns = { white: 0, black: 0 };
   }
   return state.extraTurns;
+}
+
+export function canSupplyTowerCoins(
+  potted: { white: number; black: number },
+  missing: ReadonlyArray<'white' | 'black'>,
+): boolean {
+  let needWhite = 0;
+  let needBlack = 0;
+  for (const color of missing) {
+    if (color === 'white') needWhite += 1;
+    else needBlack += 1;
+  }
+  return potted.white >= needWhite && potted.black >= needBlack;
+}
+
+/**
+ * Returns the coin color(s) missing from the Tower board that would prevent the Queen
+ * from being covered with one White and one Black coin.
+ */
+export function getTowerTossMissingCoins(
+  state: Pick<CarromGameState, 'config' | 'pieces' | 'queenPendingFor' | 'queenCoverProgress'>,
+): Array<'white' | 'black'> {
+  if (state.config.mode !== 'tower') return [];
+  const whiteLeft = countCoinsOnBoard(state, 'white');
+  const blackLeft = countCoinsOnBoard(state, 'black');
+  const queenOnBoard = countCoinsOnBoard(state, 'queen') > 0;
+
+  if (queenOnBoard) {
+    if (whiteLeft === 0 && blackLeft === 0) return ['white', 'black'];
+    if (whiteLeft === 0) return ['white'];
+    if (blackLeft === 0) return ['black'];
+    return [];
+  }
+
+  if (state.queenPendingFor !== null) {
+    const progress = state.queenCoverProgress ?? { white: false, black: false };
+    const missing: Array<'white' | 'black'> = [];
+    if (!progress.white && whiteLeft === 0) missing.push('white');
+    if (!progress.black && blackLeft === 0) missing.push('black');
+    return missing;
+  }
+
+  return [];
+}
+
+function formatMissingCoinsLabel(missing: ReadonlyArray<'white' | 'black'>): string {
+  if (missing.length === 2) return '1 White & 1 Black';
+  if (missing[0] === 'white') return '1 White';
+  return '1 Black';
+}
+
+function maybeTriggerTowerToss(
+  state: CarromGameState,
+  resumeTurn: PlayerSide,
+  baseMessage?: string,
+): boolean {
+  const missing = getTowerTossMissingCoins(state);
+  if (missing.length === 0) return false;
+
+  state.pieces = state.pieces.filter((p) => p.kind !== 'striker');
+  state.pendingToss = {
+    stage: 'calling',
+    missing,
+    callerSide: resumeTurn,
+    calls: { white: null, black: null },
+    flipResult: null,
+    winner: null,
+    chosenSupplier: null,
+    actualSupplier: null,
+    resumeTurn,
+    penaltyTriggered: false,
+    forcedFallback: false,
+    tossId: state.shotCount + 1,
+  };
+  state.turnPhase = 'toss';
+  const label = formatMissingCoinsLabel(missing);
+  state.statusMessage = baseMessage
+    ? `${baseMessage} · Coin Toss for ${label}`
+    : `Coin Toss! Call Heads or Tails to supply ${label}`;
+  state.statusTone = 'queen';
+  return true;
 }
 
 export function computeScoreBreakdown(
@@ -117,6 +200,7 @@ export function createNewCarromGame(config: CarromConfig): CarromGameState {
         }
       : undefined,
     pendingPenalty: null,
+    pendingToss: null,
     extraTurns: isTower ? { white: 0, black: 0 } : undefined,
     queenOwner: null,
     queenPendingFor: null,
@@ -132,8 +216,9 @@ function checkWinCondition(state: CarromGameState): CarromMatchResult | null {
   const blackLeft = getRemainingCoins(state, 'black');
 
   if (state.config.mode === 'tower') {
-    // Tower mode ends once all white & black coins have been cleared (so Queen can't deadlock)
-    if (whiteLeft > 0 || blackLeft > 0) {
+    // Tower mode continues until the Queen is pocketed & covered AND all other coins are cleared
+    const queenOnBoard = countCoinsOnBoard(state, 'queen') > 0;
+    if (queenOnBoard || state.queenPendingFor !== null || whiteLeft > 0 || blackLeft > 0) {
       return null;
     }
     const scores = computeScoreBreakdown(state);
@@ -372,16 +457,18 @@ function resolveTowerShotOutcome(
         nextTurn = opponent;
       }
 
-      state.currentTurn = nextTurn;
-      state.strikerX = findNearestValidStrikerX(
-        state.pieces,
-        BOARD_CENTER,
-        getBaselineY(state.currentTurn),
-      );
-      state.pieces.push(createStrikerPiece(state.strikerX, state.currentTurn));
-      state.turnPhase = 'aiming';
-      state.statusMessage = message || null;
-      state.statusTone = tone;
+      if (!maybeTriggerTowerToss(state, nextTurn, message || undefined)) {
+        state.currentTurn = nextTurn;
+        state.strikerX = findNearestValidStrikerX(
+          state.pieces,
+          BOARD_CENTER,
+          getBaselineY(state.currentTurn),
+        );
+        state.pieces.push(createStrikerPiece(state.strikerX, state.currentTurn));
+        state.turnPhase = 'aiming';
+        state.statusMessage = message || null;
+        state.statusTone = tone;
+      }
     }
   }
 
@@ -450,19 +537,182 @@ export function applyTowerFoulChoice(
     state.statusMessage = result.reason;
     state.statusTone = result.winner === 'draw' ? 'neutral' : 'good';
   } else {
-    state.currentTurn = getOppositeSide(side);
-    state.strikerX = findNearestValidStrikerX(
-      state.pieces,
-      BOARD_CENTER,
-      getBaselineY(state.currentTurn),
-    );
-    state.pieces.push(createStrikerPiece(state.strikerX, state.currentTurn));
-    state.turnPhase = 'aiming';
-    state.statusMessage = message;
-    state.statusTone = 'foul';
+    const nextTurn = getOppositeSide(side);
+    if (!maybeTriggerTowerToss(state, nextTurn, message)) {
+      state.currentTurn = nextTurn;
+      state.strikerX = findNearestValidStrikerX(
+        state.pieces,
+        BOARD_CENTER,
+        getBaselineY(state.currentTurn),
+      );
+      state.pieces.push(createStrikerPiece(state.strikerX, state.currentTurn));
+      state.turnPhase = 'aiming';
+      state.statusMessage = message;
+      state.statusTone = 'foul';
+    }
   }
 
   return { ok: true, message };
+}
+
+/**
+ * Records a Heads/Tails call for a pending Tower coin toss and flips the coin.
+ * Pass `flipResultOverride` in server-authoritative or unit-test contexts.
+ */
+export function callTowerCoinToss(
+  state: CarromGameState,
+  callerSide: PlayerSide,
+  face: CoinFace,
+  flipResultOverride?: CoinFace,
+): { ok: boolean; error?: string; flipResult?: CoinFace; winner?: PlayerSide } {
+  if (state.config.mode !== 'tower' || state.turnPhase !== 'toss' || !state.pendingToss) {
+    return { ok: false, error: 'No coin toss is currently pending.' };
+  }
+  const toss = state.pendingToss;
+  if (toss.stage !== 'calling') {
+    return { ok: false, error: 'The coin has already been flipped.' };
+  }
+  if (face !== 'heads' && face !== 'tails') {
+    return { ok: false, error: 'Choose Heads or Tails.' };
+  }
+
+  const oppositeSide = getOppositeSide(callerSide);
+  const oppositeFace: CoinFace = face === 'heads' ? 'tails' : 'heads';
+  const flipResult: CoinFace =
+    flipResultOverride ?? (Math.random() < 0.5 ? 'heads' : 'tails');
+  const winner: PlayerSide = flipResult === face ? callerSide : oppositeSide;
+
+  toss.callerSide = callerSide;
+  toss.calls =
+    callerSide === 'white'
+      ? { white: face, black: oppositeFace }
+      : { white: oppositeFace, black: face };
+  toss.flipResult = flipResult;
+  toss.winner = winner;
+  toss.stage = 'choose-supplier';
+
+  const winnerName = winner === 'white' ? state.config.whiteName : state.config.blackName;
+  state.statusMessage = `${flipResult === 'heads' ? 'Heads' : 'Tails'}! ${winnerName} wins the toss`;
+  state.statusTone = 'queen';
+
+  return { ok: true, flipResult, winner };
+}
+
+/**
+ * Applies the toss winner's choice of who supplies the missing coin(s) to the Tower board.
+ * If the loser lacks sufficient material, the winner supplies the coin(s) and gets 2 consecutive turns.
+ */
+export function applyTowerTossChoice(
+  state: CarromGameState,
+  actorSide: PlayerSide,
+  choice: TowerTossSupplyChoice,
+): {
+  ok: boolean;
+  error?: string;
+  message?: string;
+  penaltyTriggered?: boolean;
+  forcedFallback?: boolean;
+} {
+  if (state.config.mode !== 'tower' || state.turnPhase !== 'toss' || !state.pendingToss) {
+    return { ok: false, error: 'No coin toss is currently pending.' };
+  }
+  const toss = state.pendingToss;
+  if (toss.stage !== 'choose-supplier' || !toss.winner) {
+    return { ok: false, error: 'Flip the coin before choosing who supplies.' };
+  }
+  if (toss.winner !== actorSide) {
+    return { ok: false, error: 'Only the toss winner can choose who supplies the coin(s).' };
+  }
+  if (choice !== 'self' && choice !== 'opponent') {
+    return { ok: false, error: 'Invalid supply choice.' };
+  }
+
+  const pp = ensureTowerPlayerPotted(state);
+  const extraTurns = ensureExtraTurns(state);
+  const winner = toss.winner;
+  const loser = getOppositeSide(winner);
+  const winnerName = winner === 'white' ? state.config.whiteName : state.config.blackName;
+  const loserName = loser === 'white' ? state.config.whiteName : state.config.blackName;
+  const missing = toss.missing;
+  const missingLabel = formatMissingCoinsLabel(missing);
+
+  const canWinnerSupply = canSupplyTowerCoins(pp[winner], missing);
+  const canLoserSupply = canSupplyTowerCoins(pp[loser], missing);
+
+  let nextTurn: PlayerSide = toss.resumeTurn;
+  let penaltyTriggered = false;
+  let forcedFallback = false;
+  let message = '';
+  let tone: CarromGameState['statusTone'] = 'queen';
+
+  const respawnFrom = (side: PlayerSide, color: 'white' | 'black', idx: number) => {
+    pp[side][color] -= 1;
+    placeRespawnedPiece(
+      state.pieces,
+      color,
+      `${color[0]}-toss-${toss.tossId}-${idx}-${state.pieces.length}`,
+    );
+  };
+
+  if (!canWinnerSupply && !canLoserSupply) {
+    // Rare split-material edge case (missing W+B while one holds all 9W and the other holds all 9B)
+    forcedFallback = true;
+    missing.forEach((color, idx) => {
+      const donor: PlayerSide = pp[winner][color] > 0 ? winner : loser;
+      respawnFrom(donor, color, idx);
+    });
+    toss.chosenSupplier = choice === 'self' ? winner : loser;
+    toss.actualSupplier = null;
+    toss.forcedFallback = true;
+    message = `Split supply: ${missingLabel} returned (1 from each player)`;
+  } else if (choice === 'self') {
+    if (!canWinnerSupply) {
+      return { ok: false, error: 'You do not have the required coin(s) to supply.' };
+    }
+    missing.forEach((color, idx) => respawnFrom(winner, color, idx));
+    toss.chosenSupplier = winner;
+    toss.actualSupplier = winner;
+    message = `${winnerName} supplied ${missingLabel} to the board`;
+  } else if (canLoserSupply) {
+    missing.forEach((color, idx) => respawnFrom(loser, color, idx));
+    toss.chosenSupplier = loser;
+    toss.actualSupplier = loser;
+    message = `${loserName} supplied ${missingLabel} to the board`;
+  } else {
+    // Loser lacks sufficient material: winner supplies & loser sits out 2 rounds (winner shoots twice)
+    missing.forEach((color, idx) => respawnFrom(winner, color, idx));
+    extraTurns[winner] += 1;
+    nextTurn = winner;
+    penaltyTriggered = true;
+    tone = 'foul';
+    toss.chosenSupplier = loser;
+    toss.actualSupplier = winner;
+    toss.penaltyTriggered = true;
+    if (state.queenPendingFor && state.queenPendingFor !== winner) {
+      placeRespawnedPiece(state.pieces, 'queen', 'queen');
+      state.queenPendingFor = null;
+      state.queenCoverProgress = null;
+    }
+    message = `${loserName} lacked material · ${winnerName} supplied ${missingLabel} & gets 2 turns!`;
+  }
+
+  state.pendingToss = null;
+  state.pottedCounts.white = COINS_PER_PLAYER - countCoinsOnBoard(state, 'white');
+  state.pottedCounts.black = COINS_PER_PLAYER - countCoinsOnBoard(state, 'black');
+  state.pieces = state.pieces.filter((p) => p.kind !== 'striker');
+
+  state.currentTurn = nextTurn;
+  state.strikerX = findNearestValidStrikerX(
+    state.pieces,
+    BOARD_CENTER,
+    getBaselineY(state.currentTurn),
+  );
+  state.pieces.push(createStrikerPiece(state.strikerX, state.currentTurn));
+  state.turnPhase = 'aiming';
+  state.statusMessage = message;
+  state.statusTone = tone;
+
+  return { ok: true, message, penaltyTriggered, forcedFallback };
 }
 
 /**

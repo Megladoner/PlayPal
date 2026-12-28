@@ -3,7 +3,7 @@ import {
   type CarromEngineActionResult,
   type PersistedCarromRoomState,
 } from './carromRoomEngine';
-import type { CarromMatchMode, TowerFoulChoice } from './carromTypes';
+import type { CarromMatchMode, CoinFace, TowerFoulChoice, TowerTossSupplyChoice } from './carromTypes';
 import {
   formatCarromOnlineError,
   getCarromWsBaseUrl,
@@ -57,6 +57,8 @@ interface BcActionMessage {
     | 'swap_spectator'
     | 'carrom_shoot'
     | 'foul_return'
+    | 'toss_call'
+    | 'toss_choose'
     | 'striker_preview'
     | 'resign'
     | 'rematch'
@@ -561,6 +563,16 @@ export class CarromRoomClient {
           choice: payload.choice,
         });
         break;
+      case 'toss_call':
+        result = engine.handleTowerTossCall(participant.role, {
+          face: payload.face,
+        });
+        break;
+      case 'toss_choose':
+        result = engine.handleTowerTossChoice(participant.role, {
+          choice: payload.choice,
+        });
+        break;
       case 'resign':
         result = engine.handleResign(participant.role);
         break;
@@ -720,6 +732,20 @@ export class CarromRoomClient {
       return this.postBcAction('foul_return', { choice });
     }
     return this.rawSend({ type: 'foul_return', choice });
+  }
+
+  public sendTossCall(face: CoinFace): boolean {
+    if (this.useLocalFallback) {
+      return this.postBcAction('toss_call', { face });
+    }
+    return this.rawSend({ type: 'toss_call', face });
+  }
+
+  public sendTossChoose(choice: TowerTossSupplyChoice): boolean {
+    if (this.useLocalFallback) {
+      return this.postBcAction('toss_choose', { choice });
+    }
+    return this.rawSend({ type: 'toss_choose', choice });
   }
 
   public sendResign(): boolean {

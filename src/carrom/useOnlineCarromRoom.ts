@@ -4,7 +4,7 @@ import {
   CarromRoomClient,
   type CarromConnectionStatus,
 } from './carromRoomClient';
-import type { CarromMatchMode, TowerFoulChoice } from './carromTypes';
+import type { CarromMatchMode, CoinFace, TowerFoulChoice, TowerTossSupplyChoice } from './carromTypes';
 import {
   CARROM_AVATAR_URL_PREFIX,
   clearLastOnlineCarromRoom,
@@ -292,6 +292,14 @@ export function useOnlineCarromRoom({
     (choice: TowerFoulChoice) => clientRef.current?.sendFoulReturn(choice) ?? false,
     [],
   );
+  const sendTossCall = useCallback(
+    (face: CoinFace) => clientRef.current?.sendTossCall(face) ?? false,
+    [],
+  );
+  const sendTossChoose = useCallback(
+    (choice: TowerTossSupplyChoice) => clientRef.current?.sendTossChoose(choice) ?? false,
+    [],
+  );
   const sendResign = useCallback(() => clientRef.current?.sendResign() ?? false, []);
   const sendRematch = useCallback(() => clientRef.current?.sendRematch() ?? false, []);
   const sendChat = useCallback((text: string) => clientRef.current?.sendChat(text) ?? false, []);
@@ -316,6 +324,8 @@ export function useOnlineCarromRoom({
       sendStrikerPreview,
       sendShoot,
       sendFoulReturn,
+      sendTossCall,
+      sendTossChoose,
       sendResign,
       sendRematch,
       sendChat,
@@ -339,6 +349,8 @@ export function useOnlineCarromRoom({
       sendStartGame,
       sendStrikerPreview,
       sendSwapSpectator,
+      sendTossCall,
+      sendTossChoose,
       snapshot,
       unreadChat,
     ],

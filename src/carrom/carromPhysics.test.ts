@@ -14,9 +14,12 @@ import {
 } from './carromPhysics';
 import {
   applyTowerFoulChoice,
+  applyTowerTossChoice,
+  callTowerCoinToss,
   computeScoreBreakdown,
   countCoinsOnBoard,
   createNewCarromGame,
+  getTowerTossMissingCoins,
   resolveShotOutcome,
 } from './carromRules';
 import {
@@ -558,5 +561,161 @@ describe('Carrom Tower mode', () => {
     assert.equal(qFoul.queenCoverProgress, null);
     assert.equal(countCoinsOnBoard(qFoul, 'queen'), 1);
     assert.equal(qFoul.currentTurn, 'black');
+  });
+
+  it('requires Queen to be pocketed & covered to win and triggers coin toss when colors are missing', () => {
+    // 1. Only Queen left (0W, 0B) -> game does NOT end; triggers toss for ['white', 'black']
+    const queenAlone = createNewCarromGame({ mode: 'tower', whiteName: 'Alice', blackName: 'Bob' });
+    queenAlone.playerPotted = {
+      white: { white: 4, black: 4 },
+      black: { white: 4, black: 5 },
+    };
+    queenAlone.pieces = queenAlone.pieces.filter(
+      (p) => p.kind === 'striker' || p.kind === 'queen' || p.id === 'w-1',
+    );
+    // Simulate potting the last white coin while Queen stays on board
+    queenAlone.pieces = queenAlone.pieces.filter((p) => p.id !== 'w-1');
+    resolveShotOutcome(queenAlone, ['white']);
+    assert.equal(queenAlone.result, null);
+    assert.equal(queenAlone.turnPhase, 'toss');
+    assert.deepEqual(queenAlone.pendingToss?.missing, ['white', 'black']);
+    assert.equal(queenAlone.pendingToss?.stage, 'calling');
+
+    // Deterministic call & flip: White calls heads, flip is tails -> Black wins toss
+    const callRes = callTowerCoinToss(queenAlone, 'white', 'heads', 'tails');
+    assert.equal(callRes.ok, true);
+    assert.equal(callRes.winner, 'black');
+    assert.deepEqual(queenAlone.pendingToss?.calls, { white: 'heads', black: 'tails' });
+    assert.equal(queenAlone.pendingToss?.stage, 'choose-supplier');
+
+    // Loser cannot choose supplier
+    assert.equal(applyTowerTossChoice(queenAlone, 'white', 'self').ok, false);
+    // Winner (Black) chooses opponent (White) to supply 1W + 1B
+    const chooseRes = applyTowerTossChoice(queenAlone, 'black', 'opponent');
+    assert.equal(chooseRes.ok, true);
+    assert.equal(queenAlone.turnPhase, 'aiming');
+    assert.equal(queenAlone.pendingToss, null);
+    assert.equal(countCoinsOnBoard(queenAlone, 'white'), 1);
+    assert.equal(countCoinsOnBoard(queenAlone, 'black'), 1);
+    assert.deepEqual(queenAlone.playerPotted.white, { white: 4, black: 3 });
+
+    // 2. Queen on board + only White left -> triggers toss for ['black']
+    const onlyWhite = createNewCarromGame({ mode: 'tower', whiteName: 'Alice', blackName: 'Bob' });
+    onlyWhite.playerPotted = {
+      white: { white: 4, black: 5 },
+      black: { white: 3, black: 4 },
+    };
+    onlyWhite.pieces = onlyWhite.pieces.filter(
+      (p) => p.kind === 'striker' || p.kind === 'queen' || p.id === 'w-1' || p.id === 'w-2',
+    );
+    assert.deepEqual(getTowerTossMissingCoins(onlyWhite), ['black']);
+    resolveShotOutcome(onlyWhite, []);
+    assert.equal(onlyWhite.turnPhase, 'toss');
+    assert.deepEqual(onlyWhite.pendingToss?.missing, ['black']);
+    callTowerCoinToss(onlyWhite, 'black', 'tails', 'tails');
+    assert.equal(onlyWhite.pendingToss?.winner, 'black');
+    // Winner chooses 'self' to supply 1 Black coin
+    assert.equal(applyTowerTossChoice(onlyWhite, 'black', 'self').ok, true);
+    assert.equal(countCoinsOnBoard(onlyWhite, 'black'), 1);
+    assert.deepEqual(onlyWhite.playerPotted.black, { white: 3, black: 3 });
+
+    // 3. Repeated toss when Queen is still on board after clearing the supplied coin again
+    onlyWhite.pieces = onlyWhite.pieces.filter((p) => p.kind !== 'black');
+    onlyWhite.playerPotted.black.black += 1;
+    resolveShotOutcome(onlyWhite, ['black']);
+    assert.equal(onlyWhite.turnPhase, 'toss');
+    assert.deepEqual(onlyWhite.pendingToss?.missing, ['black']);
+
+    // 4. Queen pending (off board) and missing required cover color triggers toss
+    const pendingMissing = createNewCarromGame({ mode: 'tower', whiteName: 'Alice', blackName: 'Bob' });
+    pendingMissing.playerPotted = {
+      white: { white: 4, black: 5 },
+      black: { white: 5, black: 4 },
+    };
+    pendingMissing.pieces = pendingMissing.pieces.filter((p) => p.kind === 'striker' || p.kind === 'queen');
+    pendingMissing.pieces = pendingMissing.pieces.filter((p) => p.kind !== 'queen');
+    resolveShotOutcome(pendingMissing, ['queen']);
+    assert.equal(pendingMissing.queenPendingFor, 'white');
+    assert.equal(pendingMissing.turnPhase, 'toss');
+    assert.deepEqual(pendingMissing.pendingToss?.missing, ['white', 'black']);
+
+    // 5. Insufficient material: loser lacks required coin -> winner supplies & gets 2 turns back-to-back
+    const shortLoser = createNewCarromGame({ mode: 'tower', whiteName: 'Alice', blackName: 'Bob' });
+    shortLoser.playerPotted = {
+      white: { white: 0, black: 9 }, // Alice holds 0 White
+      black: { white: 8, black: 0 }, // Bob holds 8 White
+    };
+    shortLoser.pieces = shortLoser.pieces.filter(
+      (p) => p.kind === 'striker' || p.kind === 'queen' || p.id === 'b-1',
+    );
+    resolveShotOutcome(shortLoser, []); // black on board, 0 white left
+    assert.equal(shortLoser.turnPhase, 'toss');
+    assert.deepEqual(shortLoser.pendingToss?.missing, ['white']);
+    callTowerCoinToss(shortLoser, 'black', 'heads', 'heads'); // Bob wins; Alice (loser) has 0 White
+    // Winner Bob cannot choose 'self' to fail? No, Bob HAS white, so Bob CAN choose 'opponent' to trigger penalty
+    const penRes = applyTowerTossChoice(shortLoser, 'black', 'opponent');
+    assert.equal(penRes.ok, true);
+    assert.equal(penRes.penaltyTriggered, true);
+    assert.equal(shortLoser.currentTurn, 'black');
+    assert.equal(shortLoser.extraTurns?.black, 1);
+    assert.equal(countCoinsOnBoard(shortLoser, 'white'), 1);
+    assert.deepEqual(shortLoser.playerPotted.black, { white: 7, black: 0 });
+    // Bob misses his 1st turn -> keeps turn for 2nd back-to-back turn
+    resolveShotOutcome(shortLoser, []);
+    assert.equal(shortLoser.currentTurn, 'black');
+    assert.equal(shortLoser.extraTurns?.black, 0);
+    // Bob misses his 2nd turn -> turn passes to Alice
+    resolveShotOutcome(shortLoser, []);
+    assert.equal(shortLoser.currentTurn, 'white');
+
+    // 6. Rare split-supply edge case: missing W+B where White holds 9W/0B and Black holds 0W/9B
+    const split = createNewCarromGame({ mode: 'tower', whiteName: 'Alice', blackName: 'Bob' });
+    split.playerPotted = {
+      white: { white: 9, black: 0 },
+      black: { white: 0, black: 9 },
+    };
+    split.pieces = split.pieces.filter((p) => p.kind === 'striker' || p.kind === 'queen');
+    resolveShotOutcome(split, []);
+    assert.equal(split.turnPhase, 'toss');
+    callTowerCoinToss(split, 'white', 'heads', 'heads');
+    const splitRes = applyTowerTossChoice(split, 'white', 'self');
+    assert.equal(splitRes.ok, true);
+    assert.equal(splitRes.forcedFallback, true);
+    assert.equal(countCoinsOnBoard(split, 'white'), 1);
+    assert.equal(countCoinsOnBoard(split, 'black'), 1);
+    assert.deepEqual(split.playerPotted.white, { white: 8, black: 0 });
+    assert.deepEqual(split.playerPotted.black, { white: 0, black: 8 });
+
+    // 7. Foul penalty resolves BEFORE checking coin toss trigger
+    const foulThenToss = createNewCarromGame({ mode: 'tower', whiteName: 'Alice', blackName: 'Bob' });
+    foulThenToss.playerPotted = {
+      white: { white: 4, black: 5 },
+      black: { white: 5, black: 4 },
+    };
+    foulThenToss.pieces = foulThenToss.pieces.filter((p) => p.kind === 'striker' || p.kind === 'queen');
+    resolveShotOutcome(foulThenToss, ['striker']);
+    assert.equal(foulThenToss.turnPhase, 'penalty'); // foul modal FIRST
+    // Returning 1 White leaves Queen + 1 White (still missing Black!) -> triggers toss for ['black']
+    assert.equal(applyTowerFoulChoice(foulThenToss, 'white', 'white').ok, true);
+    assert.equal(foulThenToss.turnPhase, 'toss');
+    assert.deepEqual(foulThenToss.pendingToss?.missing, ['black']);
+
+    // 8. Match ends cleanly only once Queen is covered AND all white & black coins are gone
+    const finishGame = createNewCarromGame({ mode: 'tower', whiteName: 'Alice', blackName: 'Bob' });
+    finishGame.playerPotted = {
+      white: { white: 4, black: 5 },
+      black: { white: 4, black: 4 },
+    };
+    finishGame.queenPendingFor = 'black';
+    finishGame.queenCoverProgress = { white: false, black: false };
+    finishGame.currentTurn = 'black';
+    finishGame.pieces = finishGame.pieces.filter(
+      (p) => p.kind === 'striker' || p.id === 'w-1' || p.id === 'b-1',
+    );
+    finishGame.pieces = finishGame.pieces.filter((p) => p.id !== 'w-1' && p.id !== 'b-1');
+    const fin = resolveShotOutcome(finishGame, ['white', 'black']);
+    assert.equal(fin.queenCoveredBy, 'black');
+    assert.equal(finishGame.turnPhase, 'gameover');
+    assert.equal(finishGame.result?.winner, 'black');
   });
 });

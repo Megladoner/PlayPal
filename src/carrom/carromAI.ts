@@ -204,6 +204,7 @@ function cloneGameStateForRollout(state: CarromGameState): CarromGameState {
         }
       : {}),
     pendingPenalty: state.pendingPenalty ? { ...state.pendingPenalty } : null,
+    pendingToss: null,
     ...(state.extraTurns ? { extraTurns: { ...state.extraTurns } } : {}),
     queenOwner: state.queenOwner,
     queenPendingFor: state.queenPendingFor,

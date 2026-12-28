@@ -1387,11 +1387,11 @@
 }
 
 .toss-coin-face-heads {
-  transform: translateZ(4px);
+  transform: translateZ(2.5px);
 }
 
 .toss-coin-face-tails {
-  transform: rotateX(180deg) translateZ(4px);
+  transform: rotateX(180deg) translateZ(2.5px);
 }
 
 .toss-coin-sheen {

@@ -220,7 +220,7 @@ function TailsCoinSvg() {
   );
 }
 
-const EDGE_SLICES_Z = [-3, -2, -1, 0, 1, 2, 3];
+const EDGE_SLICES_Z = [-2, 0, 2];
 
 function MissingCoinsBadges({ missing }: { missing: ReadonlyArray<'white' | 'black'> }) {
   return (

@@ -8,6 +8,7 @@ import {
   History,
   Link2,
   Play,
+  RotateCcw,
   RotateCw,
   Shuffle,
   Users,
@@ -20,6 +21,7 @@ import { SlidingPillGroup } from '../components/SlidingPill';
 import type { UserProfile } from '../profile/profileStore';
 import { STATS_MERGED_EVENT, STATS_UPDATED_EVENT } from '../sync/events';
 import {
+  computeChessDetailedStats,
   formatChessDuration,
   formatChessEndReason,
   formatChessGameDateGroup,
@@ -27,6 +29,7 @@ import {
   formatChessModeLabel,
   formatChessResultLabel,
   loadChessStats,
+  resetChessStats,
   type ChessStatsStore,
   type SavedChessGame,
 } from './chessStats';
@@ -112,12 +115,21 @@ export function ChessHub({
   const [localJoinError, setLocalJoinError] = useState<string | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
   const [showReplays, setShowReplays] = useState(false);
+  const [statsTab, setStatsTab] = useState<'ai' | 'online' | 'local'>('ai');
+  const [confirmReset, setConfirmReset] = useState(false);
   const [chessStats, setChessStats] = useState<ChessStatsStore>(() => loadChessStats());
 
   const handleOpenStats = () => {
     setChessStats(loadChessStats());
     setShowReplays(false);
+    setConfirmReset(false);
     setStatsOpen(true);
+  };
+
+  const handleConfirmResetStats = () => {
+    const next = resetChessStats();
+    setChessStats(next);
+    setConfirmReset(false);
   };
 
   useEffect(() => {
@@ -136,11 +148,14 @@ export function ChessHub({
       if (e.key === 'Escape') {
         setStatsOpen(false);
         setShowReplays(false);
+        setConfirmReset(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [statsOpen]);
+
+  const detailed = useMemo(() => computeChessDetailedStats(chessStats), [chessStats]);
 
   const replayGroups = useMemo(() => {
     const sorted = [...chessStats.recentGames].sort((a, b) => b.playedAt - a.playedAt);
@@ -662,6 +677,7 @@ export function ChessHub({
           onClick={() => {
             setStatsOpen(false);
             setShowReplays(false);
+            setConfirmReset(false);
           }}
         >
           <div
@@ -669,7 +685,7 @@ export function ChessHub({
             aria-modal="true"
             aria-label={showReplays ? 'Chess Replays' : 'Chess Stats'}
             data-testid="chess-stats-modal"
-            className="ui-modal-card player-card-frame w-full max-w-[420px] rounded-2xl p-5 flex flex-col gap-3.5 max-h-[88dvh] overflow-y-auto"
+            className="ui-modal-card player-card-frame w-full max-w-[440px] rounded-2xl p-5 flex flex-col gap-3.5 max-h-[88dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">
@@ -697,6 +713,7 @@ export function ChessHub({
                 onClick={() => {
                   setStatsOpen(false);
                   setShowReplays(false);
+                  setConfirmReset(false);
                 }}
                 className="w-8 h-8 rounded-lg bg-[#052654] hover:bg-[#083875] text-blue-100 inline-flex items-center justify-center cursor-pointer shrink-0"
               >
@@ -705,75 +722,379 @@ export function ChessHub({
             </div>
 
             {!showReplays ? (
-              <div
-                className="rounded-2xl bg-[#052654] border border-amber-400/50 p-4 flex flex-col gap-3"
-                data-testid="chess-stats-card"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="font-display text-base font-bold text-white">Lifetime Totals</div>
-                  <div className="text-xs font-bold text-amber-300 tabular-nums" data-testid="stat-chess-played">
-                    {chessStats.totals.played} Played
+              (() => {
+                const aiDecided = detailed.computer.wins + detailed.computer.losses;
+                const aiWinRate = aiDecided > 0 ? Math.round((detailed.computer.wins / aiDecided) * 100) : 0;
+                const onlineDecided = detailed.online.wins + detailed.online.losses;
+                const onlineWinRate = onlineDecided > 0 ? Math.round((detailed.online.wins / onlineDecided) * 100) : 0;
+                const renderRecentList = (games: SavedChessGame[], emptyText: string) => (
+                  <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="text-[11px] font-semibold text-blue-100/80">
+                        Recent Matches
+                      </span>
+                      <span className="text-[10px] text-blue-200/65 tabular-nums">
+                        {games.length} saved
+                      </span>
+                    </div>
+                    {games.length === 0 ? (
+                      <div className="text-xs text-blue-200/65 text-center py-4">{emptyText}</div>
+                    ) : (
+                      <div className="divide-y divide-white/10 text-xs max-h-[210px] overflow-y-auto pr-0.5">
+                        {games.slice(0, 12).map((game) => {
+                          const outcomeStyle =
+                            game.outcome === 'win'
+                              ? 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35'
+                              : game.outcome === 'loss'
+                                ? 'text-rose-300 bg-rose-500/15 border-rose-400/35'
+                                : 'text-amber-300 bg-amber-500/15 border-amber-400/35';
+                          const fullMoves = Math.ceil(game.movesSan.length / 2);
+                          const duration = formatChessDuration(game.durationMs);
+                          const isClickable = Boolean(onOpenSavedChessGame);
+                          return (
+                            <button
+                              key={game.id}
+                              type="button"
+                              disabled={!isClickable}
+                              onClick={() => {
+                                setStatsOpen(false);
+                                setShowReplays(false);
+                                onOpenSavedChessGame?.(game);
+                              }}
+                              className="w-full py-2 first:pt-0.5 last:pb-0.5 flex items-center justify-between gap-2 text-left hover:bg-white/5 disabled:hover:bg-transparent rounded-md px-1 -mx-1 transition-colors cursor-pointer disabled:cursor-default"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="font-semibold text-white truncate">
+                                    vs {game.opponentName}
+                                  </span>
+                                  {game.timeControlLabel && (
+                                    <span className="px-1.5 py-0.5 rounded bg-[#041d42] border border-white/10 text-[9px] font-semibold text-blue-200/80 shrink-0">
+                                      {game.timeControlLabel}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-blue-200/70 tabular-nums mt-0.5">
+                                  {formatChessEndReason(game.endReason)} · {fullMoves} {fullMoves === 1 ? 'move' : 'moves'}
+                                  {duration ? ` · ${duration}` : ''} · {game.playerSide === 'w' ? 'White' : 'Black'}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className={`px-1.5 py-0.5 rounded-md border text-[10px] font-bold ${outcomeStyle}`}>
+                                  {formatChessResultLabel(game.outcome)}
+                                </span>
+                                {isClickable && <ChevronRight className="w-3.5 h-3.5 text-blue-200/60" />}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                </div>
+                );
+                const renderEndingsGrid = (endings: typeof detailed.computer.endings) => (
+                  <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
+                    <div className="text-[11px] font-semibold text-blue-100/80 mb-2">
+                      By Ending
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5 text-center tabular-nums text-xs">
+                      <div className="rounded-lg bg-[#041d42] border border-white/10 py-1.5 px-1">
+                        <div className="font-bold text-emerald-300">{endings.checkmate}</div>
+                        <div className="text-[9px] text-blue-100/65">Mate</div>
+                      </div>
+                      <div className="rounded-lg bg-[#041d42] border border-white/10 py-1.5 px-1">
+                        <div className="font-bold text-rose-300">{endings.resign}</div>
+                        <div className="text-[9px] text-blue-100/65">Resign</div>
+                      </div>
+                      <div className="rounded-lg bg-[#041d42] border border-white/10 py-1.5 px-1">
+                        <div className="font-bold text-amber-300">{endings.timeout}</div>
+                        <div className="text-[9px] text-blue-100/65">Flag</div>
+                      </div>
+                      <div className="rounded-lg bg-[#041d42] border border-white/10 py-1.5 px-1">
+                        <div className="font-bold text-sky-200">{endings.draw + endings.disconnect}</div>
+                        <div className="text-[9px] text-blue-100/65">Draw/DC</div>
+                      </div>
+                    </div>
+                  </div>
+                );
 
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
-                    <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-chess-ai">
-                      {chessStats.totals.computer}
-                    </div>
-                    <div className="text-[11px] font-medium text-blue-200/85">Vs Computer</div>
-                  </div>
-                  <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
-                    <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-chess-rooms">
-                      {chessStats.totals.online}
-                    </div>
-                    <div className="text-[11px] font-medium text-blue-200/85">Rooms</div>
-                  </div>
-                  <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
-                    <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-chess-local">
-                      {chessStats.totals.local}
-                    </div>
-                    <div className="text-[11px] font-medium text-blue-200/85">Local</div>
-                  </div>
-                </div>
+                return (
+                  <div className="flex flex-col gap-3" data-testid="chess-stats-card">
+                    <SlidingPillGroup
+                      activeKey={statsTab}
+                      role="tablist"
+                      ariaLabel="Chess stats view"
+                      className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#052654]"
+                      pillClassName="bg-amber-400 shadow-sm rounded-lg"
+                    >
+                      {(
+                        [
+                          ['ai', 'Vs Computer'],
+                          ['online', 'Online'],
+                          ['local', 'Local'],
+                        ] as const
+                      ).map(([tab, label]) => {
+                        const active = statsTab === tab;
+                        return (
+                          <button
+                            key={tab}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => setStatsTab(tab)}
+                            className={`relative z-10 h-8 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                              active ? 'text-[#052654]' : 'text-blue-100/80 hover:text-white'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </SlidingPillGroup>
 
-                <div className="grid grid-cols-3 gap-2 pt-1 border-t border-white/10 text-center">
-                  <div>
-                    <div className="text-sm font-bold text-emerald-300 tabular-nums" data-testid="stat-chess-wins">
-                      {chessStats.totals.wins}
-                    </div>
-                    <div className="text-[10px] text-blue-200/80">Wins</div>
-                  </div>
-                  <div>
-                    <div className="text-sm font-bold text-rose-300 tabular-nums" data-testid="stat-chess-losses">
-                      {chessStats.totals.losses}
-                    </div>
-                    <div className="text-[10px] text-blue-200/80">Losses</div>
-                  </div>
-                  <div>
-                    <div className="text-sm font-bold text-amber-300 tabular-nums" data-testid="stat-chess-draws">
-                      {chessStats.totals.draws}
-                    </div>
-                    <div className="text-[10px] text-blue-200/80">Draws</div>
-                  </div>
-                </div>
+                    {statsTab === 'ai' && (
+                      <div className="flex flex-col gap-3">
+                        <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                          <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                            <div className="text-lg font-display font-bold text-white" data-testid="stat-chess-wins">
+                              {detailed.computer.wins}–{detailed.computer.losses}
+                            </div>
+                            <div className="text-[10px] font-medium text-blue-100/70">
+                              W–L ({aiWinRate}%)
+                            </div>
+                          </div>
+                          <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                            <div className="text-lg font-display font-bold text-amber-300">
+                              {detailed.computer.currentStreak}
+                            </div>
+                            <div className="text-[10px] font-medium text-blue-100/70">
+                              Streak (Best {detailed.computer.bestStreak})
+                            </div>
+                          </div>
+                          <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                            <div className="text-lg font-display font-bold text-emerald-300">
+                              {detailed.computer.endings.checkmate}
+                            </div>
+                            <div className="text-[10px] font-medium text-blue-100/70">Checkmates</div>
+                          </div>
+                        </div>
 
-                <button
-                  type="button"
-                  data-testid="chess-replays-button"
-                  onClick={() => setShowReplays(true)}
-                  className="w-full h-9 px-3 rounded-xl bg-[#083875] hover:bg-[#0b4ca0] border border-white/15 flex items-center justify-between gap-2 text-xs font-semibold text-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-                >
-                  <span className="inline-flex items-center gap-1.5 min-w-0">
-                    <History className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                    <span>Replays</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-blue-200/85 tabular-nums shrink-0">
-                    <span>{chessStats.recentGames.length}</span>
-                    <ChevronRight className="w-4 h-4 text-blue-200/70" />
-                  </span>
-                </button>
-              </div>
+                        <div className="grid grid-cols-3 gap-2 text-center tabular-nums text-xs">
+                          <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                            <div className="font-bold text-white" data-testid="stat-chess-ai">
+                              {detailed.computer.played}
+                            </div>
+                            <div className="text-[10px] text-blue-100/65">Played</div>
+                          </div>
+                          <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                            <div className="font-bold text-amber-200" data-testid="stat-chess-draws">
+                              {detailed.computer.draws}
+                            </div>
+                            <div className="text-[10px] text-blue-100/65">Draws</div>
+                          </div>
+                          <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                            <div className="font-bold text-sky-200">{detailed.computer.avgMoves}</div>
+                            <div className="text-[10px] text-blue-100/65">Avg Moves</div>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
+                          <div className="text-[11px] font-semibold text-blue-100/80 mb-2">
+                            Vs Computer by Level
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5 text-xs tabular-nums">
+                            {CHESS_AI_LEVELS.map((lvl, idx) => {
+                              const rec = detailed.computer.byLevel[idx] ?? { wins: 0, losses: 0, draws: 0 };
+                              return (
+                                <div
+                                  key={lvl.id}
+                                  className="rounded-lg bg-[#041d42] border border-white/10 px-2.5 py-1.5 flex items-center justify-between gap-2"
+                                >
+                                  <span className="font-semibold text-blue-100 truncate">{lvl.label}</span>
+                                  <span className="font-bold text-white shrink-0">
+                                    <span className="text-emerald-300">{rec.wins}</span>–
+                                    <span className="text-rose-300">{rec.losses}</span>
+                                    {rec.draws > 0 && (
+                                      <span className="text-amber-300">–{rec.draws}</span>
+                                    )}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {renderEndingsGrid(detailed.computer.endings)}
+
+                        <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
+                          <div className="flex items-center justify-between text-[11px] font-semibold text-blue-100/80 mb-2">
+                            <span>Lifetime Totals (All Modes)</span>
+                            <span className="text-amber-300 tabular-nums" data-testid="stat-chess-played">
+                              {chessStats.totals.played} Played
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5 text-center tabular-nums text-xs">
+                            <div className="rounded-lg bg-[#041d42] border border-white/10 py-1.5">
+                              <div className="font-bold text-emerald-300">{chessStats.totals.wins}</div>
+                              <div className="text-[10px] text-blue-100/65">Wins</div>
+                            </div>
+                            <div className="rounded-lg bg-[#041d42] border border-white/10 py-1.5">
+                              <div className="font-bold text-rose-300" data-testid="stat-chess-losses">
+                                {chessStats.totals.losses}
+                              </div>
+                              <div className="text-[10px] text-blue-100/65">Losses</div>
+                            </div>
+                            <div className="rounded-lg bg-[#041d42] border border-white/10 py-1.5">
+                              <div className="font-bold text-amber-300">{chessStats.totals.draws}</div>
+                              <div className="text-[10px] text-blue-100/65">Draws</div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {renderRecentList(detailed.computer.recentGames, 'No Vs Computer games yet.')}
+                      </div>
+                    )}
+
+                    {statsTab === 'online' && (
+                      <div className="flex flex-col gap-3">
+                        <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                          <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                            <div className="text-lg font-display font-bold text-white">
+                              {detailed.online.wins}–{detailed.online.losses}
+                            </div>
+                            <div className="text-[10px] font-medium text-blue-100/70">
+                              W–L ({onlineWinRate}%)
+                            </div>
+                          </div>
+                          <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                            <div className="text-lg font-display font-bold text-amber-300">
+                              {detailed.online.currentStreak}
+                            </div>
+                            <div className="text-[10px] font-medium text-blue-100/70">
+                              Streak (Best {detailed.online.bestStreak})
+                            </div>
+                          </div>
+                          <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                            <div className="text-lg font-display font-bold text-emerald-300">
+                              {detailed.online.endings.checkmate}
+                            </div>
+                            <div className="text-[10px] font-medium text-blue-100/70">Checkmates</div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 text-center tabular-nums text-xs">
+                          <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                            <div className="font-bold text-white" data-testid="stat-chess-rooms">
+                              {detailed.online.played}
+                            </div>
+                            <div className="text-[10px] text-blue-100/65">Played</div>
+                          </div>
+                          <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                            <div className="font-bold text-amber-200">{detailed.online.draws}</div>
+                            <div className="text-[10px] text-blue-100/65">Draws</div>
+                          </div>
+                          <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                            <div className="font-bold text-sky-200">{detailed.online.avgMoves}</div>
+                            <div className="text-[10px] text-blue-100/65">Avg Moves</div>
+                          </div>
+                        </div>
+
+                        {renderEndingsGrid(detailed.online.endings)}
+                        {renderRecentList(detailed.online.recentGames, 'No online room games yet.')}
+                      </div>
+                    )}
+
+                    {statsTab === 'local' && (
+                      <div className="flex flex-col gap-3">
+                        <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                          <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                            <div className="text-lg font-display font-bold text-white" data-testid="stat-chess-local">
+                              {detailed.local.played}
+                            </div>
+                            <div className="text-[10px] font-medium text-blue-100/70">Played</div>
+                          </div>
+                          <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                            <div className="text-lg font-display font-bold text-emerald-300">
+                              {detailed.local.whiteWins}
+                            </div>
+                            <div className="text-[10px] font-medium text-blue-100/70">White Wins</div>
+                          </div>
+                          <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                            <div className="text-lg font-display font-bold text-sky-200">
+                              {detailed.local.blackWins}
+                            </div>
+                            <div className="text-[10px] font-medium text-blue-100/70">Black Wins</div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 text-center tabular-nums text-xs">
+                          <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                            <div className="font-bold text-amber-200">{detailed.local.draws}</div>
+                            <div className="text-[10px] text-blue-100/65">Draws</div>
+                          </div>
+                          <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                            <div className="font-bold text-sky-200">{detailed.local.avgMoves}</div>
+                            <div className="text-[10px] text-blue-100/65">Avg Moves</div>
+                          </div>
+                        </div>
+
+                        {renderEndingsGrid(detailed.local.endings)}
+                        {renderRecentList(detailed.local.recentGames, 'No local pass-and-play games yet.')}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      data-testid="chess-replays-button"
+                      onClick={() => setShowReplays(true)}
+                      className="w-full h-10 px-3 rounded-xl bg-[#052654] hover:bg-[#083875] border border-white/15 flex items-center justify-between gap-2 text-xs font-semibold text-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                    >
+                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                        <History className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        <span>All Replays</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-blue-200/85 tabular-nums shrink-0">
+                        <span>{chessStats.recentGames.length}</span>
+                        <ChevronRight className="w-4 h-4 text-blue-200/70" />
+                      </span>
+                    </button>
+
+                    {confirmReset ? (
+                      <div className="rounded-xl bg-rose-950/60 border border-rose-400/50 p-3 flex flex-col gap-2">
+                        <p className="text-xs text-rose-100 text-center">
+                          Reset all saved Chess stats and replays? This cannot be undone.
+                        </p>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmReset(false)}
+                            className="h-9 rounded-lg bg-[#052654] border border-white/20 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleConfirmResetStats}
+                            className="h-9 rounded-lg bg-rose-500 hover:bg-rose-400 text-xs font-bold text-white cursor-pointer"
+                          >
+                            Reset Stats
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={chessStats.totals.played === 0 && chessStats.recentGames.length === 0}
+                        onClick={() => setConfirmReset(true)}
+                        className="w-full h-10 rounded-xl bg-[#052654] hover:bg-[#083875] disabled:opacity-40 disabled:cursor-not-allowed border border-white/20 text-xs font-semibold text-blue-100 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Reset Stats</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })()
             ) : (
               <div className="flex flex-col gap-3 ui-slide-left" data-testid="chess-replays-section">
                 <div className="flex items-center justify-between gap-2 px-0.5">

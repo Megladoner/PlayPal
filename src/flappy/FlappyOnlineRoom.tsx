@@ -220,11 +220,20 @@ export function FlappyOnlineRoom({
     if (snapshot?.status !== 'finished' || !snapshot.results || snapshot.isSpectator) return;
     const mine = snapshot.results.find((r) => r.id === snapshot.yourId);
     if (!mine) return;
+    const firstPlaceCount = snapshot.results.filter((r) => r.place === 1).length;
+    const isSoloFirst = mine.place === 1 && firstPlaceCount === 1 && snapshot.results.length > 1;
+    const isTie = mine.place === 1 && firstPlaceCount > 1;
     recordFlappyOnlineMatch({
       id: `room-${snapshot.roomCode}-${snapshot.gameNumber}-${snapshot.startedAt}`,
       score: mine.score,
       // A shared first place is a tie, not a win.
-      won: mine.place === 1 && snapshot.results.filter((r) => r.place === 1).length === 1 && snapshot.results.length > 1,
+      won: isSoloFirst,
+      tied: isTie,
+      kind: snapshot.kind,
+      mode: snapshot.mode,
+      place: mine.place,
+      totalPlayers: snapshot.results.length,
+      playedAt: Date.now(),
     });
   }, [snapshot]);
 

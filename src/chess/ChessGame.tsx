@@ -92,6 +92,7 @@ import { OnlineRoomLobby } from './OnlineRoomLobby';
 import { ReviewMoveBadgeOverlay } from './ReviewMoveBadge';
 import { ReviewPanel } from './ReviewPanel';
 import {
+  CHESS_AI_LEVELS,
   getChessAiLevel,
   StockfishClient,
   type ChessAiLevelId,
@@ -510,6 +511,10 @@ export function ChessGame({
             ? Math.max(0, nowMs - gameStartMsRef.current)
             : 0;
 
+      const opponentLevel =
+        cfg.mode === 'computer'
+          ? CHESS_AI_LEVELS.findIndex((level) => level.id === cfg.aiLevelId)
+          : -1;
       const saved: SavedChessGame = {
         id,
         mode: cfg.mode,
@@ -519,6 +524,7 @@ export function ChessGame({
         playerSide: cfg.playerSide,
         playerName: cfg.playerName,
         opponentName: cfg.opponentName,
+        ...(opponentLevel >= 0 ? { opponentLevel } : {}),
         ...(tc.initialMs > 0 ? { timeControlLabel: tc.label } : {}),
         movesSan: gameRef.current.history(),
         durationMs,

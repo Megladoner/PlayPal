@@ -13,6 +13,8 @@ import {
   type ChessStatsStore,
 } from '../chess/chessStats.ts';
 import {
+  emptyFlappyOnlineDetails,
+  FLAPPY_MAX_ONLINE_RECENT,
   FLAPPY_MAX_RECORDED_IDS,
   FLAPPY_MAX_REPLAYS,
   FLAPPY_STATS_STORAGE_KEY,
@@ -32,6 +34,7 @@ export interface BackupPayload {
 export type BackupStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 const CARROM_MAX_RECORDED_IDS = 500;
+const CARROM_MAX_RECENT_MATCHES = 30;
 
 function parse(raw: string | null): any {
   try {
@@ -117,10 +120,27 @@ export function mergeBackup(local: unknown, remote: unknown): BackupPayload {
         ...onlyIn(a.flappy.recordedRunIds, b.flappy.recordedRunIds),
         ...b.flappy.recordedRunIds,
       ].slice(0, FLAPPY_MAX_RECORDED_IDS),
+      onlineDetails: (() => {
+        const odA = a.flappy.onlineDetails ?? emptyFlappyOnlineDetails();
+        const odB = b.flappy.onlineDetails ?? emptyFlappyOnlineDetails();
+        return {
+          losses: Math.max(odA.losses, odB.losses),
+          ties: Math.max(odA.ties, odB.ties),
+          currentStreak: Math.max(odA.currentStreak, odB.currentStreak),
+          bestStreak: Math.max(odA.bestStreak, odB.bestStreak),
+          byMode: maxCounts(odA.byMode, odB.byMode),
+          recentMatches: unionById(odA.recentMatches, odB.recentMatches, FLAPPY_MAX_ONLINE_RECENT),
+        };
+      })(),
     },
     carrom: {
       version: 1,
       totals: maxCounts(a.carrom.totals, b.carrom.totals),
+      vsAi: maxCounts(a.carrom.vsAi, b.carrom.vsAi),
+      online: maxCounts(a.carrom.online, b.carrom.online),
+      local: maxCounts(a.carrom.local, b.carrom.local),
+      byMatchMode: maxCounts(a.carrom.byMatchMode, b.carrom.byMatchMode),
+      recentMatches: unionById(a.carrom.recentMatches, b.carrom.recentMatches, CARROM_MAX_RECENT_MATCHES),
       // Carrom keeps IDs newest-last.
       recordedGameIds: [
         ...b.carrom.recordedGameIds,

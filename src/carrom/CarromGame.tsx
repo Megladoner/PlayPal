@@ -656,13 +656,20 @@ export function CarromGame({
         snap.gameState.config.mode === 'tower' && towerPot
           ? towerPot.white + towerPot.black
           : snap.gameState.pottedCounts[playerSide];
+      const opponentSide: PlayerSide = playerSide === 'white' ? 'black' : 'white';
+      const opponentName =
+        snap.seats[opponentSide]?.name ||
+        (opponentSide === 'white' ? snap.gameState.config.whiteName : snap.gameState.config.blackName);
       recordCarromGame({
         id: `online:${roomCode}:g${snap.gameNumber}`,
         mode: 'online',
+        matchMode: snap.gameState.config.mode,
+        opponentLabel: opponentName,
         playerSide,
         winner: snap.gameOver.winner,
         coinsPotted: onlineCoinsPotted,
         queenCovered: snap.gameState.queenOwner === playerSide,
+        playedAt: Date.now(),
         isSpectator: false,
       });
       return;
@@ -682,14 +689,24 @@ export function CarromGame({
       g.config.mode === 'tower' && localTowerPot
         ? localTowerPot.white + localTowerPot.black
         : g.pottedCounts[playerSide];
+    const opponentLabel =
+      mode === 'computer'
+        ? g.config.aiSide === 'white'
+          ? g.config.whiteName
+          : g.config.blackName
+        : `${g.config.whiteName} vs ${g.config.blackName}`;
 
     recordCarromGame({
       id: matchIdRef.current,
       mode,
+      matchMode: g.config.mode,
+      aiDifficulty: mode === 'computer' ? g.config.aiDifficulty : undefined,
+      opponentLabel,
       playerSide,
       winner: g.result.winner,
       coinsPotted,
       queenCovered: g.queenOwner === playerSide,
+      playedAt: Date.now(),
     });
   }, [
     isOnlineSession,

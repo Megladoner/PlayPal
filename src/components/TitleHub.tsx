@@ -6,22 +6,31 @@ import {
   Copy,
   Link2,
   Play,
+  RotateCcw,
   Shuffle,
   Users,
   X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { COLOR_THEME } from '../game/boardGeometry';
+import {
+  loadLudoDetailedStats,
+  resetLudoDetailedStats,
+  type LudoDetailedStats,
+  type LudoRecentMatch,
+} from '../game/ludoDetailedStats';
 import { CLOCKWISE_COLORS } from '../game/presets';
 import type { AiDifficulty, GameMode, PlayerColor } from '../game/types';
 import { buildInviteUrl, generateRoomCode, sanitizeRoomCode } from '../multiplayer/roomTransport';
 import {
+  createEmptyLudoStats,
   getLudoTotalPlayed,
   loadProfile,
+  saveProfile,
   type LudoProfileStats,
   type UserProfile,
 } from '../profile/profileStore';
-import { STATS_MERGED_EVENT, STATS_UPDATED_EVENT } from '../sync/events';
+import { notifyStatsUpdated, STATS_MERGED_EVENT, STATS_UPDATED_EVENT } from '../sync/events';
 import { PlayPalLogo } from './PlayPalLogo';
 import { ProfileButton } from './ProfileButton';
 import { SlidingPillGroup } from './SlidingPill';
@@ -70,8 +79,13 @@ export function TitleHub({
   const [joinInput, setJoinInput] = useState('');
   const [copied, setCopied] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
+  const [statsTab, setStatsTab] = useState<'ai' | 'online' | 'local'>('ai');
+  const [confirmReset, setConfirmReset] = useState(false);
   const [ludoStats, setLudoStats] = useState<LudoProfileStats | null>(
     () => profile?.stats.ludo ?? loadProfile()?.stats.ludo ?? null,
+  );
+  const [detailedStats, setDetailedStats] = useState<LudoDetailedStats>(() =>
+    loadLudoDetailedStats(),
   );
 
   useEffect(() => {
@@ -79,7 +93,10 @@ export function TitleHub({
   }, [profile]);
 
   useEffect(() => {
-    const refresh = () => setLudoStats(loadProfile()?.stats.ludo ?? profile?.stats.ludo ?? null);
+    const refresh = () => {
+      setLudoStats(loadProfile()?.stats.ludo ?? profile?.stats.ludo ?? null);
+      setDetailedStats(loadLudoDetailedStats());
+    };
     window.addEventListener(STATS_MERGED_EVENT, refresh);
     window.addEventListener(STATS_UPDATED_EVENT, refresh);
     return () => {
@@ -93,6 +110,7 @@ export function TitleHub({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setStatsOpen(false);
+        setConfirmReset(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -101,7 +119,27 @@ export function TitleHub({
 
   const handleOpenStats = () => {
     setLudoStats(loadProfile()?.stats.ludo ?? profile?.stats.ludo ?? null);
+    setDetailedStats(loadLudoDetailedStats());
+    setConfirmReset(false);
     setStatsOpen(true);
+  };
+
+  const handleConfirmResetStats = () => {
+    const emptyDetailed = resetLudoDetailedStats();
+    setDetailedStats(emptyDetailed);
+    const currentProfile = loadProfile() ?? profile;
+    if (currentProfile) {
+      const resetProfile: UserProfile = {
+        ...currentProfile,
+        stats: { ...currentProfile.stats, ludo: createEmptyLudoStats() },
+      };
+      saveProfile(resetProfile);
+      setLudoStats(resetProfile.stats.ludo);
+    } else {
+      setLudoStats(createEmptyLudoStats());
+    }
+    notifyStatsUpdated();
+    setConfirmReset(false);
   };
 
   const resolvedLudoStats: LudoProfileStats = ludoStats ?? {
@@ -452,90 +490,378 @@ export function TitleHub({
       </div>
 
       {/* Classic Ludo Stats Modal */}
-      {statsOpen && (
-        <div
-          className="ui-modal-backdrop fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-[2px] flex items-center justify-center p-4"
-          onClick={() => setStatsOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Ludo Stats"
-            data-testid="ludo-stats-modal"
-            className="ui-modal-card player-card-frame w-full max-w-[400px] rounded-2xl p-5 flex flex-col gap-3.5 max-h-[88dvh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-2">
-                <BarChart3 className="w-5 h-5 text-amber-300 shrink-0" />
-                <h2 className="font-display text-lg font-bold text-white">Ludo Stats</h2>
-              </div>
-              <button
-                type="button"
-                aria-label="Close stats"
-                onClick={() => setStatsOpen(false)}
-                className="w-8 h-8 rounded-lg bg-[#052654] hover:bg-[#083875] text-blue-100 inline-flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {statsOpen && (() => {
+        const aiDecided = detailedStats.vsAi.wins + detailedStats.vsAi.losses;
+        const aiWinRate = aiDecided > 0 ? Math.round((detailedStats.vsAi.wins / aiDecided) * 100) : 0;
+        const onlineDecided = detailedStats.online.wins + detailedStats.online.losses;
+        const onlineWinRate = onlineDecided > 0 ? Math.round((detailedStats.online.wins / onlineDecided) * 100) : 0;
+        const aiMatches = detailedStats.recentMatches.filter((m) => m.mode === 'computer');
+        const onlineMatches = detailedStats.recentMatches.filter((m) => m.mode === 'room');
+        const localMatches = detailedStats.recentMatches.filter((m) => m.mode === 'local');
+        const hasAnyStats =
+          totalLudoPlayed > 0 ||
+          detailedStats.recentMatches.length > 0 ||
+          resolvedLudoStats.captures > 0 ||
+          resolvedLudoStats.sixesRolled > 0;
 
+        const renderRecentList = (matches: LudoRecentMatch[], emptyText: string) => (
+          <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <span className="text-[11px] font-semibold text-blue-100/80">Recent Matches</span>
+              <span className="text-[10px] text-blue-200/65 tabular-nums">{matches.length} saved</span>
+            </div>
+            {matches.length === 0 ? (
+              <div className="text-xs text-blue-200/65 text-center py-4">{emptyText}</div>
+            ) : (
+              <div className="divide-y divide-white/10 text-xs max-h-[210px] overflow-y-auto pr-0.5">
+                {matches.slice(0, 12).map((m) => {
+                  const badgeStyle = m.won
+                    ? 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35'
+                    : 'text-rose-300 bg-rose-500/15 border-rose-400/35';
+                  const placeSuffix = m.place === 1 ? '1st' : m.place === 2 ? '2nd' : m.place === 3 ? '3rd' : '4th';
+                  return (
+                    <div
+                      key={m.id}
+                      className="py-2 first:pt-0.5 last:pb-0.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-semibold text-white truncate">{m.opponentLabel}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-[#041d42] border border-white/10 text-[9px] font-semibold text-blue-200/80 shrink-0">
+                            {m.playerCount}P
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-blue-200/70 tabular-nums mt-0.5">
+                          {placeSuffix} place · {m.captures} cap · {m.sixesRolled} sixes
+                        </div>
+                      </div>
+                      <span className={`px-1.5 py-0.5 rounded-md border text-[10px] font-bold shrink-0 ${badgeStyle}`}>
+                        {m.mode === 'local' ? (m.won ? 'P1 Win' : 'Other') : m.won ? 'Win' : 'Loss'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+
+        const renderTableSizes = () => (
+          <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
+            <div className="text-[11px] font-semibold text-blue-100/80 mb-2">By Table Size</div>
+            <div className="grid grid-cols-3 gap-1.5 text-xs tabular-nums">
+              {(['2', '3', '4'] as const).map((sz) => {
+                const rec = detailedStats.byPlayerCount[sz];
+                return (
+                  <div
+                    key={sz}
+                    className="rounded-lg bg-[#041d42] border border-white/10 px-2 py-2 flex flex-col items-center gap-0.5"
+                  >
+                    <span className="font-semibold text-blue-100">{sz} Players</span>
+                    <span className="font-bold text-white">
+                      {rec.wins}W / {rec.played}P
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+
+        return (
+          <div
+            className="ui-modal-backdrop fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-[2px] flex items-center justify-center p-4"
+            onClick={() => {
+              setStatsOpen(false);
+              setConfirmReset(false);
+            }}
+          >
             <div
-              className="rounded-2xl bg-[#052654] border border-amber-400/50 p-4 flex flex-col gap-3"
-              data-testid="ludo-stats-card"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Ludo Stats"
+              data-testid="ludo-stats-modal"
+              className="ui-modal-card player-card-frame w-full max-w-[440px] rounded-2xl p-5 flex flex-col gap-3.5 max-h-[88dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="font-display text-base font-bold text-white">Classic Ludo</div>
-                <div className="text-xs font-bold text-amber-300 tabular-nums" data-testid="stat-ludo-played">
-                  {totalLudoPlayed} Played
+                <div className="inline-flex items-center gap-2">
+                  <BarChart3 className="w-5 h-5 text-amber-300 shrink-0" />
+                  <h2 className="font-display text-lg font-bold text-white">Ludo Stats</h2>
                 </div>
+                <button
+                  type="button"
+                  aria-label="Close stats"
+                  onClick={() => {
+                    setStatsOpen(false);
+                    setConfirmReset(false);
+                  }}
+                  className="w-8 h-8 rounded-lg bg-[#052654] hover:bg-[#083875] text-blue-100 inline-flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
-                  <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-ludo-ai">
-                    {resolvedLudoStats.vsAiPlayed}
-                  </div>
-                  <div className="text-[11px] font-medium text-blue-200/85">Vs Computer</div>
-                </div>
-                <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
-                  <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-ludo-room">
-                    {resolvedLudoStats.roomPlayed}
-                  </div>
-                  <div className="text-[11px] font-medium text-blue-200/85">Rooms</div>
-                </div>
-                <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
-                  <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-ludo-local">
-                    {resolvedLudoStats.localPlayed}
-                  </div>
-                  <div className="text-[11px] font-medium text-blue-200/85">Local</div>
-                </div>
-              </div>
+              <div className="flex flex-col gap-3" data-testid="ludo-stats-card">
+                <SlidingPillGroup
+                  activeKey={statsTab}
+                  role="tablist"
+                  ariaLabel="Ludo stats view"
+                  className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#052654]"
+                  pillClassName="bg-amber-400 shadow-sm rounded-lg"
+                >
+                  {(
+                    [
+                      ['ai', 'Vs Computer'],
+                      ['online', 'Online'],
+                      ['local', 'Local'],
+                    ] as const
+                  ).map(([tab, label]) => {
+                    const active = statsTab === tab;
+                    return (
+                      <button
+                        key={tab}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setStatsTab(tab)}
+                        className={`relative z-10 h-8 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          active ? 'text-[#052654]' : 'text-blue-100/80 hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </SlidingPillGroup>
 
-              <div className="grid grid-cols-3 gap-2 pt-1 border-t border-white/10 text-center">
-                <div>
-                  <div className="text-sm font-bold text-emerald-300 tabular-nums" data-testid="stat-ludo-wins">
-                    {resolvedLudoStats.wins}
+                {statsTab === 'ai' && (
+                  <div className="flex flex-col gap-3">
+                    <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                      <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                        <div className="text-lg font-display font-bold text-white">
+                          {detailedStats.vsAi.wins}–{detailedStats.vsAi.losses}
+                        </div>
+                        <div className="text-[10px] font-medium text-blue-100/70">
+                          W–L ({aiWinRate}%)
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                        <div className="text-lg font-display font-bold text-amber-300">
+                          {detailedStats.vsAi.currentStreak}
+                        </div>
+                        <div className="text-[10px] font-medium text-blue-100/70">
+                          Streak (Best {detailedStats.vsAi.bestStreak})
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                        <div className="text-lg font-display font-bold text-rose-300">
+                          {detailedStats.vsAi.captures}
+                        </div>
+                        <div className="text-[10px] font-medium text-blue-100/70">Captures</div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 text-center tabular-nums text-xs">
+                      <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                        <div className="font-bold text-white" data-testid="stat-ludo-ai">
+                          {Math.max(resolvedLudoStats.vsAiPlayed, detailedStats.vsAi.played)}
+                        </div>
+                        <div className="text-[10px] text-blue-100/65">Played</div>
+                      </div>
+                      <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                        <div className="font-bold text-amber-200">{detailedStats.vsAi.sixesRolled}</div>
+                        <div className="text-[10px] text-blue-100/65">Sixes</div>
+                      </div>
+                      <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                        <div className="font-bold text-emerald-300">{detailedStats.vsAi.wins}</div>
+                        <div className="text-[10px] text-blue-100/65">Wins</div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
+                      <div className="text-[11px] font-semibold text-blue-100/80 mb-2">
+                        Vs Computer by Difficulty
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5 text-xs tabular-nums">
+                        {(['easy', 'medium', 'hard'] as const).map((diff) => {
+                          const rec = detailedStats.vsAi.byDifficulty[diff];
+                          return (
+                            <div
+                              key={diff}
+                              className="rounded-lg bg-[#041d42] border border-white/10 px-2 py-2 flex flex-col items-center gap-0.5"
+                            >
+                              <span className="font-semibold text-blue-100 capitalize">{diff}</span>
+                              <span className="font-bold text-white">
+                                <span className="text-emerald-300">{rec.wins}</span>–
+                                <span className="text-rose-300">{rec.losses}</span>
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {renderTableSizes()}
+
+                    <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-blue-100/80 mb-2">
+                        <span>Lifetime Totals (All Modes)</span>
+                        <span className="text-amber-300 tabular-nums" data-testid="stat-ludo-played">
+                          {totalLudoPlayed} Played
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5 text-center tabular-nums text-xs">
+                        <div className="rounded-lg bg-[#041d42] border border-white/10 py-1.5">
+                          <div className="font-bold text-emerald-300" data-testid="stat-ludo-wins">
+                            {resolvedLudoStats.wins}
+                          </div>
+                          <div className="text-[10px] text-blue-100/65">Wins</div>
+                        </div>
+                        <div className="rounded-lg bg-[#041d42] border border-white/10 py-1.5">
+                          <div className="font-bold text-rose-300" data-testid="stat-ludo-captures">
+                            {resolvedLudoStats.captures}
+                          </div>
+                          <div className="text-[10px] text-blue-100/65">Captures</div>
+                        </div>
+                        <div className="rounded-lg bg-[#041d42] border border-white/10 py-1.5">
+                          <div className="font-bold text-amber-300" data-testid="stat-ludo-sixes">
+                            {resolvedLudoStats.sixesRolled}
+                          </div>
+                          <div className="text-[10px] text-blue-100/65">Sixes</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {renderRecentList(aiMatches, 'No Vs Computer matches recorded yet.')}
                   </div>
-                  <div className="text-[10px] text-blue-200/80">Wins</div>
-                </div>
-                <div>
-                  <div className="text-sm font-bold text-rose-300 tabular-nums" data-testid="stat-ludo-captures">
-                    {resolvedLudoStats.captures}
+                )}
+
+                {statsTab === 'online' && (
+                  <div className="flex flex-col gap-3">
+                    <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                      <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                        <div className="text-lg font-display font-bold text-white">
+                          {detailedStats.online.wins}–{detailedStats.online.losses}
+                        </div>
+                        <div className="text-[10px] font-medium text-blue-100/70">
+                          W–L ({onlineWinRate}%)
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                        <div className="text-lg font-display font-bold text-amber-300">
+                          {detailedStats.online.currentStreak}
+                        </div>
+                        <div className="text-[10px] font-medium text-blue-100/70">
+                          Streak (Best {detailedStats.online.bestStreak})
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                        <div className="text-lg font-display font-bold text-rose-300">
+                          {detailedStats.online.captures}
+                        </div>
+                        <div className="text-[10px] font-medium text-blue-100/70">Captures</div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 text-center tabular-nums text-xs">
+                      <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                        <div className="font-bold text-white" data-testid="stat-ludo-room">
+                          {Math.max(resolvedLudoStats.roomPlayed, detailedStats.online.played)}
+                        </div>
+                        <div className="text-[10px] text-blue-100/65">Played</div>
+                      </div>
+                      <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                        <div className="font-bold text-amber-200">{detailedStats.online.sixesRolled}</div>
+                        <div className="text-[10px] text-blue-100/65">Sixes</div>
+                      </div>
+                      <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                        <div className="font-bold text-emerald-300">{detailedStats.online.wins}</div>
+                        <div className="text-[10px] text-blue-100/65">Wins</div>
+                      </div>
+                    </div>
+
+                    {renderTableSizes()}
+                    {renderRecentList(onlineMatches, 'No online room matches recorded yet.')}
                   </div>
-                  <div className="text-[10px] text-blue-200/80">Captures</div>
-                </div>
-                <div>
-                  <div className="text-sm font-bold text-amber-300 tabular-nums" data-testid="stat-ludo-sixes">
-                    {resolvedLudoStats.sixesRolled}
+                )}
+
+                {statsTab === 'local' && (
+                  <div className="flex flex-col gap-3">
+                    <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                      <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                        <div className="text-lg font-display font-bold text-white" data-testid="stat-ludo-local">
+                          {Math.max(resolvedLudoStats.localPlayed, detailedStats.local.played)}
+                        </div>
+                        <div className="text-[10px] font-medium text-blue-100/70">Played</div>
+                      </div>
+                      <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                        <div className="text-lg font-display font-bold text-emerald-300">
+                          {detailedStats.local.p1Wins}
+                        </div>
+                        <div className="text-[10px] font-medium text-blue-100/70">P1 Wins</div>
+                      </div>
+                      <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                        <div className="text-lg font-display font-bold text-sky-200">
+                          {detailedStats.local.otherWins}
+                        </div>
+                        <div className="text-[10px] font-medium text-blue-100/70">Other Wins</div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-center tabular-nums text-xs">
+                      <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                        <div className="font-bold text-rose-300">{detailedStats.local.captures}</div>
+                        <div className="text-[10px] text-blue-100/65">Captures</div>
+                      </div>
+                      <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                        <div className="font-bold text-amber-200">{detailedStats.local.sixesRolled}</div>
+                        <div className="text-[10px] text-blue-100/65">Sixes</div>
+                      </div>
+                    </div>
+
+                    {renderRecentList(localMatches, 'No local pass-and-play matches recorded yet.')}
                   </div>
-                  <div className="text-[10px] text-blue-200/80">Sixes</div>
-                </div>
+                )}
+
+                {confirmReset ? (
+                  <div className="rounded-xl bg-rose-950/60 border border-rose-400/50 p-3 flex flex-col gap-2">
+                    <p className="text-xs text-rose-100 text-center">
+                      Reset all saved Ludo stats? This cannot be undone.
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmReset(false)}
+                        className="h-9 rounded-lg bg-[#052654] border border-white/20 text-xs font-semibold text-white cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleConfirmResetStats}
+                        className="h-9 rounded-lg bg-rose-500 hover:bg-rose-400 text-xs font-bold text-white cursor-pointer"
+                      >
+                        Reset Stats
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!hasAnyStats}
+                    onClick={() => setConfirmReset(true)}
+                    className="w-full h-10 rounded-xl bg-[#052654] hover:bg-[#083875] disabled:opacity-40 disabled:cursor-not-allowed border border-white/20 text-xs font-semibold text-blue-100 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset Stats</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

@@ -61,12 +61,49 @@ export interface SavedFlappyRun {
   totalTicks: number;
 }
 
+export const FLAPPY_MAX_ONLINE_RECENT = 30;
+export type FlappyOnlineModeId =
+  | 'standard'
+  | 'last_bird'
+  | 'time_attack'
+  | 'squeeze'
+  | 'turbo'
+  | 'surprise';
+
+export interface FlappyOnlineModeRecord {
+  played: number;
+  wins: number;
+  bestScore: number;
+}
+
+export interface FlappyOnlineRecentMatch {
+  id: string;
+  kind: 'duel' | 'royale';
+  mode: FlappyOnlineModeId;
+  score: number;
+  place: number;
+  totalPlayers: number;
+  won: boolean;
+  tied: boolean;
+  playedAt: number;
+}
+
+export interface FlappyOnlineDetails {
+  losses: number;
+  ties: number;
+  currentStreak: number;
+  bestStreak: number;
+  byMode: Record<FlappyOnlineModeId, FlappyOnlineModeRecord>;
+  recentMatches: FlappyOnlineRecentMatch[];
+}
+
 export interface FlappyStatsStore {
   version: 1;
   totals: FlappyStatsTotals;
   replays: SavedFlappyRun[];
   bestClassicReplay: SavedFlappyRun | null;
   recordedRunIds: string[];
+  onlineDetails?: FlappyOnlineDetails;
 }
 
 export type FlappyStorageLike = Pick<Storage, 'getItem' | 'setItem'>;
@@ -115,6 +152,97 @@ export function emptyFlappyStatsTotals(): FlappyStatsTotals {
   };
 }
 
+export const FLAPPY_ONLINE_MODE_IDS: FlappyOnlineModeId[] = [
+  'standard',
+  'last_bird',
+  'time_attack',
+  'squeeze',
+  'turbo',
+  'surprise',
+];
+
+const VALID_ONLINE_MODES = new Set<FlappyOnlineModeId>(FLAPPY_ONLINE_MODE_IDS);
+
+export function emptyFlappyOnlineDetails(): FlappyOnlineDetails {
+  return {
+    losses: 0,
+    ties: 0,
+    currentStreak: 0,
+    bestStreak: 0,
+    byMode: {
+      standard: { played: 0, wins: 0, bestScore: 0 },
+      last_bird: { played: 0, wins: 0, bestScore: 0 },
+      time_attack: { played: 0, wins: 0, bestScore: 0 },
+      squeeze: { played: 0, wins: 0, bestScore: 0 },
+      turbo: { played: 0, wins: 0, bestScore: 0 },
+      surprise: { played: 0, wins: 0, bestScore: 0 },
+    },
+    recentMatches: [],
+  };
+}
+
+function sanitizeOnlineModeRecord(raw: unknown): FlappyOnlineModeRecord {
+  const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    played: toSafeCount(o.played),
+    wins: toSafeCount(o.wins),
+    bestScore: toSafeCount(o.bestScore),
+  };
+}
+
+function sanitizeOnlineRecentMatch(raw: unknown): FlappyOnlineRecentMatch | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.id !== 'string' || !o.id.trim()) return null;
+  const mode: FlappyOnlineModeId = VALID_ONLINE_MODES.has(o.mode as FlappyOnlineModeId)
+    ? (o.mode as FlappyOnlineModeId)
+    : 'standard';
+  return {
+    id: o.id.trim(),
+    kind: o.kind === 'royale' ? 'royale' : 'duel',
+    mode,
+    score: toSafeCount(o.score),
+    place: Math.max(1, toSafeCount(o.place) || 1),
+    totalPlayers: Math.max(1, toSafeCount(o.totalPlayers) || 2),
+    won: Boolean(o.won),
+    tied: Boolean(o.tied),
+    playedAt: toSafeCount(o.playedAt),
+  };
+}
+
+function sanitizeOnlineDetails(raw: unknown): FlappyOnlineDetails {
+  const empty = emptyFlappyOnlineDetails();
+  if (!raw || typeof raw !== 'object') return empty;
+  const o = raw as Record<string, unknown>;
+  const rawByMode = (o.byMode && typeof o.byMode === 'object' ? o.byMode : {}) as Record<string, unknown>;
+  const seen = new Set<string>();
+  const recentMatches: FlappyOnlineRecentMatch[] = [];
+  if (Array.isArray(o.recentMatches)) {
+    for (const item of o.recentMatches) {
+      const clean = sanitizeOnlineRecentMatch(item);
+      if (!clean || seen.has(clean.id)) continue;
+      seen.add(clean.id);
+      recentMatches.push(clean);
+      if (recentMatches.length >= FLAPPY_MAX_ONLINE_RECENT) break;
+    }
+  }
+  return {
+    losses: toSafeCount(o.losses),
+    ties: toSafeCount(o.ties),
+    currentStreak: toSafeCount(o.currentStreak),
+    bestStreak: toSafeCount(o.bestStreak),
+    byMode: {
+      standard: sanitizeOnlineModeRecord(rawByMode.standard),
+      last_bird: sanitizeOnlineModeRecord(rawByMode.last_bird),
+      time_attack: sanitizeOnlineModeRecord(rawByMode.time_attack),
+      squeeze: sanitizeOnlineModeRecord(rawByMode.squeeze),
+      turbo: sanitizeOnlineModeRecord(rawByMode.turbo),
+      surprise: sanitizeOnlineModeRecord(rawByMode.surprise),
+    },
+    recentMatches,
+  };
+}
+
 export function emptyFlappyStatsStore(): FlappyStatsStore {
   return {
     version: 1,
@@ -122,6 +250,7 @@ export function emptyFlappyStatsStore(): FlappyStatsStore {
     replays: [],
     bestClassicReplay: null,
     recordedRunIds: [],
+    onlineDetails: emptyFlappyOnlineDetails(),
   };
 }
 
@@ -278,6 +407,7 @@ export function loadFlappyStats(storage?: FlappyStorageLike | null): FlappyStats
       replays,
       bestClassicReplay,
       recordedRunIds,
+      onlineDetails: sanitizeOnlineDetails(obj.onlineDetails),
     };
   } catch {
     return emptyFlappyStatsStore();
@@ -306,6 +436,12 @@ export function saveFlappyStats(
     replays: store.replays.slice(0, FLAPPY_MAX_REPLAYS),
     bestClassicReplay: store.bestClassicReplay,
     recordedRunIds: store.recordedRunIds.slice(0, FLAPPY_MAX_RECORDED_IDS),
+    onlineDetails: store.onlineDetails
+      ? {
+          ...store.onlineDetails,
+          recentMatches: store.onlineDetails.recentMatches.slice(0, FLAPPY_MAX_ONLINE_RECENT),
+        }
+      : emptyFlappyOnlineDetails(),
   };
 
   try {
@@ -322,6 +458,7 @@ export function saveFlappyStats(
           replays: normalized.replays.slice(0, limit),
           bestClassicReplay: normalized.bestClassicReplay,
           recordedRunIds: normalized.recordedRunIds,
+          onlineDetails: normalized.onlineDetails,
         };
         target.setItem(FLAPPY_STATS_STORAGE_KEY, JSON.stringify(trimmedStore));
         return { saved: true, trimmed: true };
@@ -331,6 +468,13 @@ export function saveFlappyStats(
     }
     return { saved: false, trimmed: true };
   }
+}
+
+export function resetFlappyStats(storage?: FlappyStorageLike | null): FlappyStatsStore {
+  const empty = emptyFlappyStatsStore();
+  saveFlappyStats(empty, storage);
+  notifyStatsUpdated();
+  return empty;
 }
 
 export function recordFlappyRun(
@@ -384,6 +528,7 @@ export function recordFlappyRun(
     replays: nextReplays,
     bestClassicReplay,
     recordedRunIds: [sanitized.id, ...current.recordedRunIds].slice(0, FLAPPY_MAX_RECORDED_IDS),
+    onlineDetails: current.onlineDetails ?? emptyFlappyOnlineDetails(),
   };
 
   saveFlappyStats(nextStore, storage);
@@ -396,11 +541,48 @@ export function recordFlappyRun(
  * because room modes use different speeds and gaps.
  */
 export function recordFlappyOnlineMatch(
-  match: { id: string; score: number; won: boolean },
+  match: {
+    id: string;
+    score: number;
+    won: boolean;
+    kind?: 'duel' | 'royale';
+    mode?: FlappyOnlineModeId;
+    place?: number;
+    totalPlayers?: number;
+    tied?: boolean;
+    playedAt?: number;
+  },
   storage?: FlappyStorageLike | null,
 ): boolean {
   const current = loadFlappyStats(storage);
   if (!match.id || current.recordedRunIds.includes(match.id)) return false;
+
+  const safeScore = toSafeCount(match.score);
+  const mode: FlappyOnlineModeId =
+    match.mode && VALID_ONLINE_MODES.has(match.mode) ? match.mode : 'standard';
+  const kind = match.kind === 'royale' ? 'royale' : 'duel';
+  const tied = Boolean(match.tied) && !match.won;
+  const lost = !match.won && !tied;
+  const prevDetails = current.onlineDetails ?? emptyFlappyOnlineDetails();
+  const prevMode = prevDetails.byMode[mode];
+  const nextStreak = match.won ? prevDetails.currentStreak + 1 : 0;
+  const playedAt =
+    typeof match.playedAt === 'number' && Number.isFinite(match.playedAt) && match.playedAt > 0
+      ? Math.floor(match.playedAt)
+      : Date.now();
+
+  const recentEntry: FlappyOnlineRecentMatch = {
+    id: match.id,
+    kind,
+    mode,
+    score: safeScore,
+    place: Math.max(1, toSafeCount(match.place) || (match.won ? 1 : 2)),
+    totalPlayers: Math.max(1, toSafeCount(match.totalPlayers) || 2),
+    won: match.won,
+    tied,
+    playedAt,
+  };
+
   saveFlappyStats(
     {
       ...current,
@@ -408,7 +590,22 @@ export function recordFlappyOnlineMatch(
         ...current.totals,
         onlineRuns: current.totals.onlineRuns + 1,
         onlineWins: current.totals.onlineWins + (match.won ? 1 : 0),
-        bestOnlineScore: Math.max(current.totals.bestOnlineScore, toSafeCount(match.score)),
+        bestOnlineScore: Math.max(current.totals.bestOnlineScore, safeScore),
+      },
+      onlineDetails: {
+        losses: prevDetails.losses + (lost ? 1 : 0),
+        ties: prevDetails.ties + (tied ? 1 : 0),
+        currentStreak: nextStreak,
+        bestStreak: Math.max(prevDetails.bestStreak, nextStreak),
+        byMode: {
+          ...prevDetails.byMode,
+          [mode]: {
+            played: prevMode.played + 1,
+            wins: prevMode.wins + (match.won ? 1 : 0),
+            bestScore: Math.max(prevMode.bestScore, safeScore),
+          },
+        },
+        recentMatches: [recentEntry, ...prevDetails.recentMatches].slice(0, FLAPPY_MAX_ONLINE_RECENT),
       },
       recordedRunIds: [match.id, ...current.recordedRunIds].slice(0, FLAPPY_MAX_RECORDED_IDS),
     },

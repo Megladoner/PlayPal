@@ -42,6 +42,7 @@ import { PlayerCard } from './components/PlayerCard';
 import { ProfileModal } from './components/ProfileModal';
 import { RoomLobby } from './components/RoomLobby';
 import { TitleHub } from './components/TitleHub';
+import { recordLudoDetailedMatch } from './game/ludoDetailedStats';
 import type { SavedFlappyRun } from './flappy/flappyStats';
 import {
   getFlappyRoomCodeFromUrl,
@@ -1598,6 +1599,13 @@ export default function App() {
         : gameState.players.find((p) => !p.isBot) ?? gameState.players[0];
     const localStats = localPlayer ? gameState.stats[localPlayer.color] : undefined;
     const won = Boolean(localPlayer && gameState.rankings[0] === localPlayer.color);
+    const rankIndex = localPlayer ? gameState.rankings.indexOf(localPlayer.color) : -1;
+    const place = rankIndex >= 0 ? rankIndex + 1 : gameState.players.length;
+    const resolvedCount = (
+      gameState.players.length === 2 || gameState.players.length === 3
+        ? gameState.players.length
+        : 4
+    ) as 2 | 3 | 4;
 
     const updated = recordLudoMatchStats(profile, {
       mode,
@@ -1607,8 +1615,19 @@ export default function App() {
     });
     setProfile(updated);
     saveProfile(updated);
+    recordLudoDetailedMatch({
+      id: `${mode}-${matchIdRef.current}`,
+      mode,
+      playerCount: resolvedCount,
+      difficulty,
+      won,
+      place,
+      captures: localStats?.captures ?? 0,
+      sixesRolled: localStats?.sixesRolled ?? 0,
+      playedAt: Date.now(),
+    });
     notifyStatsUpdated();
-  }, [gameState, mode, profile]);
+  }, [difficulty, gameState, mode, profile]);
 
   const handleSaveOnboardingProfile = useCallback(
     async (input: ProfileInput) => {

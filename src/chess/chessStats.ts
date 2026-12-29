@@ -305,6 +305,190 @@ export function recordChessGame(
   return { store: nextStore, recorded: true };
 }
 
+export function resetChessStats(storage?: ChessStorageLike | null): ChessStatsStore {
+  const empty = emptyChessStatsStore();
+  saveChessStats(empty, storage);
+  notifyStatsUpdated();
+  return empty;
+}
+
+export interface ChessRecordCounts {
+  wins: number;
+  losses: number;
+  draws: number;
+}
+
+export interface ChessEndingCounts {
+  checkmate: number;
+  resign: number;
+  timeout: number;
+  draw: number;
+  disconnect: number;
+}
+
+export interface ChessModeDetailedStats {
+  played: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  currentStreak: number;
+  bestStreak: number;
+  avgMoves: number;
+  endings: ChessEndingCounts;
+  recentGames: SavedChessGame[];
+}
+
+export interface ChessLocalDetailedStats {
+  played: number;
+  whiteWins: number;
+  blackWins: number;
+  draws: number;
+  avgMoves: number;
+  endings: ChessEndingCounts;
+  recentGames: SavedChessGame[];
+}
+
+export interface ChessDetailedStats {
+  computer: ChessModeDetailedStats & {
+    byLevel: Record<number, ChessRecordCounts>;
+  };
+  online: ChessModeDetailedStats;
+  local: ChessLocalDetailedStats;
+}
+
+const AI_LEVEL_LABELS = [
+  'rookie',
+  'casual',
+  'club',
+  'strong',
+  'expert',
+  'master',
+  'grandmaster',
+];
+
+function inferOpponentLevelIndex(game: SavedChessGame): number | null {
+  if (typeof game.opponentLevel === 'number' && game.opponentLevel >= 0 && game.opponentLevel < AI_LEVEL_LABELS.length) {
+    return Math.floor(game.opponentLevel);
+  }
+  const lower = game.opponentName.toLowerCase();
+  for (let i = AI_LEVEL_LABELS.length - 1; i >= 0; i -= 1) {
+    if (lower.includes(AI_LEVEL_LABELS[i])) return i;
+  }
+  return null;
+}
+
+function emptyEndings(): ChessEndingCounts {
+  return { checkmate: 0, resign: 0, timeout: 0, draw: 0, disconnect: 0 };
+}
+
+function computeStreaks(gamesNewestFirst: SavedChessGame[]): {
+  currentStreak: number;
+  bestStreak: number;
+} {
+  const chronological = [...gamesNewestFirst].sort((a, b) => a.playedAt - b.playedAt);
+  let current = 0;
+  let best = 0;
+  for (const g of chronological) {
+    if (g.outcome === 'win') {
+      current += 1;
+      if (current > best) best = current;
+    } else {
+      current = 0;
+    }
+  }
+  return { currentStreak: current, bestStreak: best };
+}
+
+function computeAvgFullMoves(games: SavedChessGame[]): number {
+  if (games.length === 0) return 0;
+  const totalMoves = games.reduce((sum, g) => sum + Math.ceil(g.movesSan.length / 2), 0);
+  return Math.round(totalMoves / games.length);
+}
+
+function tallyEndings(games: SavedChessGame[]): ChessEndingCounts {
+  const endings = emptyEndings();
+  for (const g of games) {
+    endings[g.endReason] += 1;
+  }
+  return endings;
+}
+
+export function computeChessDetailedStats(store: ChessStatsStore): ChessDetailedStats {
+  const sorted = [...store.recentGames].sort((a, b) => b.playedAt - a.playedAt);
+  const computerGames = sorted.filter((g) => g.mode === 'computer');
+  const onlineGames = sorted.filter((g) => g.mode === 'online');
+  const localGames = sorted.filter((g) => g.mode === 'local');
+
+  const computerStreaks = computeStreaks(computerGames);
+  const onlineStreaks = computeStreaks(onlineGames);
+
+  const byLevel: Record<number, ChessRecordCounts> = {};
+  for (let i = 0; i < AI_LEVEL_LABELS.length; i += 1) {
+    byLevel[i] = { wins: 0, losses: 0, draws: 0 };
+  }
+  for (const g of computerGames) {
+    const idx = inferOpponentLevelIndex(g);
+    if (idx === null) continue;
+    if (g.outcome === 'win') byLevel[idx].wins += 1;
+    else if (g.outcome === 'loss') byLevel[idx].losses += 1;
+    else byLevel[idx].draws += 1;
+  }
+
+  let localWhiteWins = 0;
+  let localBlackWins = 0;
+  let localDraws = 0;
+  for (const g of localGames) {
+    if (g.outcome === 'draw') {
+      localDraws += 1;
+    } else if (g.endDetail && /\bwhite\b/i.test(g.endDetail) && /won|checkmate|victory/i.test(g.endDetail)) {
+      localWhiteWins += 1;
+    } else if (g.endDetail && /\bblack\b/i.test(g.endDetail) && /won|checkmate|victory/i.test(g.endDetail)) {
+      localBlackWins += 1;
+    } else if (g.outcome === 'win') {
+      if (g.playerSide === 'w') localWhiteWins += 1;
+      else localBlackWins += 1;
+    } else {
+      if (g.playerSide === 'w') localBlackWins += 1;
+      else localWhiteWins += 1;
+    }
+  }
+
+  return {
+    computer: {
+      played: Math.max(store.totals.computer, computerGames.length),
+      wins: computerGames.filter((g) => g.outcome === 'win').length,
+      losses: computerGames.filter((g) => g.outcome === 'loss').length,
+      draws: computerGames.filter((g) => g.outcome === 'draw').length,
+      currentStreak: computerStreaks.currentStreak,
+      bestStreak: computerStreaks.bestStreak,
+      avgMoves: computeAvgFullMoves(computerGames),
+      endings: tallyEndings(computerGames),
+      recentGames: computerGames,
+      byLevel,
+    },
+    online: {
+      played: Math.max(store.totals.online, onlineGames.length),
+      wins: onlineGames.filter((g) => g.outcome === 'win').length,
+      losses: onlineGames.filter((g) => g.outcome === 'loss').length,
+      draws: onlineGames.filter((g) => g.outcome === 'draw').length,
+      currentStreak: onlineStreaks.currentStreak,
+      bestStreak: onlineStreaks.bestStreak,
+      avgMoves: computeAvgFullMoves(onlineGames),
+      endings: tallyEndings(onlineGames),
+      recentGames: onlineGames,
+    },
+    local: {
+      played: Math.max(store.totals.local, localGames.length),
+      whiteWins: localWhiteWins,
+      blackWins: localBlackWins,
+      draws: localDraws,
+      avgMoves: computeAvgFullMoves(localGames),
+      endings: tallyEndings(localGames),
+      recentGames: localGames,
+    },
+  };
+}
+
 export function mapChessEndReason(
   reason: string,
   onlineReason?: string | null,

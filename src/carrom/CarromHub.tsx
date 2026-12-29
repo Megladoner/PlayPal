@@ -5,6 +5,7 @@ import {
   Link2,
   LogIn,
   Play,
+  RotateCcw,
   Shuffle,
   Trophy,
   Users,
@@ -16,7 +17,7 @@ import { ProfileButton } from '../components/ProfileButton';
 import { SlidingPillGroup } from '../components/SlidingPill';
 import type { UserProfile } from '../profile/profileStore';
 import { STATS_MERGED_EVENT, STATS_UPDATED_EVENT } from '../sync/events';
-import { loadCarromStats, type CarromStatsStore } from './carromStats';
+import { loadCarromStats, resetCarromStats, type CarromStatsStore } from './carromStats';
 import {
   CARROM_AI_LEVELS,
   type CarromAiDifficulty,
@@ -84,6 +85,8 @@ export function CarromHub({
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
+  const [statsTab, setStatsTab] = useState<'ai' | 'online' | 'local'>('ai');
+  const [confirmReset, setConfirmReset] = useState(false);
   const [carromStats, setCarromStats] = useState<CarromStatsStore>(() => loadCarromStats());
 
   const handleOpenStats = () => {
@@ -662,105 +665,367 @@ export function CarromHub({
       </div>
 
       {/* Carrom Stats Modal */}
-      {statsOpen && (
-        <div
-          className="ui-modal-backdrop fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-[2px] flex items-center justify-center p-4"
-          onClick={() => setStatsOpen(false)}
-        >
+      {statsOpen && (() => {
+        const aiPlayed = carromStats.vsAi.played;
+        const aiWinRate = aiPlayed > 0 ? Math.round((carromStats.vsAi.wins / aiPlayed) * 100) : 0;
+        const onlinePlayed = carromStats.online.played;
+        const onlineWinRate =
+          onlinePlayed > 0 ? Math.round((carromStats.online.wins / onlinePlayed) * 100) : 0;
+        const hasAnyStats =
+          carromStats.totals.played > 0 ||
+          carromStats.totals.coinsPotted > 0 ||
+          carromStats.recentMatches.length > 0;
+        const handleReset = () => {
+          setCarromStats(resetCarromStats());
+          setConfirmReset(false);
+        };
+        return (
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Carrom Stats"
-            data-testid="carrom-stats-modal"
-            className="ui-modal-card player-card-frame w-full max-w-[400px] rounded-2xl p-5 flex flex-col gap-3.5 max-h-[88dvh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
+            className="ui-modal-backdrop fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-[2px] flex items-center justify-center p-4"
+            onClick={() => {
+              setStatsOpen(false);
+              setConfirmReset(false);
+            }}
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-2">
-                <BarChart3 className="w-5 h-5 text-amber-300 shrink-0" />
-                <h2 className="font-display text-lg font-bold text-white">Carrom Stats</h2>
-              </div>
-              <button
-                type="button"
-                aria-label="Close stats"
-                onClick={() => setStatsOpen(false)}
-                className="w-8 h-8 rounded-lg bg-[#052654] hover:bg-[#083875] text-blue-100 inline-flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
             <div
-              className="rounded-2xl bg-[#052654] border border-amber-400/50 p-4 flex flex-col gap-3"
-              data-testid="carrom-stats-card"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Carrom Stats"
+              data-testid="carrom-stats-modal"
+              className="ui-modal-card player-card-frame w-full max-w-[440px] rounded-2xl p-5 flex flex-col gap-3.5 max-h-[88dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="font-display text-base font-bold text-white">Lifetime Totals</div>
-                <div className="text-xs font-bold text-amber-300 tabular-nums" data-testid="stat-carrom-played">
-                  {carromStats.totals.played} Played
+                <div className="inline-flex items-center gap-2">
+                  <BarChart3 className="w-5 h-5 text-amber-300 shrink-0" />
+                  <h2 className="font-display text-lg font-bold text-white">Carrom Stats</h2>
                 </div>
+                <button
+                  type="button"
+                  aria-label="Close stats"
+                  onClick={() => {
+                    setStatsOpen(false);
+                    setConfirmReset(false);
+                  }}
+                  className="w-8 h-8 rounded-lg bg-[#052654] hover:bg-[#083875] text-blue-100 inline-flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
-                  <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-carrom-ai">
-                    {carromStats.totals.vsAi}
-                  </div>
-                  <div className="text-[11px] font-medium text-blue-200/85">Vs Computer</div>
-                </div>
-                <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
-                  <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-carrom-rooms">
-                    {carromStats.totals.online}
-                  </div>
-                  <div className="text-[11px] font-medium text-blue-200/85">Rooms</div>
-                </div>
-                <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
-                  <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-carrom-local">
-                    {carromStats.totals.local}
-                  </div>
-                  <div className="text-[11px] font-medium text-blue-200/85">Local</div>
-                </div>
-              </div>
+              <SlidingPillGroup
+                activeKey={statsTab}
+                pillClassName="bg-amber-400 shadow-sm"
+                className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#052654]"
+                role="tablist"
+                ariaLabel="Carrom stats mode"
+              >
+                {([
+                  { key: 'ai', label: 'Vs Computer' },
+                  { key: 'online', label: 'Online' },
+                  { key: 'local', label: 'Local' },
+                ] as const).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    data-testid={`carrom-stats-tab-${tab.key}`}
+                    aria-selected={statsTab === tab.key}
+                    onClick={() => setStatsTab(tab.key)}
+                    className={`relative z-10 h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      statsTab === tab.key ? 'text-slate-950' : 'text-blue-100 hover:bg-white/10'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </SlidingPillGroup>
 
-              <div className="grid grid-cols-3 gap-2 pt-1 border-t border-white/10 text-center">
-                <div>
-                  <div className="text-sm font-bold text-emerald-300 tabular-nums" data-testid="stat-carrom-wins">
-                    {carromStats.totals.wins}
+              {statsTab === 'ai' && (
+                <div className="flex flex-col gap-3" data-testid="carrom-stats-card">
+                  <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                    <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                      <div className="text-lg font-display font-bold text-white" data-testid="stat-carrom-wins">
+                        {carromStats.vsAi.wins}–{carromStats.vsAi.losses}
+                      </div>
+                      <div className="text-[10px] font-medium text-blue-100/70">
+                        Vs Computer ({aiWinRate}%)
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                      <div className="text-lg font-display font-bold text-amber-300">
+                        {carromStats.vsAi.currentStreak}
+                      </div>
+                      <div className="text-[10px] font-medium text-blue-100/70">
+                        Streak (Best {carromStats.vsAi.bestStreak})
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                      <div className="text-lg font-display font-bold text-emerald-300" data-testid="stat-carrom-coins">
+                        {carromStats.vsAi.coinsPotted || carromStats.totals.coinsPotted}
+                      </div>
+                      <div className="text-[10px] font-medium text-blue-100/70">
+                        {carromStats.vsAi.played > 0 ? 'Coins Potted' : 'Total Coins'}
+                      </div>
+                    </div>
                   </div>
-                  <div className="text-[10px] text-blue-200/80">Wins</div>
-                </div>
-                <div>
-                  <div className="text-sm font-bold text-rose-300 tabular-nums" data-testid="stat-carrom-losses">
-                    {carromStats.totals.losses}
-                  </div>
-                  <div className="text-[10px] text-blue-200/80">Losses</div>
-                </div>
-                <div>
-                  <div className="text-sm font-bold text-amber-300 tabular-nums" data-testid="stat-carrom-draws">
-                    {carromStats.totals.draws}
-                  </div>
-                  <div className="text-[10px] text-blue-200/80">Draws</div>
-                </div>
-              </div>
 
-              <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/10 text-center">
-                <div className="rounded-lg bg-[#083875]/70 px-2 py-1.5">
-                  <div className="text-sm font-bold text-sky-200 tabular-nums" data-testid="stat-carrom-coins">
-                    {carromStats.totals.coinsPotted}
+                  <div className="grid grid-cols-3 gap-2 text-center tabular-nums text-xs">
+                    <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                      <div className="font-bold text-white" data-testid="stat-carrom-ai">
+                        {carromStats.totals.vsAi}
+                      </div>
+                      <div className="text-[10px] text-blue-100/65">Played</div>
+                    </div>
+                    <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                      <div className="font-bold text-rose-300" data-testid="stat-carrom-queens">
+                        {carromStats.vsAi.queensCovered}
+                      </div>
+                      <div className="text-[10px] text-blue-100/65">Queens Covered</div>
+                    </div>
+                    <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                      <div className="font-bold text-amber-200" data-testid="stat-carrom-draws">
+                        {carromStats.vsAi.draws}
+                      </div>
+                      <div className="text-[10px] text-blue-100/65">Draws</div>
+                    </div>
                   </div>
-                  <div className="text-[10px] text-blue-200/80">Coins Potted</div>
-                </div>
-                <div className="rounded-lg bg-[#083875]/70 px-2 py-1.5">
-                  <div className="text-sm font-bold text-rose-300 tabular-nums" data-testid="stat-carrom-queens">
-                    {carromStats.totals.queensCovered}
+
+                  <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
+                    <div className="text-[11px] font-semibold text-blue-100/80 mb-2">
+                      Vs Computer by Difficulty
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 text-xs tabular-nums">
+                      {CARROM_AI_LEVELS.map((level) => {
+                        const rec = carromStats.vsAi.byDifficulty[level.id];
+                        return (
+                          <div
+                            key={level.id}
+                            className="rounded-lg bg-[#041d42] border border-white/10 px-2.5 py-1.5 flex items-center justify-between"
+                          >
+                            <span className="font-semibold text-blue-100">{level.label}</span>
+                            <span className="font-bold text-amber-300">
+                              {rec.wins}W–{rec.losses}L
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="text-[10px] text-blue-200/80">Queens Covered</div>
+
+                  <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-blue-100/80 mb-2">
+                      <span>Lifetime Totals (All Modes)</span>
+                      <span className="text-amber-300 tabular-nums" data-testid="stat-carrom-played">
+                        {carromStats.totals.played} Played
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5 text-center text-[11px] tabular-nums">
+                      <div className="rounded-lg bg-[#041d42] border border-white/10 py-1.5 px-1">
+                        <div className="font-bold text-emerald-300">{carromStats.totals.wins}</div>
+                        <div className="text-[10px] text-blue-100/65">Wins</div>
+                      </div>
+                      <div className="rounded-lg bg-[#041d42] border border-white/10 py-1.5 px-1">
+                        <div className="font-bold text-rose-300" data-testid="stat-carrom-losses">{carromStats.totals.losses}</div>
+                        <div className="text-[10px] text-blue-100/65">Losses</div>
+                      </div>
+                      <div className="rounded-lg bg-[#041d42] border border-white/10 py-1.5 px-1">
+                        <div className="font-bold text-sky-200">{carromStats.totals.coinsPotted}</div>
+                        <div className="text-[10px] text-blue-100/65">Coins</div>
+                      </div>
+                      <div className="rounded-lg bg-[#041d42] border border-white/10 py-1.5 px-1">
+                        <div className="font-bold text-rose-200">{carromStats.totals.queensCovered}</div>
+                        <div className="text-[10px] text-blue-100/65">Queens</div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {statsTab === 'online' && (
+                <div className="flex flex-col gap-3">
+                  <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                    <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                      <div className="text-lg font-display font-bold text-white">
+                        {carromStats.online.wins}–{carromStats.online.losses}
+                      </div>
+                      <div className="text-[10px] font-medium text-blue-100/70">
+                        W–L ({onlineWinRate}%)
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                      <div className="text-lg font-display font-bold text-amber-300">
+                        {carromStats.online.currentStreak}
+                      </div>
+                      <div className="text-[10px] font-medium text-blue-100/70">
+                        Streak (Best {carromStats.online.bestStreak})
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                      <div className="text-lg font-display font-bold text-emerald-300">
+                        {carromStats.online.coinsPotted}
+                      </div>
+                      <div className="text-[10px] font-medium text-blue-100/70">Coins Potted</div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 text-center tabular-nums text-xs">
+                    <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                      <div className="font-bold text-white" data-testid="stat-carrom-rooms">
+                        {carromStats.totals.online}
+                      </div>
+                      <div className="text-[10px] text-blue-100/65">Rooms Played</div>
+                    </div>
+                    <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                      <div className="font-bold text-rose-300">{carromStats.online.queensCovered}</div>
+                      <div className="text-[10px] text-blue-100/65">Queens Covered</div>
+                    </div>
+                    <div className="rounded-xl bg-[#052654]/75 border border-white/10 py-2 px-1.5">
+                      <div className="font-bold text-amber-200">{carromStats.online.draws}</div>
+                      <div className="text-[10px] text-blue-100/65">Draws</div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
+                    <div className="text-[11px] font-semibold text-blue-100/80 mb-2">
+                      By Format
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 text-xs tabular-nums">
+                      {(['classic', 'tower'] as const).map((fmt) => {
+                        const rec = carromStats.byMatchMode[fmt];
+                        return (
+                          <div
+                            key={fmt}
+                            className="rounded-lg bg-[#041d42] border border-white/10 px-2.5 py-2 flex items-center justify-between"
+                          >
+                            <span className="font-semibold text-blue-100 capitalize">{fmt}</span>
+                            <span className="font-bold text-amber-300">
+                              {rec.wins}W / {rec.played}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {statsTab === 'local' && (
+                <div className="flex flex-col gap-3">
+                  <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                    <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                      <div className="text-lg font-display font-bold text-white" data-testid="stat-carrom-local">
+                        {carromStats.totals.local}
+                      </div>
+                      <div className="text-[10px] font-medium text-blue-100/70">Played</div>
+                    </div>
+                    <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                      <div className="text-lg font-display font-bold text-amber-300">
+                        {carromStats.local.whiteWins}
+                      </div>
+                      <div className="text-[10px] font-medium text-blue-100/70">White Wins</div>
+                    </div>
+                    <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
+                      <div className="text-lg font-display font-bold text-sky-300">
+                        {carromStats.local.blackWins}
+                      </div>
+                      <div className="text-[10px] font-medium text-blue-100/70">Black Wins</div>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-blue-100/70 text-center">
+                    Local pass-and-play matches are tracked separately from Vs Computer and Online streaks.
+                  </p>
+                </div>
+              )}
+
+              {carromStats.recentMatches.length > 0 && (
+                <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
+                  <div className="text-[11px] font-semibold text-blue-100/80 mb-1.5">
+                    Recent Matches
+                  </div>
+                  <div className="divide-y divide-white/10 text-xs max-h-[210px] overflow-y-auto pr-0.5">
+                    {carromStats.recentMatches.map((m) => {
+                      const badgeLabel =
+                        m.mode === 'online'
+                          ? `Online · ${m.matchMode === 'tower' ? 'Tower' : 'Classic'}`
+                          : m.mode === 'computer'
+                            ? `Vs Computer · ${m.matchMode === 'tower' ? 'Tower' : 'Classic'}`
+                            : `Local · ${m.matchMode === 'tower' ? 'Tower' : 'Classic'}`;
+                      const badgeTone =
+                        m.mode === 'online'
+                          ? 'bg-sky-500/20 text-sky-200'
+                          : m.mode === 'computer'
+                            ? 'bg-amber-500/20 text-amber-200'
+                            : 'bg-blue-400/15 text-blue-100';
+                      const resTone =
+                        m.result === 'win'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : m.result === 'loss'
+                            ? 'bg-rose-500/20 text-rose-300'
+                            : 'bg-amber-500/20 text-amber-200';
+                      return (
+                        <div key={m.id} className="py-1.5 flex items-center justify-between gap-2 tabular-nums">
+                          <div className="min-w-0 flex flex-col gap-0.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-semibold text-white truncate">{m.opponentLabel}</span>
+                              <span className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 ${resTone}`}>
+                                {m.result}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 text-[10px] text-blue-200/65 flex-wrap">
+                              <span className={`px-1.5 py-0.5 rounded font-semibold ${badgeTone}`}>
+                                {badgeLabel}
+                              </span>
+                              <span>{m.coinsPotted} coins</span>
+                              {m.queenCovered && <span className="text-rose-300">· Queen</span>}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {confirmReset ? (
+                <div className="rounded-xl bg-rose-950/60 border border-rose-400/50 p-3 flex flex-col gap-2">
+                  <p className="text-xs text-rose-100 text-center">
+                    Reset all saved Carrom stats? This cannot be undone.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReset(false)}
+                      className="min-h-[40px] rounded-lg bg-[#052654] border border-white/20 text-xs font-semibold text-white cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="carrom-stats-reset-confirm"
+                      onClick={handleReset}
+                      className="min-h-[40px] rounded-lg bg-rose-500 hover:bg-rose-400 text-xs font-bold text-white cursor-pointer"
+                    >
+                      Reset Stats
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="carrom-stats-reset-btn"
+                  disabled={!hasAnyStats}
+                  onClick={() => setConfirmReset(true)}
+                  className="w-full min-h-[40px] rounded-xl bg-[#052654] hover:bg-[#083875] disabled:opacity-40 disabled:cursor-not-allowed border border-white/20 text-xs font-semibold text-blue-100 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Stats</span>
+                </button>
+              )}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

@@ -1,164 +1,128 @@
-# PlayPal — Casual Games Arcade
+# PlayPal
 
-Play **Ludo**, **Chess**, **Flappy Bird**, **Carrom**, **8 Ball Pool**, and **Sling Puck** right in the browser with smooth canvas/3D physics, Web Audio sound effects, local pass-and-play, Vs Computer opponents, real-time online rooms with chat & spectators, and optional cross-device cloud sync.
+A mobile-first, casual multiplayer games arcade built with **React**, **TypeScript**, **Vite**, **Tailwind CSS**, and **Cloudflare Workers + Durable Objects**.
 
-Built with **React 19**, **Vite 8**, **TypeScript**, and **Tailwind CSS v4**.
+Play solo against AI, pass-and-play locally on one device, or share a room link to jump straight into real-time online matches with chat and spectator support.
+
+**Live App:** https://playpal-ludo.nigakola69.workers.dev/
 
 ---
 
 ## Games
 
-| Game | Route | Modes | Highlights |
-| --- | --- | --- | --- |
-| **Classic Ludo** | `/ludo` | Local · Vs Computer · Room | 2–4 players, Easy / Medium / Hard AI, 3D tumbling dice, live chat, lifetime stats |
-| **Chess** | `/chess` | Local · Vs Computer · Room | Offline Stockfish 19.0.2 WASM AI (no external download), face-to-face mode, game review, board themes, lifetime stats, 2 players + up to 3 spectators |
-| **Flappy Bird** | `/flappy` | Practice · 1v1 Duel · Bird Royale | Offline-first arcade runner, 6 online modes (Standard, Last Bird, Time Attack, Squeeze, Turbo, Surprise), 7 maps, Bird Royale (up to 20 birds), run replays & lifetime stats |
-| **Carrom** | `/carrom` | Local · Vs Computer · Room | **Classic** & **Tower** modes (19-coin center stack with Queen in the middle, W=10 / B=5 / Q=50, dual W+B cover, –10 pt foul return choices & 3D coin toss tie-breakers), striker dragbar + direct baseline dragging, Rookie / Casual / Club / Master AI, Classic / Royal / Forest themes, 2 players + up to 3 spectators |
-| **8 Ball Pool** | `/pool` | Local · Vs Computer · Room | Full-featured 8-ball physics, Rookie / Casual / Club / Master AI, Forest / Royal / Classic themes, 1v1 / 2v1 / 2v2 online rooms + up to 5 spectators, match replays & lifetime stats |
-| **Sling Puck** | `/slingpuck` | Local · Vs Computer · Online 1v1 | Simultaneous rapid-fire sling physics, Rookie / Casual / Club / Master AI, Classic / Royal / Forest themes, authoritative 60 Hz / 30 Hz-sync real-time 1v1 rooms + up to 5 spectators, mirrored player perspective |
-
-### Shared Platform Features
-- **Profiles & Avatars**: Local player profile with custom avatar support, lifetime stats per game, and automatic merging when syncing across devices.
-- **Resilient Online UX**: Non-layout-shifting floating `Reconnecting…` indicator, 90-second disconnect grace timers, live spectator support, in-room chat with unread badges, synchronized countdowns, and mutual rematches.
-- **Offline / Same-Browser Fallback**: When multiplayer Worker URLs are unset, rooms for Ludo, Carrom, Pool, and Sling Puck fall back to `BroadcastChannel` across tabs in the same browser.
-- **Error Recovery & Cache Safety**: React ErrorBoundary, chunk-preload recovery, one-time stylesheet retry, and Cloudflare cache headers (`no-cache, no-store, must-revalidate` on HTML routes; `public, max-age=0, must-revalidate` on `/assets/*`).
+| Game | Route | Local | Vs AI | Online | Highlights |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **Ludo** | `/ludo` | Yes | Yes | Yes | Classic board play with real-time online rooms |
+| **Chess** | `/chess` | Yes | Stockfish | Yes | Stockfish `19.0.2` WASM engine (`chess.js` + `react-chessboard`) |
+| **Carrom** | `/carrom` | Yes | Yes | Yes | Classic & Tower mode mechanics, physics, and online rooms |
+| **Flappy Bird** | `/flappy` | Yes | — | Yes | Online multiplayer races with mutual rematch |
+| **8 Ball Pool** | `/pool` | Yes | 4 tiers | `1v1` / `2v1` / `2v2` | Custom themes (`Forest`, `Royal`, `Classic`), shot-by-shot replays, host-managed seats, max 5 spectators |
+| **Sling Puck** | `/slingpuck` | Multi-touch | 4 tiers | `1v1` | Simultaneous real-time physics, 60 Hz authoritative DO simulation, elastic band mechanics, max 5 spectators |
 
 ---
 
-## Local Development
+## Key Features
 
-```bash
-npm install
-npm run dev
-```
-
-The dev server starts on port `3000`. Both `predev` and `prebuild` automatically copy the single-threaded Stockfish WebAssembly engine and license files from `node_modules/stockfish` into `public/stockfish/`.
-
----
-
-## Typecheck, Build & Tests
-
-```bash
-npm run lint
-npm run build
-```
-
-Run the full unit & Worker test suite:
-
-```bash
-npx tsx --test \
-  src/carrom/carromAI.test.ts \
-  src/carrom/carromPhysics.test.ts \
-  src/carrom/carromStats.test.ts \
-  src/flappy/flappyEngine.test.ts \
-  src/flappy/flappyPhase2.test.ts \
-  src/flappy/flappyRoomEngine.test.ts \
-  src/flappy/flappyStats.test.ts \
-  src/game/ludoEngine.test.ts \
-  src/multiplayer/roomState.test.ts \
-  src/pool/poolAI.test.ts \
-  src/pool/poolPhysics.test.ts \
-  src/pool/poolRoomEngine.test.ts \
-  src/pool/poolRules.test.ts \
-  src/pool/poolStats.test.ts \
-  src/profile/profileStore.test.ts \
-  src/slingpuck/slingPuckAI.test.ts \
-  src/slingpuck/slingPuckPhysics.test.ts \
-  src/slingpuck/slingPuckRoomEngine.test.ts \
-  src/slingpuck/slingPuckStats.test.ts \
-  src/sync/mergeBackup.test.ts \
-  tests/carrom-worker.test.ts \
-  tests/chess-stats.test.ts \
-  tests/chess-worker.test.ts \
-  tests/flappy-worker.test.ts \
-  tests/ludo-worker.test.ts \
-  tests/pool-worker.test.ts \
-  tests/slingpuck-worker.test.ts \
-  tests/sync-client.test.ts \
-  tests/sync-worker.test.ts
-```
+- **Real-time online multiplayer** powered by dedicated Cloudflare Durable Object rooms with WebSocket sync, room chat, join notifications, dead-room redirect, new-user profile gate, and mutual rematch.
+- **Per-game Stats Hubs** — every game hub tracks its own lifetime W/L record, streaks, and recent matches (with Pool supporting `Vs AI`, `Online`, and `Local` tabs plus compact deterministic **shot-by-shot replays**).
+- **Profile & Cloud Sync** — create a player profile with avatar and sync progress across devices via `playpal-sync`.
+- **Site-wide Theme Music** — loops seamlessly in menus, hubs, and online lobbies, smoothly fades out when a match starts, and fades back in afterward, with independent volume/mute controls in Profile.
+- **Mobile-first design** — responsive portrait layouts, touch-friendly controls, installable web manifest, and synthesized Web Audio SFX.
 
 ---
 
-## Deploy Frontend to Cloudflare Workers
+## Tech Stack
 
-`wrangler.jsonc` configures **Cloudflare Workers Static Assets** (`assets.directory: "./dist"` with `not_found_handling: "single-page-application"`).
-
-### Option A: Wrangler CLI
-
-```bash
-npm run build
-npx wrangler deploy
-```
-
-### Option B: Workers Builds (Git Integration)
-
-1. Push the repository to GitHub.
-2. In the **Cloudflare Dashboard**, go to **Workers & Pages** → **Create** → **Workers** → **Connect to Git**.
-3. Configure:
-   - **Build command**: `npm run build`
-   - **Deploy command**: `npx wrangler deploy`
-4. Set any desired `VITE_*` environment variables (see below) in the build environment before deploying.
-
-`public/_headers` handles security headers and safe cache revalidation, and `wrangler.jsonc` serves SPA routes (`/ludo`, `/chess`, `/flappy`, `/carrom`, `/pool`, `/slingpuck`, and `?room=CODE` invite links).
-
----
-
-## Optional Backend Workers (Cloudflare Durable Objects & D1)
-
-The frontend runs standalone without any backend. To enable internet-wide real-time multiplayer rooms and cross-device profile/stats sync, deploy the corresponding Workers under `cloudflare/`:
-
-| Service | Worker Entry | Wrangler Config | Binding | Class / Resource | Frontend Env Var |
-| --- | --- | --- | --- | --- | --- |
-| Ludo Rooms | `cloudflare/worker.ts` | — | `GAME_ROOMS` | `GameRoom` (DO) | `VITE_WS_URL` |
-| Chess Rooms | `cloudflare/chess-worker.ts` | `cloudflare/chess-wrangler.jsonc` | `CHESS_ROOMS` | `ChessRoom` (DO) | `VITE_CHESS_WS_URL` |
-| Flappy Rooms | `cloudflare/flappy-worker.ts` | `cloudflare/flappy-wrangler.jsonc` | `FLAPPY_ROOMS` | `FlappyRoom` (DO) | `VITE_FLAPPY_WS_URL` |
-| Carrom Rooms | `cloudflare/carrom-worker.ts` | `cloudflare/carrom-wrangler.jsonc` | `CARROM_ROOMS` | `CarromRoom` (DO) | `VITE_CARROM_WS_URL` |
-| 8 Ball Pool Rooms | `cloudflare/pool-worker.ts` | `cloudflare/pool-wrangler.jsonc` | `POOL_ROOMS` | `PoolRoom` (DO) | `VITE_POOL_WS_URL` |
-| Sling Puck Rooms | `cloudflare/slingpuck-worker.ts` | `cloudflare/slingpuck-wrangler.jsonc` | `SLINGPUCK_ROOMS` | `SlingPuckRoom` (DO) | `VITE_SLINGPUCK_WS_URL` |
-| Cloud Sync | `cloudflare/sync-worker.ts` | `cloudflare/sync-wrangler.jsonc` | `DB` | `playpal-db` (D1) | `VITE_SYNC_URL` |
-
-### Example Deployments
-
-```bash
-npx wrangler deploy -c cloudflare/chess-wrangler.jsonc
-npx wrangler deploy -c cloudflare/flappy-wrangler.jsonc
-npx wrangler deploy -c cloudflare/carrom-wrangler.jsonc
-npx wrangler deploy -c cloudflare/pool-wrangler.jsonc
-npx wrangler deploy -c cloudflare/slingpuck-wrangler.jsonc
-npx wrangler deploy -c cloudflare/sync-wrangler.jsonc
-```
-
-Set the matching `VITE_*_WS_URL=wss://<worker>.workers.dev` (and `VITE_SYNC_URL=https://<sync-worker>.workers.dev`) values before running `npm run build` and `npx wrangler deploy`.
-
-For local Worker testing, run `npx wrangler dev -c cloudflare/<game>-wrangler.jsonc` and point the matching env var at `ws://localhost:8787` (or `http://localhost:8787` for sync).
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, `lucide-react`
+- **Chess Engine:** `chess.js`, `react-chessboard`, Stockfish `19.0.2` (lite single-threaded WASM)
+- **Backend & Hosting:** Cloudflare Workers + Durable Objects (WebSockets)
+- **Testing:** `tsx` + Node test runner
 
 ---
 
 ## Project Structure
 
 ```text
-src/
-  App.tsx          # Arcade home, routing & Classic Ludo
-  audio/           # Web Audio sound effects & background theme music
-  carrom/          # Carrom physics, AI, Tower mode, striker dragbar & online room
-  chess/           # Chess board, Stockfish worker, review, themes & online room
-  components/      # Shared UI (TitleHub, ErrorBoundary, ReconnectingBanner, SlidingPill, etc.)
-  flappy/          # Flappy Bird engine, replays, 1v1 Duel & Bird Royale
-  game/            # Ludo engine, presets & geometry
-  multiplayer/     # Ludo room transport & state helpers
-  pool/            # 8 Ball Pool physics, AI, rules, replays & online room
-  profile/         # Local player profile & lifetime stats store
-  slingpuck/       # Sling Puck physics, AI, themes & 60 Hz online 1v1 room
-  sync/            # Cross-device profile/stats backup merging & sync client
-cloudflare/        # Durable Object room Workers & D1 cloud sync Worker
-scripts/           # Stockfish WASM copy script (predev / prebuild)
-tests/             # Worker & integration test suites
-public/            # Icons, manifest, _headers & copied Stockfish assets
+.
+├── cloudflare/          # Cloudflare Workers & Wrangler configs for online rooms + sync
+├── public/              # Static assets, PWA icons, manifest, audio, headers
+├── scripts/             # Build helpers (e.g., copying Stockfish WASM assets)
+├── src/
+│   ├── audio/           # Site-wide theme music manager & suppression hooks
+│   ├── carrom/          # Carrom & Tower mode game engine, UI, AI, online client
+│   ├── chess/           # Chess game UI, Stockfish worker, online client
+│   ├── components/      # Shared UI (LandingPage, modals, layout)
+│   ├── flappy/          # Flappy Bird solo & online race
+│   ├── game/            # Ludo game logic & shared presets
+│   ├── multiplayer/     # Shared online multiplayer helpers
+│   ├── pool/            # 8 Ball Pool physics, rules, AI, stats, replays, online rooms
+│   ├── profile/         # Player profile modal & storage
+│   ├── slingpuck/       # Sling Puck physics, AI, stats, multi-touch UI, online rooms
+│   └── sync/            # Cross-device backup merge & sync client
+└── tests/               # Worker & backend integration tests
 ```
 
 ---
 
-## Credits & Licenses
+## Local Development
 
-Chess AI is powered by [Stockfish](https://stockfishchess.org/) via [stockfish.js](https://github.com/nmrugg/stockfish.js) (`stockfish` 19.0.2, lite single-threaded WebAssembly build), licensed under the **GPL-3.0** license. The `predev` and `prebuild` scripts copy the engine files and license (`Copying.txt`) from `node_modules/stockfish` into `public/stockfish/`.
+### 1. Install dependencies
+
+```bash
+npm install
+```
+
+### 2. Configure environment variables
+
+Copy `.env.example` to `.env` and fill in your Worker WebSocket/HTTP URLs:
+
+```env
+VITE_WS_URL=wss://playpal-rooms.nigakola69.workers.dev
+VITE_CHESS_WS_URL=wss://playpal-chess-rooms.nigakola69.workers.dev
+VITE_CARROM_WS_URL=wss://playpal-carrom-rooms.nigakola69.workers.dev
+VITE_FLAPPY_WS_URL=wss://playpal-flappy-rooms.nigakola69.workers.dev
+VITE_POOL_WS_URL=wss://playpal-pool-rooms.nigakola69.workers.dev
+VITE_SLINGPUCK_WS_URL=wss://playpal-slingpuck-rooms.nigakola69.workers.dev
+VITE_SYNC_URL=https://playpal-sync.nigakola69.workers.dev
+```
+
+*(You can still play local and Vs AI modes without configuring online Worker URLs.)*
+
+### 3. Run locally
+
+```bash
+npm run dev
+```
+
+### 4. Type-check & build
+
+```bash
+npm run lint
+npm run build
+```
+
+---
+
+## Cloudflare Workers
+
+| Worker | Config | Purpose |
+| :--- | :--- | :--- |
+| `playpal-ludo` | `wrangler.jsonc` | Static frontend hosting |
+| `playpal-rooms` | — | Ludo online multiplayer rooms |
+| `playpal-chess-rooms` | `cloudflare/chess-wrangler.jsonc` | Chess online rooms |
+| `playpal-carrom-rooms` | `cloudflare/carrom-wrangler.jsonc` | Carrom online rooms |
+| `playpal-flappy-rooms` | `cloudflare/flappy-wrangler.jsonc` | Flappy Bird online races |
+| `playpal-pool-rooms` | `cloudflare/pool-wrangler.jsonc` | 8 Ball Pool online rooms (`1v1`, `2v1`, `2v2`) |
+| `playpal-slingpuck-rooms` | `cloudflare/slingpuck-wrangler.jsonc` | Sling Puck real-time `1v1` online rooms |
+| `playpal-sync` | `cloudflare/sync-wrangler.jsonc` | Cross-device profile & stats sync |
+
+---
+
+## License
+
+PlayPal's original source code and assets are licensed under the [MIT License](LICENSE).
+
+### Excluded Third-Party Assets & Dependencies
+- **`public/audio/theme.m4a`** is a third-party background audio asset and is **not** covered by the MIT License. All rights remain with its respective copyright holder.
+- **Stockfish** (`stockfish` / bundled WASM chess engine assets) is licensed separately under the **GNU General Public License v3.0 (GPL-3.0)**.
+- Other third-party npm packages and dependencies remain governed by their respective licenses.

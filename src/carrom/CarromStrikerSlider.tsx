@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useId, useRef, useState } from 'react';
 import { BASELINE_MAX_X, BASELINE_MIN_X } from './carromTypes';
 
 interface CarromStrikerSliderProps {
@@ -12,6 +12,10 @@ interface CarromStrikerSliderProps {
   disabled: boolean;
   /** Shared striker positioning callback (same path as direct canvas baseline dragging). */
   onSlideStriker: (targetX: number) => void;
+  /** Optional test ID prefix for dual-slider local play. */
+  testId?: string;
+  /** Optional accessible label describing which side the slider controls. */
+  ariaLabel?: string;
 }
 
 const BASELINE_SPAN = BASELINE_MAX_X - BASELINE_MIN_X;
@@ -35,7 +39,10 @@ export function CarromStrikerSlider({
   flipped,
   disabled,
   onSlideStriker,
+  testId = 'carrom-striker-slider',
+  ariaLabel = 'Slide striker position',
 }: CarromStrikerSliderProps) {
+  const gradId = useId();
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingPointerRef = useRef<number | null>(null);
   const rectRef = useRef<DOMRect | null>(null);
@@ -133,17 +140,17 @@ export function CarromStrikerSlider({
     <div
       className="shrink-0 flex items-center justify-center px-2"
       style={{ width: barWidth }}
-      data-testid="carrom-striker-slider-wrap"
+      data-testid={`${testId}-wrap`}
     >
       <div
         role="slider"
         tabIndex={disabled ? -1 : 0}
-        aria-label="Slide striker position"
+        aria-label={ariaLabel}
         aria-valuemin={BASELINE_MIN_X}
         aria-valuemax={BASELINE_MAX_X}
         aria-valuenow={Math.round(clampedX)}
         aria-disabled={disabled}
-        data-testid="carrom-striker-slider"
+        data-testid={testId}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishDrag}
@@ -189,7 +196,7 @@ export function CarromStrikerSlider({
           {/* Tactile miniature carrom striker knob */}
           <span
             aria-hidden="true"
-            data-testid="carrom-striker-slider-knob"
+            data-testid={`${testId}-knob`}
             style={{ left: `${visualRatio * 100}%` }}
             className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full flex items-center justify-center transition-transform duration-100 ${
               isDragging
@@ -201,7 +208,7 @@ export function CarromStrikerSlider({
           >
             <svg viewBox="0 0 32 32" className="w-full h-full">
               <defs>
-                <radialGradient id="strikerKnobGrad" cx="35%" cy="30%" r="70%">
+                <radialGradient id={gradId} cx="35%" cy="30%" r="70%">
                   <stop offset="0%" stopColor="#fffdf7" />
                   <stop offset="68%" stopColor="#f2e4c4" />
                   <stop offset="100%" stopColor="#d1b57d" />
@@ -211,7 +218,7 @@ export function CarromStrikerSlider({
                 cx="16"
                 cy="16"
                 r="14.5"
-                fill="url(#strikerKnobGrad)"
+                fill={`url(#${gradId})`}
                 stroke="#d49a2a"
                 strokeWidth="2.5"
               />

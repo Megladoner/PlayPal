@@ -1348,6 +1348,7 @@ export function CarromGame({
           online.snapshot.yourSide === pendingPenalty.side
         : g.config.gameMode !== 'computer' || g.config.aiSide !== pendingPenalty.side),
   );
+  const isLocalSession = !isOnlineSession && g.config.gameMode === 'local';
   const isAiTurnActive =
     !isOnlineSession &&
     g.config.gameMode === 'computer' &&
@@ -1363,6 +1364,12 @@ export function CarromGame({
   const liveStrikerPiece = g.pieces.find((p) => p.kind === 'striker');
   const activeStrikerX =
     liveStrikerPiece && turnPhase === 'aiming' ? liveStrikerPiece.x : g.strikerX;
+  const isTopSliderActive =
+    isLocalSession && !isBoardInputDisabled && turnPhase === 'aiming' && currentTurn === topSide;
+  const isBottomSliderActive =
+    !isBoardInputDisabled &&
+    turnPhase === 'aiming' &&
+    (!isLocalSession || currentTurn === bottomSide);
   const hasProgress = g.shotCount > 0 && turnPhase !== 'gameover';
   const topSeat = isOnlineSession ? online.snapshot?.seats[topSide] : null;
   const bottomSeat = isOnlineSession ? online.snapshot?.seats[bottomSide] : null;
@@ -1508,6 +1515,19 @@ export function CarromGame({
         offline={Boolean(topSeat && !topSeat.connected)}
       />
 
+      {/* Top Striker Positioning Dragbar (local pass-and-play only) */}
+      {isLocalSession && (
+        <CarromStrikerSlider
+          strikerX={currentTurn === topSide ? activeStrikerX : BOARD_CENTER}
+          widthPx={boardSizePx}
+          flipped={flipped}
+          disabled={!isTopSliderActive}
+          onSlideStriker={handleSlideStriker}
+          testId="carrom-striker-slider-top"
+          ariaLabel={`Slide ${topSide === 'white' ? g.config.whiteName : g.config.blackName} striker position`}
+        />
+      )}
+
       {/* Centered Canvas Stage */}
       <main
         ref={stageRef}
@@ -1633,11 +1653,18 @@ export function CarromGame({
 
       {/* Striker Positioning Dragbar (works alongside direct baseline dragging) */}
       <CarromStrikerSlider
-        strikerX={activeStrikerX}
+        strikerX={
+          isLocalSession && currentTurn !== bottomSide ? BOARD_CENTER : activeStrikerX
+        }
         widthPx={boardSizePx}
         flipped={flipped}
-        disabled={isBoardInputDisabled || turnPhase !== 'aiming'}
+        disabled={!isBottomSliderActive}
         onSlideStriker={handleSlideStriker}
+        ariaLabel={
+          isLocalSession
+            ? `Slide ${bottomSide === 'white' ? g.config.whiteName : g.config.blackName} striker position`
+            : 'Slide striker position'
+        }
       />
 
       {/* Bottom Player Card */}

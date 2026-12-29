@@ -411,7 +411,7 @@ export function PoolReplayModal({ replay, themeId, onClose }: PoolReplayModalPro
     replay.mode === 'online'
       ? `Online · ${replay.matchMode ?? '1v1'}`
       : replay.mode === 'ai'
-        ? 'Vs AI'
+        ? 'Vs Computer'
         : 'Local';
 
   const noop = useCallback(() => {}, []);

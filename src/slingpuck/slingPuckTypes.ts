@@ -1,7 +1,7 @@
 export type SlingPuckSide = 'p1' | 'p2';
 export type SlingPuckGameMode = 'local' | 'ai' | 'online';
 export type SlingPuckAiDifficulty = 'rookie' | 'casual' | 'club' | 'master';
-export type SlingPuckThemeId = 'oak' | 'royal' | 'classic';
+export type SlingPuckThemeId = 'classic' | 'royal' | 'forest';
 export type SlingPuckMatchPhase = 'countdown' | 'playing' | 'gameover';
 
 export interface SlingPuckAiLevelInfo {

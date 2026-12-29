@@ -11,6 +11,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { PlayerAvatar } from '../components/PlayerAvatar';
 import { useSuppressThemeMusic } from '../audio/themeMusic';
 import { ProfileButton } from '../components/ProfileButton';
+import { ReconnectingBanner } from '../components/ReconnectingBanner';
 import type { UserProfile } from '../profile/profileStore';
 import { carromAudio } from './carromAudio';
 import { chooseCarromAiShot } from './carromAI';
@@ -18,6 +19,7 @@ import { CarromBoard } from './CarromBoard';
 import { CarromChatPanel } from './CarromChat';
 import { CarromHub } from './CarromHub';
 import { CarromSettingsTray } from './CarromSettingsTray';
+import { CarromStrikerSlider } from './CarromStrikerSlider';
 import {
   createStrikerPiece,
   findNearestValidStrikerX,
@@ -1341,6 +1343,9 @@ export function CarromGame({
       online.snapshot.yourSide !== currentTurn ||
       turnPhase !== 'aiming'
     : isAiTurnActive || turnPhase === 'penalty' || turnPhase === 'toss';
+  const liveStrikerPiece = g.pieces.find((p) => p.kind === 'striker');
+  const activeStrikerX =
+    liveStrikerPiece && turnPhase === 'aiming' ? liveStrikerPiece.x : g.strikerX;
   const hasProgress = g.shotCount > 0 && turnPhase !== 'gameover';
   const topSeat = isOnlineSession ? online.snapshot?.seats[topSide] : null;
   const bottomSeat = isOnlineSession ? online.snapshot?.seats[bottomSide] : null;
@@ -1461,15 +1466,9 @@ export function CarromGame({
         </div>
       </header>
 
-      {/* Reconnecting Banner */}
+      {/* Floating Reconnecting Banner (zero layout shift) */}
       {isOnlineSession && online.connectionStatus === 'reconnecting' && (
-        <div
-          role="status"
-          className="w-full max-w-[540px] rounded-xl bg-amber-500/20 border border-amber-300/60 px-3 py-1 text-center text-[11px] font-semibold text-amber-100 flex items-center justify-center gap-1.5 shrink-0"
-        >
-          <WifiOff className="w-3.5 h-3.5 text-amber-300" />
-          <span>Reconnecting…</span>
-        </div>
+        <ReconnectingBanner />
       )}
 
       {/* Top Player Card */}
@@ -1614,6 +1613,15 @@ export function CarromGame({
           onChoose={handleTowerTossChoice}
         />
       </main>
+
+      {/* Striker Positioning Dragbar (works alongside direct baseline dragging) */}
+      <CarromStrikerSlider
+        strikerX={activeStrikerX}
+        widthPx={boardSizePx}
+        flipped={flipped}
+        disabled={isBoardInputDisabled || turnPhase !== 'aiming'}
+        onSlideStriker={handleSlideStriker}
+      />
 
       {/* Bottom Player Card */}
       <PlayerStrip

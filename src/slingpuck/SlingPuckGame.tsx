@@ -8,12 +8,12 @@ import {
   Trophy,
   Volume2,
   VolumeX,
-  WifiOff,
   X,
   ArrowLeft,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSuppressThemeMusic } from '../audio/themeMusic';
+import { ReconnectingBanner } from '../components/ReconnectingBanner';
 import type { UserProfile } from '../profile/profileStore';
 import {
   SLINGPUCK_COUNTDOWN_STEP_MS,
@@ -1351,17 +1351,9 @@ export function SlingPuckGame({
         </div>
       </header>
 
-      {/* Subtle status pills for Online (1.5s-delayed Reconnecting banner + Spectator badge + join toasts) */}
+      {/* Floating Reconnecting banner (1.5s-delayed, zero layout shift) */}
       {isOnline && online.showReconnectingBanner && (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="slingpuck-match-reconnecting"
-          className="mx-auto mb-1 px-3 py-1 rounded-xl bg-amber-500/20 border border-amber-300/60 text-xs font-semibold text-amber-100 inline-flex items-center gap-1.5 z-30"
-        >
-          <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-          <span>Reconnecting…</span>
-        </div>
+        <ReconnectingBanner testId="slingpuck-match-reconnecting" />
       )}
 
       {isSpectatorOnline && (

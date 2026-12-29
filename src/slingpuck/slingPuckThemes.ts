@@ -47,8 +47,8 @@ export interface SlingPuckThemeDefinition {
 
 export const SLINGPUCK_THEMES: ReadonlyArray<SlingPuckThemeDefinition> = [
   {
-    id: 'oak',
-    label: 'Oak',
+    id: 'classic',
+    label: 'Classic',
     subtitle: 'Birch & Walnut',
     surfaceType: 'wood',
     boardCenter: '#e4c390',
@@ -131,46 +131,46 @@ export const SLINGPUCK_THEMES: ReadonlyArray<SlingPuckThemeDefinition> = [
     previewAccent: '#f59e0b',
   },
   {
-    id: 'classic',
-    label: 'Classic',
-    subtitle: 'Crimson & Mahogany',
-    surfaceType: 'wood',
-    boardCenter: '#8e2433',
-    boardMid: '#6b1825',
-    boardEdge: '#430e17',
-    grainRgb: '255, 220, 215',
-    grainAlpha: 0.05,
-    laneStripeColor: 'rgba(255, 240, 230, 0.045)',
-    arrowColor: 'rgba(253, 230, 138, 0.2)',
-    centerLineColor: 'rgba(254, 243, 199, 0.22)',
-    gateHighlightColor: 'rgba(251, 191, 36, 0.22)',
-    railStart: '#5a3222',
-    railMid: '#3a1f14',
-    railEnd: '#200f09',
-    railBevel: 'rgba(253, 224, 71, 0.28)',
-    dividerStart: '#693c28',
-    dividerMid: '#442416',
-    dividerEnd: '#24120a',
-    pegFill: '#f5d07a',
-    pegRim: '#6d4b12',
-    bandColorP1: '#eab308',
-    bandColorP2: '#e2e8f0',
-    bandTensionColor: '#fb7185',
-    p1TopLight: '#fffbeb',
-    p1TopMid: '#f3dfb4',
-    p1TopDark: '#c4a46a',
-    p1Rim: '#785a2c',
-    p1Ring: 'rgba(120, 90, 44, 0.45)',
-    p1Label: 'Cream',
-    p2TopLight: '#64748b',
-    p2TopMid: '#272c35',
-    p2TopDark: '#101318',
-    p2Rim: '#050608',
-    p2Ring: 'rgba(241, 245, 249, 0.34)',
-    p2Label: 'Charcoal',
-    previewSurface: '#6b1825',
-    previewRail: '#3a1f14',
-    previewAccent: '#eab308',
+    id: 'forest',
+    label: 'Forest',
+    subtitle: 'Emerald & Pine',
+    surfaceType: 'felt',
+    boardCenter: '#188055',
+    boardMid: '#105f3e',
+    boardEdge: '#083a26',
+    grainRgb: '215, 255, 232',
+    grainAlpha: 0.045,
+    laneStripeColor: 'rgba(236, 253, 245, 0.06)',
+    arrowColor: 'rgba(253, 230, 138, 0.24)',
+    centerLineColor: 'rgba(187, 247, 208, 0.26)',
+    gateHighlightColor: 'rgba(134, 239, 172, 0.28)',
+    railStart: '#28593f',
+    railMid: '#183b28',
+    railEnd: '#0c2116',
+    railBevel: 'rgba(187, 247, 208, 0.28)',
+    dividerStart: '#32684b',
+    dividerMid: '#1e4631',
+    dividerEnd: '#10291c',
+    pegFill: '#e6b84c',
+    pegRim: '#5f430a',
+    bandColorP1: '#f0c85a',
+    bandColorP2: '#e25a47',
+    bandTensionColor: '#fef08a',
+    p1TopLight: '#fffdf4',
+    p1TopMid: '#f2e4c2',
+    p1TopDark: '#c2a773',
+    p1Rim: '#6d5529',
+    p1Ring: 'rgba(109, 85, 41, 0.45)',
+    p1Label: 'Ivory',
+    p2TopLight: '#fca592',
+    p2TopMid: '#c94335',
+    p2TopDark: '#7d1e15',
+    p2Rim: '#4a100b',
+    p2Ring: 'rgba(255, 241, 230, 0.48)',
+    p2Label: 'Crimson',
+    previewSurface: '#106240',
+    previewRail: '#183b28',
+    previewAccent: '#e6b84c',
   },
 ];
 
@@ -179,10 +179,14 @@ export function getSlingPuckTheme(id: SlingPuckThemeId): SlingPuckThemeDefinitio
 }
 
 export function sanitizeSlingPuckThemeId(raw: unknown): SlingPuckThemeId {
-  if (raw === 'royal' || raw === 'classic' || raw === 'oak') {
+  if (raw === 'royal' || raw === 'forest' || raw === 'classic') {
     return raw;
   }
-  return 'oak';
+  // Preserve players who previously selected 'oak' on the renamed 'Classic' wood theme.
+  if (raw === 'oak') {
+    return 'classic';
+  }
+  return 'classic';
 }
 
 export function loadSlingPuckTheme(): SlingPuckThemeId {
@@ -193,7 +197,7 @@ export function loadSlingPuckTheme(): SlingPuckThemeId {
   } catch {
     // ignore storage errors
   }
-  return 'oak';
+  return 'classic';
 }
 
 export function saveSlingPuckTheme(id: SlingPuckThemeId): void {

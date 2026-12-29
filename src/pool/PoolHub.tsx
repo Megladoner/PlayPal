@@ -260,7 +260,7 @@ export function PoolHub({
                 }`}
               >
                 <Bot className="w-4 h-4 shrink-0" />
-                <span>Vs AI</span>
+                <span>Vs Computer</span>
               </button>
 
               <button
@@ -695,7 +695,7 @@ export function PoolHub({
               ariaLabel="Pool stats mode"
             >
               {([
-                { key: 'ai', label: 'Vs AI' },
+                { key: 'ai', label: 'Vs Computer' },
                 { key: 'online', label: 'Online' },
                 { key: 'local', label: 'Local' },
               ] as const).map((tab) => (
@@ -726,7 +726,7 @@ export function PoolHub({
                       {stats.wins}–{stats.losses}
                     </div>
                     <div className="text-[10px] font-medium text-blue-100/70">
-                      Vs AI ({winRate}%)
+                      Vs Computer ({winRate}%)
                     </div>
                   </div>
                   <div className="rounded-xl bg-[#052654] border border-white/15 py-2.5 px-2">
@@ -764,7 +764,7 @@ export function PoolHub({
                 {/* Per-Difficulty Vs AI Breakdown */}
                 <div className="rounded-xl bg-[#052654] border border-white/15 p-3">
                   <div className="text-[11px] font-semibold text-blue-100/80 mb-2">
-                    Vs AI by Difficulty
+                    Vs Computer by Difficulty
                   </div>
                   <div className="grid grid-cols-2 gap-1.5 text-xs tabular-nums">
                     {POOL_AI_LEVELS.map((level) => {
@@ -882,7 +882,7 @@ export function PoolHub({
                   </div>
                 </div>
                 <p className="text-[11px] text-blue-100/70 text-center">
-                  Local pass-and-play matches are tracked separately from Vs AI and Online streaks.
+                  Local pass-and-play matches are tracked separately from Vs Computer and Online streaks.
                 </p>
               </div>
             )}
@@ -899,7 +899,7 @@ export function PoolHub({
                       m.mode === 'online'
                         ? `Online · ${m.matchMode ?? '1v1'}`
                         : m.mode === 'ai'
-                          ? 'Vs AI'
+                          ? 'Vs Computer'
                           : 'Local';
                     const badgeTone =
                       m.mode === 'online'

@@ -14,6 +14,7 @@ import {
 import { useState } from 'react';
 import { PlayerAvatar } from '../components/PlayerAvatar';
 import { PlayPalLogo } from '../components/PlayPalLogo';
+import { ReconnectingBanner } from '../components/ReconnectingBanner';
 import { SlidingPillGroup } from '../components/SlidingPill';
 import type { UserProfile } from '../profile/profileStore';
 import { PoolChatPanel } from './PoolChat';
@@ -336,17 +337,9 @@ export function OnlinePoolLobby({
         </button>
       </div>
 
-      {/* Reconnecting Banner */}
+      {/* Floating Reconnecting Banner */}
       {connectionStatus === 'reconnecting' && (
-        <div
-          data-testid="pool-lobby-reconnecting"
-          role="status"
-          aria-live="polite"
-          className="w-full max-w-[780px] mb-3 rounded-xl bg-amber-500/20 border border-amber-300/60 px-4 py-2 text-center text-xs font-semibold text-amber-100 flex items-center justify-center gap-2"
-        >
-          <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-          <span>Reconnecting…</span>
-        </div>
+        <ReconnectingBanner testId="pool-lobby-reconnecting" />
       )}
 
       {/* Main Lobby Card */}

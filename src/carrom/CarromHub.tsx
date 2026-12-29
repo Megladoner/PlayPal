@@ -706,7 +706,7 @@ export function CarromHub({
                   <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-carrom-ai">
                     {carromStats.totals.vsAi}
                   </div>
-                  <div className="text-[11px] font-medium text-blue-200/85">Vs AI</div>
+                  <div className="text-[11px] font-medium text-blue-200/85">Vs Computer</div>
                 </div>
                 <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
                   <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-carrom-rooms">

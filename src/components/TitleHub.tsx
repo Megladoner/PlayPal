@@ -193,23 +193,9 @@ export function TitleHub({
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={mode === 'computer'}
-                  onClick={() => onModeChange('computer')}
-                  className={`relative z-10 flex items-center justify-center gap-1.5 h-10 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    mode === 'computer'
-                      ? 'text-slate-950'
-                      : 'text-blue-100 hover:bg-white/10'
-                  }`}
-                >
-                  <Bot className="w-4 h-4 shrink-0" />
-                  <span>Vs AI</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
                   aria-selected={mode === 'local'}
                   onClick={() => onModeChange('local')}
-                  className={`relative z-10 flex items-center justify-center gap-1.5 h-10 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`relative z-10 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[44px] sm:h-10 px-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     mode === 'local'
                       ? 'text-slate-950'
                       : 'text-blue-100 hover:bg-white/10'
@@ -221,6 +207,20 @@ export function TitleHub({
                 <button
                   type="button"
                   role="tab"
+                  aria-selected={mode === 'computer'}
+                  onClick={() => onModeChange('computer')}
+                  className={`relative z-10 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[44px] sm:h-10 px-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    mode === 'computer'
+                      ? 'text-slate-950'
+                      : 'text-blue-100 hover:bg-white/10'
+                  }`}
+                >
+                  <Bot className="w-4 h-4 shrink-0" />
+                  <span>Vs Computer</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
                   aria-selected={mode === 'room'}
                   onClick={() => {
                     onModeChange('room');
@@ -228,7 +228,7 @@ export function TitleHub({
                       onRoomCodeChange(generateRoomCode(6));
                     }
                   }}
-                  className={`relative z-10 flex items-center justify-center gap-1.5 h-10 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`relative z-10 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[44px] sm:h-10 px-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     mode === 'room'
                       ? 'text-slate-950'
                       : 'text-blue-100 hover:bg-white/10'
@@ -261,7 +261,7 @@ export function TitleHub({
                   <SlidingPillGroup
                     activeKey={playerCount}
                     pillClassName="bg-sky-400 shadow-sm"
-                    className="flex items-center gap-1 p-1 rounded-xl bg-[#052654]"
+                    className="grid grid-cols-3 sm:flex items-center gap-1 p-1 rounded-xl bg-[#052654]"
                     role="radiogroup"
                     ariaLabel="Player count"
                   >
@@ -272,7 +272,7 @@ export function TitleHub({
                         role="radio"
                         aria-checked={playerCount === count}
                         onClick={() => onPlayerCountChange(count)}
-                        className={`relative z-10 h-11 px-3 rounded-lg text-xs font-bold tabular-nums transition-colors cursor-pointer ${
+                        className={`relative z-10 w-full sm:w-auto flex items-center justify-center h-11 px-3 rounded-lg text-xs font-bold tabular-nums transition-colors cursor-pointer ${
                           playerCount === count
                             ? 'text-slate-950'
                             : 'text-blue-100 hover:bg-white/10'
@@ -496,7 +496,7 @@ export function TitleHub({
                   <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-ludo-ai">
                     {resolvedLudoStats.vsAiPlayed}
                   </div>
-                  <div className="text-[11px] font-medium text-blue-200/85">Vs AI</div>
+                  <div className="text-[11px] font-medium text-blue-200/85">Vs Computer</div>
                 </div>
                 <div className="rounded-xl bg-[#083875] border border-white/10 p-2.5 text-center">
                   <div className="font-display text-xl font-bold text-white tabular-nums" data-testid="stat-ludo-room">

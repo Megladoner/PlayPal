@@ -10,12 +10,12 @@ import {
   Users,
   Volume2,
   VolumeX,
-  WifiOff,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useSuppressThemeMusic } from '../audio/themeMusic';
 import { ProfileButton } from '../components/ProfileButton';
+import { ReconnectingBanner } from '../components/ReconnectingBanner';
 import type { UserProfile } from '../profile/profileStore';
 import { OnlinePoolLobby } from './OnlinePoolLobby';
 import { PoolChatPanel } from './PoolChat';
@@ -1871,16 +1871,8 @@ export function PoolGame({
         />
       </section>
 
-      {/* Reconnecting Banner (online, delayed ~1.5s to prevent brief flicker) */}
-      {isOnline && online.showReconnectingBanner && (
-        <div
-          role="status"
-          className="w-full max-w-[980px] px-3 py-1 rounded-full bg-amber-500/20 border border-amber-300/60 text-[11px] font-semibold text-amber-100 inline-flex items-center justify-center gap-1.5 shrink-0"
-        >
-          <WifiOff className="w-3 h-3 text-amber-300" />
-          <span>Reconnecting…</span>
-        </div>
-      )}
+      {/* Floating Reconnecting Banner (online, delayed ~1.5s, zero layout shift) */}
+      {isOnline && online.showReconnectingBanner && <ReconnectingBanner />}
 
       {/* Live Status / Foul / Ball-in-Hand Banner */}
       <div className="w-full max-w-[980px] min-h-[26px] flex items-center justify-center shrink-0">

@@ -4,11 +4,11 @@ import {
   Pause,
   Volume2,
   VolumeX,
-  WifiOff,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
 import { themeMusic, useSuppressThemeMusic } from './audio/themeMusic';
+import { ReconnectingBanner } from './components/ReconnectingBanner';
 import {
   getCarromRoomCodeFromUrl,
   hasSavedCarromSeatToken,
@@ -2342,17 +2342,9 @@ export default function App() {
         </div>
       </div>
 
-      {/* Compact Reconnecting banner during active Room matches when WebSocket drops */}
+      {/* Floating Reconnecting banner during active Room matches (zero layout shift) */}
       {isRoomMode && !socketConnected && (
-        <div
-          data-testid="game-reconnecting-banner"
-          role="status"
-          aria-live="polite"
-          className="mx-auto mt-1 px-4 py-1.5 rounded-xl bg-amber-500/25 border border-amber-300/60 text-xs font-semibold text-amber-100 flex items-center gap-2 z-20"
-        >
-          <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-          <span>Reconnecting…</span>
-        </div>
+        <ReconnectingBanner testId="game-reconnecting-banner" />
       )}
 
       {/* Main Arena: Desktop 3-column (left cards | square board | right cards), Mobile vertical (top 2 | board | bottom 2) */}
@@ -2418,7 +2410,7 @@ export default function App() {
             ? `Room ${roomCode}`
             : mode === 'local'
               ? 'Local Pass & Play'
-              : `Vs AI (${difficulty})`}
+              : `Vs Computer (${difficulty})`}
         </span>
         <span aria-hidden="true">·</span>
         <span className="whitespace-nowrap tabular-nums">Turn {gameState.turnNumber}</span>

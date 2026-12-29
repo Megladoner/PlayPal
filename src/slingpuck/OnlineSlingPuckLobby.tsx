@@ -14,6 +14,7 @@ import {
 import { useState } from 'react';
 import { PlayerAvatar } from '../components/PlayerAvatar';
 import { PlayPalLogo } from '../components/PlayPalLogo';
+import { ReconnectingBanner } from '../components/ReconnectingBanner';
 import type { UserProfile } from '../profile/profileStore';
 import {
   SLINGPUCK_AVATAR_URL_PREFIX,
@@ -307,17 +308,9 @@ export function OnlineSlingPuckLobby({
         </button>
       </div>
 
-      {/* Delayed Reconnecting Banner (1.5s grace delay avoids brief flashes) */}
+      {/* Floating Reconnecting Banner (1.5s grace delay, zero layout shift) */}
       {showReconnectingBanner && (
-        <div
-          data-testid="slingpuck-lobby-reconnecting"
-          role="status"
-          aria-live="polite"
-          className="w-full max-w-[740px] mb-3 rounded-xl bg-amber-500/20 border border-amber-300/60 px-4 py-2 text-center text-xs font-semibold text-amber-100 flex items-center justify-center gap-2"
-        >
-          <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-          <span>Reconnecting…</span>
-        </div>
+        <ReconnectingBanner testId="slingpuck-lobby-reconnecting" />
       )}
 
       {/* Main Lobby Card */}

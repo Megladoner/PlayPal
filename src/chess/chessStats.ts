@@ -338,7 +338,7 @@ export function mapChessEndReason(
 export function formatChessModeLabel(mode: ChessStatsMode): string {
   switch (mode) {
     case 'computer':
-      return 'Vs AI';
+      return 'Vs Computer';
     case 'online':
       return 'Rooms';
     case 'local':

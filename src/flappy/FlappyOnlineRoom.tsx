@@ -21,6 +21,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useSuppressThemeMusic } from '../audio/themeMusic';
 import { PlayerAvatar } from '../components/PlayerAvatar';
 import { PlayPalLogo } from '../components/PlayPalLogo';
+import { ReconnectingBanner } from '../components/ReconnectingBanner';
 import { loadProfile, type UserProfile } from '../profile/profileStore';
 import { FlappyChatDrawer } from './FlappyChatDrawer';
 import { FlappyRaceView } from './FlappyRaceView';
@@ -589,17 +590,8 @@ export function FlappyOnlineRoom({
         </button>
       </header>
 
-      {/* Reconnecting Banner */}
-      {!connected && snapshot && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`w-full ${maxWidthClass} rounded-xl bg-amber-500/20 border border-amber-300/60 px-4 py-1.5 text-center text-xs font-semibold text-amber-100 flex items-center justify-center gap-2 shrink-0`}
-        >
-          <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-          <span>Reconnecting…</span>
-        </div>
-      )}
+      {/* Floating Reconnecting Banner (zero layout shift) */}
+      {!connected && snapshot && <ReconnectingBanner />}
 
       {error && (
         <p

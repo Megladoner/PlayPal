@@ -23,6 +23,7 @@ import {
 import { soundEngine } from '../audio/soundEngine';
 import { useSuppressThemeMusic } from '../audio/themeMusic';
 import { PlayPalLogo } from '../components/PlayPalLogo';
+import { ReconnectingBanner } from '../components/ReconnectingBanner';
 import type { UserProfile } from '../profile/profileStore';
 import {
   ConfirmLeaveModal,
@@ -2601,14 +2602,7 @@ export function ChessGame({
           )}
 
           {isOnlineGame && onlineConnStatus === 'reconnecting' && (
-            <div
-              data-testid="chess-online-reconnecting"
-              role="status"
-              className="w-full rounded-xl bg-amber-500/25 border border-amber-300/70 px-3 py-1 flex items-center justify-center gap-1.5 text-xs font-semibold text-amber-100"
-            >
-              <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span>Reconnecting…</span>
-            </div>
+            <ReconnectingBanner testId="chess-online-reconnecting" />
           )}
 
           {isOnlineGame && disconnectCountdownSec !== null && !isGameEnded && (

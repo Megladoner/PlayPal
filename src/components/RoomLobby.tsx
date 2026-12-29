@@ -21,6 +21,7 @@ import type { UserProfile } from '../profile/profileStore';
 import { PlayerAvatar } from './PlayerAvatar';
 import { PlayPalLogo } from './PlayPalLogo';
 import { ProfileButton } from './ProfileButton';
+import { ReconnectingBanner } from './ReconnectingBanner';
 import { SlidingPillGroup } from './SlidingPill';
 
 interface RoomLobbyProps {
@@ -116,17 +117,9 @@ export function RoomLobby({
         </div>
       </div>
 
-      {/* Reconnecting banner when WebSocket connection drops */}
+      {/* Floating Reconnecting banner when WebSocket connection drops */}
       {!socketConnected && (
-        <div
-          data-testid="lobby-reconnecting-banner"
-          role="status"
-          aria-live="polite"
-          className="w-full max-w-[760px] mb-3 rounded-xl bg-amber-500/20 border border-amber-300/60 px-4 py-2 text-center text-xs font-semibold text-amber-100 flex items-center justify-center gap-2"
-        >
-          <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-          <span>Reconnecting…</span>
-        </div>
+        <ReconnectingBanner testId="lobby-reconnecting-banner" />
       )}
 
       {/* Main Lobby Card */}

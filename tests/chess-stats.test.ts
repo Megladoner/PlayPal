@@ -87,7 +87,7 @@ test('tracks totals per mode and result across all end reasons', () => {
   assert.equal(mapChessEndReason('resign', undefined, 'White resigned'), 'resign');
   assert.equal(mapChessEndReason('timeout-draw'), 'draw');
   assert.equal(mapChessEndReason('stalemate'), 'draw');
-  assert.equal(formatChessModeLabel('computer'), 'Vs AI');
+  assert.equal(formatChessModeLabel('computer'), 'Vs Computer');
   assert.equal(formatChessModeLabel('online'), 'Rooms');
   assert.equal(formatChessModeLabel('local'), 'Local');
   assert.equal(formatChessResultLabel('win'), 'Win');

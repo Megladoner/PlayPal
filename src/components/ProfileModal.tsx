@@ -1,6 +1,11 @@
-import { Check, Music, Upload, VolumeX, X } from 'lucide-react';
+import { Check, Music, SkipForward, Upload, VolumeX, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { themeMusic, type ThemeMusicSettings } from '../audio/themeMusic';
+import {
+  THEME_MUSIC_TRACKS,
+  themeMusic,
+  type ThemeMusicSettings,
+  type ThemeMusicTrackMode,
+} from '../audio/themeMusic';
 import {
   PRESET_AVATARS,
   resizeImageFileToDataUrl,
@@ -312,36 +317,98 @@ export function ProfileModal({
                     <span className="text-sm font-semibold text-white leading-tight">
                       Theme Music
                     </span>
-                    <span className="text-[11px] text-blue-200/70 leading-tight">
-                      {musicSettings.enabled ? 'Plays on menus & lobbies' : 'Muted'}
+                    <span className="text-[11px] text-blue-200/70 leading-tight truncate">
+                      {musicSettings.enabled
+                        ? `${THEME_MUSIC_TRACKS[musicSettings.currentTrackIndex].label} · ${
+                            musicSettings.trackMode === 'auto' ? 'Auto Playlist' : 'Loop'
+                          }`
+                        : 'Muted'}
                     </span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={musicSettings.enabled}
-                  aria-label="Toggle theme music"
-                  data-testid="theme-music-toggle"
-                  onClick={() => themeMusic.setEnabled(!musicSettings.enabled)}
-                  className={`h-8 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer shrink-0 inline-flex items-center gap-1.5 ${
-                    musicSettings.enabled
-                      ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 border-amber-200 shadow-sm'
-                      : 'bg-[#083875] hover:bg-[#0b4ca0] text-blue-100 border-white/20'
-                  }`}
-                >
-                  {musicSettings.enabled ? (
-                    <>
-                      <Music className="w-3.5 h-3.5" />
-                      <span>On</span>
-                    </>
-                  ) : (
-                    <>
-                      <VolumeX className="w-3.5 h-3.5" />
-                      <span>Off</span>
-                    </>
-                  )}
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    aria-label="Next theme track"
+                    title="Next track"
+                    data-testid="theme-music-skip"
+                    disabled={!musicSettings.enabled}
+                    onClick={() => themeMusic.skipTrack()}
+                    className="h-8 w-8 rounded-xl bg-[#083875] hover:bg-[#0b4ca0] disabled:opacity-40 disabled:cursor-not-allowed text-amber-200 border border-white/20 inline-flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <SkipForward className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={musicSettings.enabled}
+                    aria-label="Toggle theme music"
+                    data-testid="theme-music-toggle"
+                    onClick={() => themeMusic.setEnabled(!musicSettings.enabled)}
+                    className={`h-8 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer shrink-0 inline-flex items-center gap-1.5 ${
+                      musicSettings.enabled
+                        ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 border-amber-200 shadow-sm'
+                        : 'bg-[#083875] hover:bg-[#0b4ca0] text-blue-100 border-white/20'
+                    }`}
+                  >
+                    {musicSettings.enabled ? (
+                      <>
+                        <Music className="w-3.5 h-3.5" />
+                        <span>On</span>
+                      </>
+                    ) : (
+                      <>
+                        <VolumeX className="w-3.5 h-3.5" />
+                        <span>Off</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div
+                className={`grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#031a3d] border border-white/10 transition-opacity ${
+                  musicSettings.enabled ? 'opacity-100' : 'opacity-45'
+                }`}
+                role="radiogroup"
+                aria-label="Theme music track"
+                data-testid="theme-music-tracks"
+              >
+                {(
+                  [
+                    { mode: 'auto' as ThemeMusicTrackMode, label: 'Auto' },
+                    ...THEME_MUSIC_TRACKS.map((t) => ({
+                      mode: t.id as ThemeMusicTrackMode,
+                      label: t.label,
+                    })),
+                  ]
+                ).map((opt) => {
+                  const selected = musicSettings.trackMode === opt.mode;
+                  const isCurrentInAuto =
+                    musicSettings.trackMode === 'auto' &&
+                    musicSettings.enabled &&
+                    opt.mode === musicSettings.currentTrackIndex;
+                  return (
+                    <button
+                      key={String(opt.mode)}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      disabled={!musicSettings.enabled}
+                      data-testid={`theme-music-mode-${opt.mode}`}
+                      onClick={() => themeMusic.setTrackMode(opt.mode)}
+                      className={`h-7 rounded-lg text-[11px] font-bold transition-colors cursor-pointer disabled:cursor-not-allowed truncate px-1 ${
+                        selected
+                          ? 'bg-amber-400 text-slate-950 shadow-sm'
+                          : isCurrentInAuto
+                            ? 'bg-[#0b4ca0]/70 text-amber-200 hover:bg-[#0d5cc2]/80'
+                            : 'text-blue-100/80 hover:bg-white/10 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
 
               <div

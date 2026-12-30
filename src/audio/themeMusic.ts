@@ -1,14 +1,26 @@
 import { useEffect } from 'react';
 
-export const THEME_MUSIC_SRC = '/audio/theme.m4a';
+export const THEME_MUSIC_TRACKS = [
+  { id: 0, label: 'Track 1', src: '/audio/theme.m4a' },
+  { id: 1, label: 'Track 2', src: '/audio/theme-2.m4a' },
+  { id: 2, label: 'Track 3', src: '/audio/theme-3.m4a' },
+] as const;
+
+export type ThemeMusicTrackIndex = 0 | 1 | 2;
+export type ThemeMusicTrackMode = 'auto' | ThemeMusicTrackIndex;
+
+export const THEME_MUSIC_SRC = THEME_MUSIC_TRACKS[0].src;
 export const THEME_MUSIC_STORAGE_KEY = 'playpal.themeMusic.v1';
 export const DEFAULT_THEME_MUSIC_VOLUME = 0.35;
 const FADE_DURATION_MS = 1350;
+const SKIP_FADE_DURATION_MS = 350;
 const RESUME_DEBOUNCE_MS = 60;
 
 export interface ThemeMusicSettings {
   enabled: boolean;
   volume: number;
+  trackMode: ThemeMusicTrackMode;
+  currentTrackIndex: ThemeMusicTrackIndex;
 }
 
 type SettingsListener = (settings: ThemeMusicSettings) => void;
@@ -18,25 +30,49 @@ function clampVolume(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
+function sanitizeTrackIndex(value: unknown): ThemeMusicTrackIndex {
+  if (value === 0 || value === 1 || value === 2) return value;
+  return 0;
+}
+
+function sanitizeTrackMode(value: unknown): ThemeMusicTrackMode {
+  if (value === 'auto' || value === 0 || value === 1 || value === 2) return value;
+  return 'auto';
+}
+
+function getDefaultSettings(): ThemeMusicSettings {
+  return {
+    enabled: true,
+    volume: DEFAULT_THEME_MUSIC_VOLUME,
+    trackMode: 'auto',
+    currentTrackIndex: 0,
+  };
+}
+
 function loadSettings(): ThemeMusicSettings {
   if (typeof window === 'undefined') {
-    return { enabled: true, volume: DEFAULT_THEME_MUSIC_VOLUME };
+    return getDefaultSettings();
   }
   try {
     const raw = window.localStorage.getItem(THEME_MUSIC_STORAGE_KEY);
     if (!raw) {
-      return { enabled: true, volume: DEFAULT_THEME_MUSIC_VOLUME };
+      return getDefaultSettings();
     }
     const parsed = JSON.parse(raw) as Partial<ThemeMusicSettings>;
+    const trackMode = sanitizeTrackMode(parsed.trackMode);
+    const currentTrackIndex =
+      trackMode === 'auto' ? sanitizeTrackIndex(parsed.currentTrackIndex) : trackMode;
     return {
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
       volume:
         typeof parsed.volume === 'number'
           ? clampVolume(parsed.volume)
           : DEFAULT_THEME_MUSIC_VOLUME,
+      trackMode,
+      currentTrackIndex,
     };
   } catch {
-    return { enabled: true, volume: DEFAULT_THEME_MUSIC_VOLUME };
+    return getDefaultSettings();
   }
 }
 
@@ -51,6 +87,7 @@ function saveSettings(settings: ThemeMusicSettings): void {
 
 class ThemeMusicManager {
   private audio: HTMLAudioElement | null = null;
+  private loadedTrackIndex: ThemeMusicTrackIndex | null = null;
   private settings: ThemeMusicSettings = loadSettings();
   private listeners = new Set<SettingsListener>();
   private suppressionCount = 0;
@@ -60,6 +97,9 @@ class ThemeMusicManager {
   private visibilityBound = false;
   private initialized = false;
   private isFadingOut = false;
+  private consecutiveErrors = 0;
+  private transitionSeq = 0;
+  private handledErrorSeq = -1;
 
   public getSettings(): ThemeMusicSettings {
     return { ...this.settings };
@@ -71,6 +111,14 @@ class ThemeMusicManager {
 
   public getVolume(): number {
     return this.settings.volume;
+  }
+
+  public getTrackMode(): ThemeMusicTrackMode {
+    return this.settings.trackMode;
+  }
+
+  public getCurrentTrackIndex(): ThemeMusicTrackIndex {
+    return this.settings.currentTrackIndex;
   }
 
   public subscribe(listener: SettingsListener): () => void {
@@ -90,11 +138,16 @@ class ThemeMusicManager {
       return null;
     }
     if (!this.audio) {
-      const el = new Audio(THEME_MUSIC_SRC);
-      el.loop = true;
+      const initialIndex = this.settings.currentTrackIndex;
+      const el = new Audio(THEME_MUSIC_TRACKS[initialIndex].src);
+      el.loop = this.settings.trackMode !== 'auto';
       el.preload = 'metadata';
       el.volume = 0;
       el.setAttribute('playsinline', '');
+      el.addEventListener('ended', this.handleTrackEnded);
+      el.addEventListener('error', this.handleTrackError);
+      el.addEventListener('playing', this.handleTrackPlaying);
+      this.loadedTrackIndex = initialIndex;
       this.audio = el;
     }
     if (!this.visibilityBound && typeof document !== 'undefined') {
@@ -122,6 +175,24 @@ class ThemeMusicManager {
   private canPlayNow(): boolean {
     if (typeof document !== 'undefined' && document.hidden) return false;
     return this.settings.enabled && this.suppressionCount === 0 && this.settings.volume > 0;
+  }
+
+  private nextTrackIndex(from: ThemeMusicTrackIndex): ThemeMusicTrackIndex {
+    return ((from + 1) % THEME_MUSIC_TRACKS.length) as ThemeMusicTrackIndex;
+  }
+
+  private loadTrackIntoAudio(index: ThemeMusicTrackIndex, forceReload = false): HTMLAudioElement | null {
+    const audio = this.ensureAudio();
+    if (!audio) return null;
+
+    audio.loop = this.settings.trackMode !== 'auto';
+    if (forceReload || this.loadedTrackIndex !== index) {
+      this.loadedTrackIndex = index;
+      audio.src = THEME_MUSIC_TRACKS[index].src;
+      audio.currentTime = 0;
+      audio.load();
+    }
+    return audio;
   }
 
   private bindUnlockListeners(): void {
@@ -164,6 +235,124 @@ class ThemeMusicManager {
     }
   };
 
+  private handleTrackPlaying = (): void => {
+    this.consecutiveErrors = 0;
+  };
+
+  private handleTrackEnded = (): void => {
+    // Only auto-advance in playlist mode; single-track mode uses native looping.
+    if (this.settings.trackMode !== 'auto') return;
+    const nextIndex = this.nextTrackIndex(this.settings.currentTrackIndex);
+    this.switchToTrack(nextIndex, {
+      shouldAutoPlay: this.canPlayNow(),
+      fadeDurationMs: SKIP_FADE_DURATION_MS,
+      updateTrackMode: false,
+      resetErrorCount: true,
+    });
+  };
+
+  private handleTrackError = (): void => {
+    // Ignore errors when music isn't trying to play or audio hasn't loaded a real track.
+    if (!this.audio || this.loadedTrackIndex === null) return;
+    this.handleLoadFailure(this.loadedTrackIndex, this.transitionSeq);
+  };
+
+  private handleLoadFailure(failedIndex: ThemeMusicTrackIndex, seq: number): void {
+    if (this.handledErrorSeq === seq) return;
+    this.handledErrorSeq = seq;
+    this.consecutiveErrors += 1;
+    if (this.consecutiveErrors >= THEME_MUSIC_TRACKS.length) {
+      // Every configured track failed to load; stop gracefully without looping errors.
+      this.cancelFade();
+      if (this.audio && !this.audio.paused) {
+        this.audio.pause();
+      }
+      return;
+    }
+
+    const fallbackIndex = this.nextTrackIndex(failedIndex);
+    this.switchToTrack(fallbackIndex, {
+      shouldAutoPlay: this.canPlayNow(),
+      fadeDurationMs: SKIP_FADE_DURATION_MS,
+      updateTrackMode: false,
+      resetErrorCount: false,
+      forceReload: true,
+    });
+  }
+
+  private switchToTrack(
+    index: ThemeMusicTrackIndex,
+    options: {
+      shouldAutoPlay: boolean;
+      fadeDurationMs: number;
+      updateTrackMode: boolean;
+      resetErrorCount: boolean;
+      forceReload?: boolean;
+    },
+  ): void {
+    const seq = ++this.transitionSeq;
+    if (options.resetErrorCount) {
+      this.consecutiveErrors = 0;
+    }
+
+    const nextTrackMode: ThemeMusicTrackMode = options.updateTrackMode
+      ? index
+      : this.settings.trackMode;
+    this.settings = {
+      ...this.settings,
+      trackMode: nextTrackMode,
+      currentTrackIndex: index,
+    };
+    saveSettings(this.settings);
+    this.emit();
+
+    const audio = this.loadTrackIntoAudio(index, Boolean(options.forceReload));
+    if (!audio) return;
+
+    this.cancelFade();
+    audio.volume = 0;
+
+    if (!options.shouldAutoPlay || !this.canPlayNow()) {
+      if (!audio.paused) {
+        audio.pause();
+      }
+      return;
+    }
+
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise
+        .then(() => {
+          if (seq !== this.transitionSeq) return;
+          this.consecutiveErrors = 0;
+          this.unbindUnlockListeners();
+          if (this.canPlayNow()) {
+            this.animateVolume(this.settings.volume, options.fadeDurationMs);
+          } else {
+            this.cancelFade();
+            audio.pause();
+          }
+        })
+        .catch((err: unknown) => {
+          if (seq !== this.transitionSeq) return;
+          const errName =
+            err && typeof err === 'object' && 'name' in err
+              ? String((err as { name?: unknown }).name)
+              : '';
+          if (errName === 'NotAllowedError') {
+            this.bindUnlockListeners();
+          } else if (errName === 'AbortError') {
+            // Interrupted by another track switch/pause — ignore.
+          } else {
+            this.handleLoadFailure(index, seq);
+          }
+        });
+    } else {
+      this.unbindUnlockListeners();
+      this.animateVolume(this.settings.volume, options.fadeDurationMs);
+    }
+  }
+
   private animateVolume(target: number, durationMs: number, onComplete?: () => void): void {
     const audio = this.ensureAudio();
     if (!audio || typeof window === 'undefined') return;
@@ -201,35 +390,48 @@ class ThemeMusicManager {
     this.fadeRafId = window.requestAnimationFrame(step);
   }
 
-  private fadeIn(): void {
-    const audio = this.ensureAudio();
+  private fadeIn(durationMs = FADE_DURATION_MS): void {
+    const audio = this.loadTrackIntoAudio(this.settings.currentTrackIndex);
     if (!audio || !this.canPlayNow()) return;
 
     const targetVolume = this.settings.volume;
+    const seq = this.transitionSeq;
+    const activeIndex = this.settings.currentTrackIndex;
+
     if (audio.paused) {
       audio.volume = 0;
       const playPromise = audio.play();
       if (playPromise && typeof playPromise.then === 'function') {
         playPromise
           .then(() => {
+            if (seq !== this.transitionSeq) return;
+            this.consecutiveErrors = 0;
             this.unbindUnlockListeners();
             if (this.canPlayNow()) {
-              this.animateVolume(this.settings.volume, FADE_DURATION_MS);
+              this.animateVolume(this.settings.volume, durationMs);
             } else {
               this.cancelFade();
               audio.pause();
             }
           })
-          .catch(() => {
-            // Autoplay blocked until the user interacts with the page
-            this.bindUnlockListeners();
+          .catch((err: unknown) => {
+            if (seq !== this.transitionSeq) return;
+            const errName =
+              err && typeof err === 'object' && 'name' in err
+                ? String((err as { name?: unknown }).name)
+                : '';
+            if (errName === 'NotAllowedError') {
+              this.bindUnlockListeners();
+            } else if (errName !== 'AbortError') {
+              this.handleLoadFailure(activeIndex, seq);
+            }
           });
       } else {
         this.unbindUnlockListeners();
-        this.animateVolume(targetVolume, FADE_DURATION_MS);
+        this.animateVolume(targetVolume, durationMs);
       }
     } else if (this.isFadingOut || audio.volume < targetVolume - 0.005) {
-      this.animateVolume(targetVolume, FADE_DURATION_MS);
+      this.animateVolume(targetVolume, durationMs);
     }
   }
 
@@ -260,6 +462,7 @@ class ThemeMusicManager {
   public setEnabled(enabled: boolean): void {
     const nextEnabled = Boolean(enabled);
     if (this.settings.enabled === nextEnabled) return;
+    this.consecutiveErrors = 0;
     this.settings = { ...this.settings, enabled: nextEnabled };
     saveSettings(this.settings);
     this.emit();
@@ -299,6 +502,57 @@ class ThemeMusicManager {
       this.cancelFade();
       audio.volume = nextVolume;
     }
+  }
+
+  public setTrackMode(mode: ThemeMusicTrackMode): void {
+    const nextMode = sanitizeTrackMode(mode);
+    if (this.settings.trackMode === nextMode) return;
+
+    this.consecutiveErrors = 0;
+    if (nextMode === 'auto') {
+      this.settings = { ...this.settings, trackMode: 'auto' };
+      saveSettings(this.settings);
+      if (this.audio) {
+        this.audio.loop = false;
+      }
+      this.emit();
+      return;
+    }
+
+    const shouldSwitchSource = this.loadedTrackIndex !== nextMode || this.settings.currentTrackIndex !== nextMode;
+    this.settings = {
+      ...this.settings,
+      trackMode: nextMode,
+      currentTrackIndex: nextMode,
+    };
+    saveSettings(this.settings);
+    if (this.audio) {
+      this.audio.loop = true;
+    }
+    this.emit();
+
+    if (shouldSwitchSource) {
+      this.switchToTrack(nextMode, {
+        shouldAutoPlay: this.canPlayNow(),
+        fadeDurationMs: SKIP_FADE_DURATION_MS,
+        updateTrackMode: false,
+        resetErrorCount: true,
+        forceReload: true,
+      });
+    } else if (this.canPlayNow()) {
+      this.fadeIn(SKIP_FADE_DURATION_MS);
+    }
+  }
+
+  public skipTrack(): void {
+    const nextIndex = this.nextTrackIndex(this.settings.currentTrackIndex);
+    this.switchToTrack(nextIndex, {
+      shouldAutoPlay: this.canPlayNow(),
+      fadeDurationMs: SKIP_FADE_DURATION_MS,
+      updateTrackMode: this.settings.trackMode !== 'auto',
+      resetErrorCount: true,
+      forceReload: true,
+    });
   }
 
   public addSuppression(): void {

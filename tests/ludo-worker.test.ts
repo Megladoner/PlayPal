@@ -446,3 +446,156 @@ test('(c) allows valid member/host turn flow, post-animation confirmation, chat 
   // Keep reference to initialState used
   assert.equal(initialState.players.length, 2);
 });
+
+test('(d) supports reversible AI takeover, enforces mutual rematch voting, and rejects stale state regressions', async () => {
+  const { host, guest } = await setupStartedMatch();
+
+  // 1. Guest turns AI takeover ON mid-match -> host can now play guest's turn
+  host.clearSent();
+  guest.clearSent();
+  guest.emitMessage({
+    senderId: 'guest-1',
+    type: 'set_ai_takeover',
+    payload: { enabled: true },
+  });
+  await flushAsync();
+
+  const lobbyWithAi = host.findLast('lobby_state')!.payload as { aiTakeoverPeerIds?: string[] };
+  assert.deepEqual(lobbyWithAi.aiTakeoverPeerIds, ['guest-1']);
+  const stateWithAi = host.findLast('game_state')!.payload as {
+    players: Array<{ ownerPeerId?: string; aiTakeover?: boolean; isBot: boolean }>;
+  };
+  const guestSeat = stateWithAi.players.find((p) => p.ownerPeerId === 'guest-1');
+  assert.equal(guestSeat?.aiTakeover, true);
+  assert.equal(guestSeat?.isBot, false);
+
+  // Move to guest's turn (index 1, with monotonic stats)
+  const afterHostRoll = makeSampleGameState('host-1', 'guest-1', {
+    turnPhase: 'await_move',
+    diceValue: 3,
+    stats: { blue: { totalRolls: 1, movesMade: 0 } },
+  });
+  host.emitMessage({
+    senderId: 'host-1',
+    type: 'dice_land',
+    payload: { rollId: 'r1', color: 'blue', value: 3, nextState: afterHostRoll },
+  });
+  await flushAsync();
+
+  // Stale regression (lower stats total) must be REJECTED
+  host.clearSent();
+  host.emitMessage({
+    senderId: 'host-1',
+    type: 'game_state',
+    payload: makeSampleGameState('host-1', 'guest-1', {
+      turnPhase: 'await_roll',
+      stats: { blue: { totalRolls: 0, movesMade: 0 } },
+    }),
+  });
+  await flushAsync();
+  assert.equal((host.findLast('error')?.payload as { code: string }).code, 'stale_state');
+
+  const guestTurnState = makeSampleGameState('host-1', 'guest-1', {
+    activePlayerIndex: 1,
+    turnNumber: 2,
+    turnPhase: 'await_roll',
+    stats: { blue: { totalRolls: 1, movesMade: 1 } },
+  });
+  host.emitMessage({
+    senderId: 'host-1',
+    type: 'token_move',
+    payload: { moveId: 'm1', nextState: guestTurnState },
+  });
+  await flushAsync();
+
+  // Host IS allowed to roll for guest while AI takeover is ON
+  host.clearSent();
+  host.emitMessage({
+    senderId: 'host-1',
+    type: 'dice_roll',
+    payload: { rollId: 'r2', color: 'red', value: 5 },
+  });
+  await flushAsync();
+  assert.equal(host.findLast('error'), undefined);
+
+  // Guest turns AI takeover OFF -> host can no longer act for guest
+  guest.emitMessage({
+    senderId: 'guest-1',
+    type: 'set_ai_takeover',
+    payload: { enabled: false },
+  });
+  await flushAsync();
+  host.clearSent();
+  host.emitMessage({
+    senderId: 'host-1',
+    type: 'dice_roll',
+    payload: { rollId: 'r3', color: 'red', value: 2 },
+  });
+  await flushAsync();
+  assert.equal((host.findLast('error')?.payload as { code: string }).code, 'not_your_turn');
+
+  // 2. Guest finishes match -> server broadcasts lobby_state status='finished' and requires mutual rematch
+  host.clearSent();
+  guest.clearSent();
+  const finishedState = makeSampleGameState('host-1', 'guest-1', {
+    activePlayerIndex: 1,
+    turnNumber: 12,
+    turnPhase: 'finished',
+    stats: { blue: { totalRolls: 1, movesMade: 1 }, red: { totalRolls: 1, movesMade: 1 } },
+  });
+  guest.emitMessage({
+    senderId: 'guest-1',
+    type: 'token_move',
+    payload: { moveId: 'm-win', nextState: finishedState },
+  });
+  await flushAsync();
+
+  assert.equal(
+    (host.findLast('lobby_state')?.payload as { status: string }).status,
+    'finished',
+  );
+
+  // Host tries to force start_game without everyone voting -> REJECTED!
+  host.clearSent();
+  host.emitMessage({
+    senderId: 'host-1',
+    type: 'start_game',
+    payload: makeSampleGameState('host-1', 'guest-1'),
+  });
+  await flushAsync();
+  assert.equal((host.findLast('error')?.payload as { code: string }).code, 'rematch_not_ready');
+
+  // Host votes ready -> still rejected until guest accepts
+  host.emitMessage({ senderId: 'host-1', type: 'rematch_vote', payload: { ready: true } });
+  await flushAsync();
+  host.clearSent();
+  host.emitMessage({
+    senderId: 'host-1',
+    type: 'start_game',
+    payload: makeSampleGameState('host-1', 'guest-1'),
+  });
+  await flushAsync();
+  assert.equal((host.findLast('error')?.payload as { code: string }).code, 'rematch_not_ready');
+
+  // Guest accepts rematch -> start_game succeeds and clears rematch/AI flags
+  guest.emitMessage({ senderId: 'guest-1', type: 'rematch_vote', payload: { ready: true } });
+  await flushAsync();
+  host.clearSent();
+  guest.clearSent();
+  host.emitMessage({
+    senderId: 'host-1',
+    type: 'start_game',
+    payload: makeSampleGameState('host-1', 'guest-1'),
+  });
+  await flushAsync();
+  assert.equal(host.findLast('error'), undefined);
+  const startedLobby = guest.findLast('lobby_state')!.payload as {
+    status: string;
+    rematchReadyIds: string[];
+    aiTakeoverPeerIds: string[];
+  };
+  assert.equal(startedLobby.status, 'playing');
+  assert.deepEqual(startedLobby.rematchReadyIds, []);
+  assert.deepEqual(startedLobby.aiTakeoverPeerIds, []);
+});
+

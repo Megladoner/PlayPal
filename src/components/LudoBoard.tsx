@@ -246,7 +246,7 @@ export function LudoBoard({
   return (
     <div
       data-testid="ludo-board"
-      className={`relative aspect-square w-full select-none rounded-md overflow-visible bg-white shadow-[0_14px_40px_rgba(4,20,52,0.55)] ring-4 ring-white/90 ${
+      className={`relative z-0 isolate aspect-square w-full select-none rounded-md overflow-visible bg-white shadow-[0_14px_40px_rgba(4,20,52,0.55)] ring-4 ring-white/90 ${
         captureShake ? 'board-capture-shake' : ''
       }`}
     >

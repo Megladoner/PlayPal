@@ -28,6 +28,8 @@ export interface RoomLobbyState {
   fillWithBots: boolean;
   status: RoomStatus;
   members: RoomMember[];
+  rematchReadyIds?: string[];
+  aiTakeoverPeerIds?: string[];
   updatedAt: number;
 }
 
@@ -57,6 +59,7 @@ export interface PlayerConfig {
   connected?: boolean;
   ownerPeerId?: string;
   isHost?: boolean;
+  aiTakeover?: boolean;
 }
 
 export interface TokenState {
@@ -165,6 +168,8 @@ export interface RoomSyncEnvelope {
     | 'dice_land'
     | 'token_move'
     | 'game_state'
+    | 'set_ai_takeover'
+    | 'rematch_vote'
     | 'chat'
     | 'request_sync'
     | 'presence'

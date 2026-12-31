@@ -9,6 +9,8 @@ interface PauseModalProps {
   onRestart: () => void;
   onExitToTitle: () => void;
   confirmExitOnLeave?: boolean;
+  hideRestart?: boolean;
+  leaveLabel?: string;
 }
 
 export function PauseModal({
@@ -16,12 +18,14 @@ export function PauseModal({
   onRestart,
   onExitToTitle,
   confirmExitOnLeave = false,
+  hideRestart = false,
+  leaveLabel = 'Back to Lobby',
 }: PauseModalProps) {
   const [confirmingExit, setConfirmingExit] = useState(false);
 
   return (
     <div
-      className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65"
+      className="ui-modal-backdrop fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/65"
       role="dialog"
       aria-modal="true"
       aria-labelledby="pause-title"
@@ -74,14 +78,16 @@ export function PauseModal({
                 <Play className="w-4 h-4 fill-current" />
                 <span>Resume Match</span>
               </button>
-              <button
-                type="button"
-                onClick={onRestart}
-                className="h-11 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-semibold text-base flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>Restart Game</span>
-              </button>
+              {!hideRestart && (
+                <button
+                  type="button"
+                  onClick={onRestart}
+                  className="h-11 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-semibold text-base flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Restart Game</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -94,7 +100,7 @@ export function PauseModal({
                 className="h-11 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <Home className="w-4 h-4" />
-                <span>Back to Lobby</span>
+                <span>{leaveLabel}</span>
               </button>
             </div>
           </>
@@ -108,15 +114,35 @@ interface VictoryModalProps {
   state: LudoGameState;
   onPlayAgain: () => void;
   onExitToTitle: () => void;
+  isRoomMode?: boolean;
+  rematchReadyCount?: number;
+  rematchTotalCount?: number;
+  iVotedRematch?: boolean;
+  otherRematchVoters?: string[];
+  waitingForNames?: string[];
+  onCancelRematch?: () => void;
 }
 
-export function VictoryModal({ state, onPlayAgain, onExitToTitle }: VictoryModalProps) {
+export function VictoryModal({
+  state,
+  onPlayAgain,
+  onExitToTitle,
+  isRoomMode = false,
+  rematchReadyCount = 0,
+  rematchTotalCount = 1,
+  iVotedRematch = false,
+  otherRematchVoters = [],
+  waitingForNames = [],
+  onCancelRematch,
+}: VictoryModalProps) {
   const standings = getFinalStandings(state);
   const winner = standings[0];
+  const needsMutualRematch = isRoomMode && rematchTotalCount > 1;
+  const incomingRematchRequest = needsMutualRematch && !iVotedRematch && otherRematchVoters.length > 0;
 
   return (
     <div
-      className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/72"
+      className="ui-modal-backdrop fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/72"
       role="dialog"
       aria-modal="true"
       aria-labelledby="victory-title"
@@ -163,15 +189,57 @@ export function VictoryModal({ state, onPlayAgain, onExitToTitle }: VictoryModal
           })}
         </div>
 
+        {needsMutualRematch && (rematchReadyCount > 0 || iVotedRematch) && (
+          <div
+            data-testid="ludo-rematch-status"
+            className="rounded-xl bg-[#052654] border border-amber-400/50 px-3.5 py-2 text-center text-xs font-semibold text-amber-200"
+          >
+            {incomingRematchRequest ? (
+              <span>
+                {otherRematchVoters.length === 1
+                  ? `${otherRematchVoters[0]} wants a rematch!`
+                  : `${otherRematchVoters.join(', ')} want a rematch!`}{' '}
+                ({rematchReadyCount}/{rematchTotalCount} ready)
+              </span>
+            ) : (
+              <span>
+                {waitingForNames.length > 0
+                  ? `Waiting for ${waitingForNames.join(', ')}…`
+                  : 'Waiting for everyone…'}{' '}
+                ({rematchReadyCount}/{rematchTotalCount})
+              </span>
+            )}
+          </div>
+        )}
+
         <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
             data-start="true"
-            onClick={onPlayAgain}
-            className="h-11 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-display font-bold text-base flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            data-testid="ludo-rematch-btn"
+            onClick={() => {
+              if (needsMutualRematch && iVotedRematch && onCancelRematch) {
+                onCancelRematch();
+              } else {
+                onPlayAgain();
+              }
+            }}
+            className={`h-11 rounded-xl font-display font-bold text-sm sm:text-base flex items-center justify-center gap-1.5 transition-colors cursor-pointer px-2 ${
+              needsMutualRematch && iVotedRematch
+                ? 'bg-amber-400/25 hover:bg-amber-400/35 border border-amber-300/70 text-amber-100'
+                : 'bg-emerald-400 hover:bg-emerald-300 text-slate-950'
+            } ${incomingRematchRequest ? 'flappy-rematch-pulse' : ''}`}
           >
-            <RotateCcw className="w-4 h-4" />
-            <span>Play Again</span>
+            <RotateCcw className="w-4 h-4 shrink-0" />
+            <span className="truncate">
+              {needsMutualRematch
+                ? iVotedRematch
+                  ? `Cancel (${rematchReadyCount}/${rematchTotalCount})`
+                  : incomingRematchRequest
+                    ? `Accept (${rematchReadyCount}/${rematchTotalCount})`
+                    : 'Rematch'
+                : 'Play Again'}
+            </span>
           </button>
           <button
             type="button"
@@ -179,7 +247,7 @@ export function VictoryModal({ state, onPlayAgain, onExitToTitle }: VictoryModal
             className="h-11 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <Home className="w-4 h-4" />
-            <span>Lobby</span>
+            <span>{isRoomMode ? 'Leave Room' : 'Lobby'}</span>
           </button>
         </div>
       </div>
@@ -194,7 +262,7 @@ interface RulesModalProps {
 export function RulesModal({ onClose }: RulesModalProps) {
   return (
     <div
-      className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70"
+      className="ui-modal-backdrop fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/70"
       role="dialog"
       aria-modal="true"
       aria-labelledby="rules-title"

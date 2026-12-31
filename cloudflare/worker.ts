@@ -54,6 +54,8 @@ interface ServerRoomLobby {
   fillWithBots: boolean;
   status: 'waiting' | 'playing' | 'finished';
   members: ServerRoomMember[];
+  rematchReadyIds?: string[];
+  aiTakeoverPeerIds?: string[];
   updatedAt: number;
 }
 
@@ -67,6 +69,7 @@ interface ServerGamePlayer {
   connected?: boolean;
   ownerPeerId?: string;
   isHost?: boolean;
+  aiTakeover?: boolean;
   [key: string]: unknown;
 }
 
@@ -189,6 +192,45 @@ function getTurnKey(gs: ServerGameState | null): string | null {
   return `${gs.turnNumber}:${gs.activePlayerIndex}`;
 }
 
+function getStateProgressSeq(gs: ServerGameState | null): number {
+  if (!gs || typeof gs !== 'object') return 0;
+  let total = gs.turnPhase === 'finished' ? 1 : 0;
+  const stats = gs.stats;
+  if (stats && typeof stats === 'object') {
+    for (const entry of Object.values(stats as Record<string, Record<string, unknown>>)) {
+      if (!entry || typeof entry !== 'object') continue;
+      if (typeof entry.totalRolls === 'number' && Number.isFinite(entry.totalRolls)) {
+        total += entry.totalRolls;
+      }
+      if (typeof entry.movesMade === 'number' && Number.isFinite(entry.movesMade)) {
+        total += entry.movesMade;
+      }
+    }
+  }
+  return total;
+}
+
+function isStateRegression(prev: unknown, next: ServerGameState): boolean {
+  if (!prev || typeof prev !== 'object') return false;
+  const prevGs = prev as ServerGameState;
+  const prevSeq = getStateProgressSeq(prevGs);
+  const nextSeq = getStateProgressSeq(next);
+  if (prevSeq > 0 || nextSeq > 0) {
+    return nextSeq < prevSeq;
+  }
+  if (typeof prevGs.turnNumber === 'number' && typeof next.turnNumber === 'number') {
+    if (next.turnNumber < prevGs.turnNumber) return true;
+    if (
+      next.turnNumber === prevGs.turnNumber &&
+      prevGs.turnPhase === 'await_move' &&
+      next.turnPhase === 'await_roll'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function hasMatchingSeatOwnership(prev: unknown, next: ServerGameState): boolean {
   if (!prev || typeof prev !== 'object') return true;
   const prevGs = prev as ServerGameState;
@@ -299,7 +341,12 @@ export class GameRoom {
 
     const activePlayer = gs.players![activeIndex];
     if (!activePlayer) return false;
-    if (activePlayer.isBot) {
+    const takeoverSet = new Set(this.lobby.aiTakeoverPeerIds ?? []);
+    const hasAiTakeover = Boolean(
+      activePlayer.aiTakeover ||
+        (typeof activePlayer.ownerPeerId === 'string' && takeoverSet.has(activePlayer.ownerPeerId)),
+    );
+    if (activePlayer.isBot || hasAiTakeover) {
       return peerId === this.lobby.hostId;
     }
     if (activePlayer.ownerPeerId === peerId) {
@@ -356,6 +403,7 @@ export class GameRoom {
     if (!Array.isArray(gs.players)) return;
 
     const memberById = new Map(this.lobby.members.map((m) => [m.peerId, m]));
+    const takeoverSet = new Set(this.lobby.aiTakeoverPeerIds ?? []);
     for (const player of gs.players) {
       if (player.isBot || !player.ownerPeerId) continue;
       const member = memberById.get(player.ownerPeerId);
@@ -363,8 +411,30 @@ export class GameRoom {
       const isHost = member.peerId === this.lobby.hostId;
       player.connected = member.connected !== false;
       player.isHost = isHost;
+      player.aiTakeover = takeoverSet.has(player.ownerPeerId);
       player.regionLabel = isHost ? 'Host' : 'Joined';
     }
+  }
+
+  private getConnectedMemberIds(): string[] {
+    if (!this.lobby) return [];
+    return this.lobby.members.filter((m) => m.connected !== false).map((m) => m.peerId);
+  }
+
+  private pruneRematchVotes(): void {
+    if (!this.lobby) return;
+    const connectedSet = new Set(this.getConnectedMemberIds());
+    this.lobby.rematchReadyIds = Array.from(
+      new Set((this.lobby.rematchReadyIds ?? []).filter((id) => connectedSet.has(id))),
+    );
+  }
+
+  private hasAllRematchVotes(): boolean {
+    if (!this.lobby) return false;
+    const connectedIds = this.getConnectedMemberIds();
+    if (connectedIds.length <= 1) return true;
+    const readySet = new Set(this.lobby.rematchReadyIds ?? []);
+    return connectedIds.every((id) => readySet.has(id));
   }
 
   private convertDepartedSeatsToBots(departedPeerIds: string[]): boolean {
@@ -529,8 +599,11 @@ export class GameRoom {
 
     const stillHasHost = remaining.some((m) => m.peerId === this.lobby!.hostId);
     const nextHostId = stillHasHost ? this.lobby.hostId : this.pickNextHostId(remaining);
+    const expiredSet = new Set(expiredPeerIds);
     this.lobby.hostId = nextHostId;
     this.lobby.members = remaining.map((m) => ({ ...m, isHost: m.peerId === nextHostId }));
+    this.lobby.rematchReadyIds = (this.lobby.rematchReadyIds ?? []).filter((id) => !expiredSet.has(id));
+    this.lobby.aiTakeoverPeerIds = (this.lobby.aiTakeoverPeerIds ?? []).filter((id) => !expiredSet.has(id));
     this.lobby.updatedAt = now;
 
     const convertedBots =
@@ -908,7 +981,18 @@ export class GameRoom {
         return;
       }
 
+      if (this.lobby.status === 'finished' && !this.hasAllRematchVotes()) {
+        this.sendError(
+          server,
+          'rematch_not_ready',
+          'Waiting for all players to accept the rematch.',
+        );
+        return;
+      }
+
       this.lobby.status = 'playing';
+      this.lobby.rematchReadyIds = [];
+      this.lobby.aiTakeoverPeerIds = [];
       this.lobby.updatedAt = Date.now();
       this.latestGameState = envelope.payload;
       this.lastActionActorPeerId = null;
@@ -981,6 +1065,10 @@ export class GameRoom {
         this.sendError(server, 'invalid_state', 'Game seats cannot be modified mid-match.');
         return;
       }
+      if (isStateRegression(this.latestGameState, p.nextState)) {
+        this.sendError(server, 'stale_state', 'Ignoring outdated dice landing state.');
+        return;
+      }
 
       this.latestGameState = p.nextState;
       this.recordTurnAction(boundPeerId, p.nextState);
@@ -991,7 +1079,10 @@ export class GameRoom {
           roomCode: this.roomCode,
           senderId: boundPeerId,
           type: 'dice_land',
-          payload: envelope.payload,
+          payload: {
+            ...(envelope.payload as Record<string, unknown>),
+            nextState: this.latestGameState,
+          },
           sentAt: Date.now(),
         },
         server,
@@ -1017,11 +1108,17 @@ export class GameRoom {
         this.sendError(server, 'invalid_state', 'Game seats cannot be modified mid-match.');
         return;
       }
+      if (isStateRegression(this.latestGameState, p.nextState)) {
+        this.sendError(server, 'stale_state', 'Ignoring outdated move state.');
+        return;
+      }
 
       this.latestGameState = p.nextState;
       this.recordTurnAction(boundPeerId, p.nextState);
-      if (p.nextState.turnPhase === 'finished') {
+      const justFinished = p.nextState.turnPhase === 'finished';
+      if (justFinished) {
         this.lobby.status = 'finished';
+        this.lobby.rematchReadyIds = [];
         this.lobby.updatedAt = Date.now();
       }
       this.syncGameStateConnections();
@@ -1031,11 +1128,17 @@ export class GameRoom {
           roomCode: this.roomCode,
           senderId: boundPeerId,
           type: 'token_move',
-          payload: envelope.payload,
+          payload: {
+            ...(envelope.payload as Record<string, unknown>),
+            nextState: this.latestGameState,
+          },
           sentAt: Date.now(),
         },
         server,
       );
+      if (justFinished) {
+        this.broadcastLobby();
+      }
       return;
     }
 
@@ -1052,6 +1155,10 @@ export class GameRoom {
         this.sendError(server, 'invalid_state', 'Game seats cannot be modified mid-match.');
         return;
       }
+      if (isStateRegression(this.latestGameState, envelope.payload)) {
+        this.sendError(server, 'stale_state', 'Ignoring outdated game state update.');
+        return;
+      }
       if (
         !this.isTurnActorAllowed(boundPeerId) &&
         !this.isRecentActionConfirmation(boundPeerId, envelope.payload)
@@ -1061,8 +1168,10 @@ export class GameRoom {
       }
 
       this.latestGameState = envelope.payload;
-      if (envelope.payload.turnPhase === 'finished') {
+      const justFinished = envelope.payload.turnPhase === 'finished';
+      if (justFinished) {
         this.lobby.status = 'finished';
+        this.lobby.rematchReadyIds = [];
         this.lobby.updatedAt = Date.now();
       }
       this.syncGameStateConnections();
@@ -1077,6 +1186,54 @@ export class GameRoom {
         },
         server,
       );
+      if (justFinished) {
+        this.broadcastLobby();
+      }
+      return;
+    }
+
+    if (envelope.type === 'set_ai_takeover') {
+      if (this.lobby.status !== 'playing') {
+        this.sendError(server, 'not_playing', 'AI takeover is only available during an active match.');
+        return;
+      }
+      const p = (envelope.payload ?? {}) as { enabled?: unknown };
+      const enabled = Boolean(p.enabled);
+      const nextSet = new Set(this.lobby.aiTakeoverPeerIds ?? []);
+      if (enabled) {
+        nextSet.add(boundPeerId);
+      } else {
+        nextSet.delete(boundPeerId);
+      }
+      this.lobby.aiTakeoverPeerIds = Array.from(nextSet);
+      this.lobby.updatedAt = Date.now();
+      this.syncGameStateConnections();
+      await this.persistAndScheduleAlarm();
+      this.broadcastLobby();
+      if (this.latestGameState) {
+        this.broadcastGameState();
+      }
+      return;
+    }
+
+    if (envelope.type === 'rematch_vote') {
+      if (this.lobby.status !== 'finished') {
+        this.sendError(server, 'not_finished', 'Rematch voting is only available after a match ends.');
+        return;
+      }
+      const p = (envelope.payload ?? {}) as { ready?: unknown };
+      const ready = p.ready !== false;
+      this.pruneRematchVotes();
+      const readySet = new Set(this.lobby.rematchReadyIds ?? []);
+      if (ready) {
+        readySet.add(boundPeerId);
+      } else {
+        readySet.delete(boundPeerId);
+      }
+      this.lobby.rematchReadyIds = Array.from(readySet);
+      this.lobby.updatedAt = Date.now();
+      await this.persistAndScheduleAlarm();
+      this.broadcastLobby();
       return;
     }
 
@@ -1181,6 +1338,7 @@ export class GameRoom {
     member.connected = false;
     member.disconnectedAt = now;
     this.disconnectDeadlines[peerId] = now + this.getGraceMs();
+    this.pruneRematchVotes();
     this.lobby.updatedAt = now;
     this.syncGameStateConnections();
 
@@ -1215,6 +1373,8 @@ export class GameRoom {
     const nextHostId = stillHasHost ? this.lobby.hostId : this.pickNextHostId(remaining);
     this.lobby.hostId = nextHostId;
     this.lobby.members = remaining.map((m) => ({ ...m, isHost: m.peerId === nextHostId }));
+    this.lobby.rematchReadyIds = (this.lobby.rematchReadyIds ?? []).filter((id) => id !== peerId);
+    this.lobby.aiTakeoverPeerIds = (this.lobby.aiTakeoverPeerIds ?? []).filter((id) => id !== peerId);
     this.lobby.updatedAt = Date.now();
 
     const convertedBots =

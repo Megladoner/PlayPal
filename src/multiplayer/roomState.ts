@@ -303,11 +303,14 @@ export function expireDisconnectedMembers(
     isHost: m.peerId === nextHostId,
   }));
 
+  const expiredSet = new Set(expiredPeerIds);
   return {
     lobby: {
       ...lobby,
       hostId: nextHostId,
       members: normalized,
+      rematchReadyIds: (lobby.rematchReadyIds ?? []).filter((id) => !expiredSet.has(id)),
+      aiTakeoverPeerIds: (lobby.aiTakeoverPeerIds ?? []).filter((id) => !expiredSet.has(id)),
       updatedAt: now,
     },
     expiredPeerIds,
@@ -344,6 +347,8 @@ export function removeMemberFromLobby(
     ...lobby,
     hostId: nextHostId,
     members: normalized,
+    rematchReadyIds: (lobby.rematchReadyIds ?? []).filter((id) => id !== peerId),
+    aiTakeoverPeerIds: (lobby.aiTakeoverPeerIds ?? []).filter((id) => id !== peerId),
     updatedAt: now,
   };
 }
@@ -383,6 +388,7 @@ export function syncPlayerConnectionInState(
   lobby: RoomLobbyState,
 ): LudoGameState {
   const memberById = new Map(lobby.members.map((m) => [m.peerId, m]));
+  const takeoverSet = new Set(lobby.aiTakeoverPeerIds ?? []);
   let changed = false;
   const nextPlayers = state.players.map((player) => {
     if (player.isBot || !player.ownerPeerId) return player;
@@ -390,12 +396,18 @@ export function syncPlayerConnectionInState(
     if (!member) return player;
     const isConnected = member.connected !== false;
     const isHost = member.peerId === lobby.hostId;
-    if (player.connected !== isConnected || player.isHost !== isHost) {
+    const aiTakeover = takeoverSet.has(player.ownerPeerId);
+    if (
+      player.connected !== isConnected ||
+      player.isHost !== isHost ||
+      Boolean(player.aiTakeover) !== aiTakeover
+    ) {
       changed = true;
       return {
         ...player,
         connected: isConnected,
         isHost,
+        aiTakeover,
         regionLabel: isHost ? 'Host' : 'Joined',
       };
     }
@@ -405,6 +417,61 @@ export function syncPlayerConnectionInState(
   return {
     ...state,
     players: nextPlayers,
+  };
+}
+
+export function getStateProgressSeq(state: Pick<LudoGameState, 'stats' | 'turnPhase'> | null | undefined): number {
+  if (!state || typeof state !== 'object') return 0;
+  let total = state.turnPhase === 'finished' ? 1 : 0;
+  const stats = state.stats;
+  if (stats && typeof stats === 'object') {
+    for (const entry of Object.values(stats)) {
+      if (!entry || typeof entry !== 'object') continue;
+      if (typeof entry.totalRolls === 'number' && Number.isFinite(entry.totalRolls)) {
+        total += entry.totalRolls;
+      }
+      if (typeof entry.movesMade === 'number' && Number.isFinite(entry.movesMade)) {
+        total += entry.movesMade;
+      }
+    }
+  }
+  return total;
+}
+
+export function getRematchStatus(lobby: RoomLobbyState | null | undefined): {
+  eligiblePeerIds: string[];
+  readyPeerIds: string[];
+  readyCount: number;
+  totalCount: number;
+  allReady: boolean;
+  needsConsent: boolean;
+} {
+  if (!lobby) {
+    return {
+      eligiblePeerIds: [],
+      readyPeerIds: [],
+      readyCount: 0,
+      totalCount: 0,
+      allReady: false,
+      needsConsent: false,
+    };
+  }
+  const eligiblePeerIds = lobby.members
+    .filter((m) => m.connected !== false)
+    .map((m) => m.peerId);
+  const eligibleSet = new Set(eligiblePeerIds);
+  const readyPeerIds = Array.from(
+    new Set((lobby.rematchReadyIds ?? []).filter((id) => eligibleSet.has(id))),
+  );
+  const totalCount = eligiblePeerIds.length;
+  const readyCount = readyPeerIds.length;
+  return {
+    eligiblePeerIds,
+    readyPeerIds,
+    readyCount,
+    totalCount,
+    allReady: totalCount > 0 && readyCount >= totalCount,
+    needsConsent: totalCount > 1,
   };
 }
 
@@ -544,7 +611,7 @@ export function isPlayersTurnInRoom(
   isRoomHost: boolean,
 ): boolean {
   if (!activePlayer) return false;
-  if (activePlayer.isBot) {
+  if (activePlayer.isBot || activePlayer.aiTakeover) {
     return isRoomHost;
   }
   return activePlayer.ownerPeerId === localPeerId;

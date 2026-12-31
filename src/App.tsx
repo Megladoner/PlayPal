@@ -1,4 +1,5 @@
 import {
+  Bot,
   HelpCircle,
   MessageSquare,
   Pause,
@@ -100,6 +101,8 @@ import {
   convertSeatsToBots,
   createRoomLobby,
   getOrCreatePeerId,
+  getRematchStatus,
+  getStateProgressSeq,
   isPlayersTurnInRoom,
   isSessionFresh,
   loadRoomSession,
@@ -134,6 +137,14 @@ const AUTO_MOVE_DELAY_MS = 280;
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function rememberBoundedId(set: Set<string>, id: string, maxSize = 80): void {
+  set.add(id);
+  if (set.size > maxSize) {
+    const oldest = set.values().next().value;
+    if (oldest !== undefined) set.delete(oldest);
+  }
 }
 
 function normalizeRoute(pathname: string): string {
@@ -392,11 +403,13 @@ export default function App() {
   const moveTimersRef = useRef<number[]>([]);
   const rollTimersRef = useRef<number[]>([]);
   const activeMoveIdRef = useRef<string | null>(null);
-  const lastAnimatedMoveIdRef = useRef<string | null>(null);
+  const activeMoveStartedAtRef = useRef<number>(0);
+  const lastAnimatedMoveIdsRef = useRef<Set<string>>(new Set());
   const pendingStateRef = useRef<LudoGameState | null>(null);
   const activeRollIdRef = useRef<string | null>(null);
   const activeRollStartedAtRef = useRef<number>(0);
-  const lastLandedRollIdRef = useRef<string | null>(null);
+  const lastLandedRollIdsRef = useRef<Set<string>>(new Set());
+  const autoStartedRematchKeyRef = useRef<string | null>(null);
   const remoteHandlersRef = useRef<{
     onDiceRoll: (payload: DiceRollPayload) => void;
     onDiceLand: (payload: DiceLandPayload) => void;
@@ -445,8 +458,10 @@ export default function App() {
     moveTimersRef.current = [];
     rollTimersRef.current = [];
     activeMoveIdRef.current = null;
+    activeMoveStartedAtRef.current = 0;
     pendingStateRef.current = null;
     activeRollIdRef.current = null;
+    activeRollStartedAtRef.current = 0;
   }, []);
 
   const isLudoRoute = route === '/ludo';
@@ -755,13 +770,28 @@ export default function App() {
           const incomingState = envelope.payload as LudoGameState;
           if (!incomingState || !Array.isArray(incomingState.players)) return;
           clearScheduledTimers();
-          lastAnimatedMoveIdRef.current = null;
-          lastLandedRollIdRef.current = null;
+          lastAnimatedMoveIdsRef.current.clear();
+          lastLandedRollIdsRef.current.clear();
+          autoStartedRematchKeyRef.current = null;
           matchIdRef.current = makeId('match');
           recordedMatchIdRef.current = null;
           rolledLocallyRef.current = false;
-          stateRef.current = incomingState;
-          setGameState(incomingState);
+          if (lobbyRef.current) {
+            const resetLobby: RoomLobbyState = {
+              ...lobbyRef.current,
+              status: 'playing',
+              rematchReadyIds: [],
+              aiTakeoverPeerIds: [],
+              updatedAt: Date.now(),
+            };
+            lobbyRef.current = resetLobby;
+            setRoomLobby(resetLobby);
+          }
+          const normalized = lobbyRef.current
+            ? syncPlayerConnectionInState(incomingState, lobbyRef.current)
+            : incomingState;
+          stateRef.current = normalized;
+          setGameState(normalized);
           setLastDiceByColor({ blue: 1, red: 1, green: 1, yellow: 1 });
           setCaptureShake(false);
           setBurstEffect(null);
@@ -810,9 +840,24 @@ export default function App() {
         if (envelope.type === 'game_state') {
           const incomingState = envelope.payload as LudoGameState;
           if (incomingState && Array.isArray(incomingState.players)) {
-            // Never snap or teleport a token mid-hop; defer until active hop animation lands
-            if (activeMoveIdRef.current) {
-              pendingStateRef.current = incomingState;
+            const incomingSeq = getStateProgressSeq(incomingState);
+            const currentSeq = getStateProgressSeq(stateRef.current);
+            const isOlder =
+              incomingSeq < currentSeq ||
+              (incomingSeq === 0 &&
+                currentSeq === 0 &&
+                incomingState.turnNumber < stateRef.current.turnNumber);
+            if (isOlder && incomingState.turnPhase !== 'finished') {
+              return;
+            }
+            // Never snap a token mid-hop OR cancel an active dice spin with a delayed/sync snapshot
+            if (activeMoveIdRef.current || activeRollIdRef.current) {
+              if (
+                !pendingStateRef.current ||
+                incomingSeq >= getStateProgressSeq(pendingStateRef.current)
+              ) {
+                pendingStateRef.current = incomingState;
+              }
               return;
             }
             rolledLocallyRef.current = false;
@@ -822,10 +867,82 @@ export default function App() {
             stateRef.current = withConn;
             setGameState(withConn);
             if (withConn.turnPhase === 'finished') {
+              if (lobbyRef.current && lobbyRef.current.status !== 'finished') {
+                const finishedLobby: RoomLobbyState = {
+                  ...lobbyRef.current,
+                  status: 'finished',
+                  rematchReadyIds: [],
+                  updatedAt: Date.now(),
+                };
+                lobbyRef.current = finishedLobby;
+                setRoomLobby(finishedLobby);
+              }
               setScreen('gameover');
             } else if (screenRef.current === 'room_lobby') {
               setScreen('playing');
             }
+          }
+          return;
+        }
+
+        if (envelope.type === 'set_ai_takeover') {
+          // BroadcastChannel fallback (server handles this authoritatively over WebSocket)
+          const currentLobby = lobbyRef.current;
+          if (
+            currentLobby &&
+            currentLobby.hostId === peerIdRef.current &&
+            currentLobby.status === 'playing'
+          ) {
+            const p = (envelope.payload ?? {}) as { enabled?: unknown };
+            const enabled = Boolean(p.enabled);
+            const nextSet = new Set(currentLobby.aiTakeoverPeerIds ?? []);
+            if (enabled) {
+              nextSet.add(envelope.senderId);
+            } else {
+              nextSet.delete(envelope.senderId);
+            }
+            const nextLobby: RoomLobbyState = {
+              ...currentLobby,
+              aiTakeoverPeerIds: Array.from(nextSet),
+              updatedAt: Date.now(),
+            };
+            lobbyRef.current = nextLobby;
+            setRoomLobby(nextLobby);
+            const synced = syncPlayerConnectionInState(stateRef.current, nextLobby);
+            stateRef.current = synced;
+            setGameState(synced);
+            transport.send('lobby_state', nextLobby);
+            transport.send('game_state', synced);
+          }
+          return;
+        }
+
+        if (envelope.type === 'rematch_vote') {
+          // BroadcastChannel fallback (server handles this authoritatively over WebSocket)
+          const currentLobby = lobbyRef.current;
+          if (currentLobby && currentLobby.hostId === peerIdRef.current) {
+            const p = (envelope.payload ?? {}) as { ready?: unknown };
+            const ready = p.ready !== false;
+            const connectedSet = new Set(
+              currentLobby.members.filter((m) => m.connected !== false).map((m) => m.peerId),
+            );
+            const nextSet = new Set(
+              (currentLobby.rematchReadyIds ?? []).filter((id) => connectedSet.has(id)),
+            );
+            if (ready && connectedSet.has(envelope.senderId)) {
+              nextSet.add(envelope.senderId);
+            } else {
+              nextSet.delete(envelope.senderId);
+            }
+            const nextLobby: RoomLobbyState = {
+              ...currentLobby,
+              status: 'finished',
+              rematchReadyIds: Array.from(nextSet),
+              updatedAt: Date.now(),
+            };
+            lobbyRef.current = nextLobby;
+            setRoomLobby(nextLobby);
+            transport.send('lobby_state', nextLobby);
           }
           return;
         }
@@ -1124,42 +1241,123 @@ export default function App() {
     transportRef.current?.send('lobby_state', next);
   }, []);
 
-  const handleStartRoomMatch = useCallback(() => {
-    const current = lobbyRef.current;
-    if (!current) return;
-    const check = canHostStartLobby(current, peerIdRef.current);
-    if (!check.allowed) return;
+  const handleStartRoomMatch = useCallback(
+    (skipRematchCheck = false) => {
+      const current = lobbyRef.current;
+      if (!current) return;
+      const check = canHostStartLobby(current, peerIdRef.current);
+      if (!check.allowed) return;
+      if (!skipRematchCheck && current.status === 'finished') {
+        const rematch = getRematchStatus(current);
+        if (rematch.needsConsent && !rematch.allReady) return;
+      }
 
-    soundEngine.unlock();
-    soundEngine.playButtonClick();
-    clearScheduledTimers();
+      soundEngine.unlock();
+      soundEngine.playButtonClick();
+      clearScheduledTimers();
 
-    const players = buildPlayersFromLobby(current);
-    const initial = createInitialGameState(players);
-    const startedLobby: RoomLobbyState = {
-      ...current,
-      status: 'playing',
+      const players = buildPlayersFromLobby(current);
+      const initial = createInitialGameState(players);
+      const startedLobby: RoomLobbyState = {
+        ...current,
+        status: 'playing',
+        rematchReadyIds: [],
+        aiTakeoverPeerIds: [],
+        updatedAt: Date.now(),
+      };
+      lobbyRef.current = startedLobby;
+      setRoomLobby(startedLobby);
+
+      matchIdRef.current = makeId('match');
+      recordedMatchIdRef.current = null;
+      autoStartedRematchKeyRef.current = null;
+      rolledLocallyRef.current = false;
+      lastAnimatedMoveIdsRef.current.clear();
+      lastLandedRollIdsRef.current.clear();
+      stateRef.current = initial;
+      setGameState(initial);
+      setLastDiceByColor({ blue: 1, red: 1, green: 1, yellow: 1 });
+      setCaptureShake(false);
+      setBurstEffect(null);
+      setHoppingTokenId(null);
+      setScreen('playing');
+
+      transportRef.current?.send('lobby_state', startedLobby);
+      transportRef.current?.send('start_game', initial);
+    },
+    [clearScheduledTimers],
+  );
+
+  const handleToggleAiTakeover = useCallback(() => {
+    if (mode !== 'room') return;
+    const currentLobby = lobbyRef.current;
+    if (!currentLobby || currentLobby.status !== 'playing') return;
+    const myPeerId = peerIdRef.current;
+    const nextSet = new Set(currentLobby.aiTakeoverPeerIds ?? []);
+    const nextEnabled = !nextSet.has(myPeerId);
+    if (nextEnabled) {
+      nextSet.add(myPeerId);
+    } else {
+      nextSet.delete(myPeerId);
+    }
+    const nextLobby: RoomLobbyState = {
+      ...currentLobby,
+      aiTakeoverPeerIds: Array.from(nextSet),
       updatedAt: Date.now(),
     };
-    lobbyRef.current = startedLobby;
-    setRoomLobby(startedLobby);
+    lobbyRef.current = nextLobby;
+    setRoomLobby(nextLobby);
+    const synced = syncPlayerConnectionInState(stateRef.current, nextLobby);
+    stateRef.current = synced;
+    setGameState(synced);
+    soundEngine.playButtonClick();
 
-    matchIdRef.current = makeId('match');
-    recordedMatchIdRef.current = null;
-    rolledLocallyRef.current = false;
-    lastAnimatedMoveIdRef.current = null;
-    lastLandedRollIdRef.current = null;
-    stateRef.current = initial;
-    setGameState(initial);
-    setLastDiceByColor({ blue: 1, red: 1, green: 1, yellow: 1 });
-    setCaptureShake(false);
-    setBurstEffect(null);
-    setHoppingTokenId(null);
-    setScreen('playing');
+    if (transportRef.current) {
+      transportRef.current.send('set_ai_takeover', { enabled: nextEnabled });
+      if (transportMode === 'broadcast' && nextLobby.hostId === myPeerId) {
+        transportRef.current.send('lobby_state', nextLobby);
+        transportRef.current.send('game_state', synced);
+      }
+    }
+  }, [mode, transportMode]);
 
-    transportRef.current?.send('lobby_state', startedLobby);
-    transportRef.current?.send('start_game', initial);
-  }, [clearScheduledTimers]);
+  const handleVoteRematch = useCallback(
+    (ready: boolean) => {
+      const currentLobby = lobbyRef.current;
+      if (!currentLobby) return;
+      const status = getRematchStatus(currentLobby);
+      if (ready && !status.needsConsent && currentLobby.hostId === peerIdRef.current) {
+        handleStartRoomMatch(true);
+        return;
+      }
+      soundEngine.playButtonClick();
+      const connectedSet = new Set(status.eligiblePeerIds);
+      const nextSet = new Set(
+        (currentLobby.rematchReadyIds ?? []).filter((id) => connectedSet.has(id)),
+      );
+      if (ready) {
+        nextSet.add(peerIdRef.current);
+      } else {
+        nextSet.delete(peerIdRef.current);
+      }
+      const nextLobby: RoomLobbyState = {
+        ...currentLobby,
+        status: 'finished',
+        rematchReadyIds: Array.from(nextSet),
+        updatedAt: Date.now(),
+      };
+      lobbyRef.current = nextLobby;
+      setRoomLobby(nextLobby);
+
+      if (transportRef.current) {
+        transportRef.current.send('rematch_vote', { ready });
+        if (transportMode === 'broadcast' && nextLobby.hostId === peerIdRef.current) {
+          transportRef.current.send('lobby_state', nextLobby);
+        }
+      }
+    },
+    [handleStartRoomMatch, transportMode],
+  );
 
   const handleOpenLocalSetup = useCallback(() => {
     soundEngine.unlock();
@@ -1205,8 +1403,8 @@ export default function App() {
       matchIdRef.current = makeId('match');
       recordedMatchIdRef.current = null;
       rolledLocallyRef.current = false;
-      lastAnimatedMoveIdRef.current = null;
-      lastLandedRollIdRef.current = null;
+      lastAnimatedMoveIdsRef.current.clear();
+      lastLandedRollIdsRef.current.clear();
       stateRef.current = initial;
       setGameState(initial);
       setMessages([]);
@@ -1222,6 +1420,21 @@ export default function App() {
   );
 
   const isRoomHost = Boolean(roomLobby && roomLobby.hostId === peerIdRef.current);
+
+  // Auto-start rematch once every connected human player in the room has accepted
+  useEffect(() => {
+    if (mode !== 'room' || screen !== 'gameover' || !isRoomHost || !roomLobby) return;
+    if (roomLobby.status !== 'finished') return;
+    const status = getRematchStatus(roomLobby);
+    if (!status.needsConsent || !status.allReady) {
+      autoStartedRematchKeyRef.current = null;
+      return;
+    }
+    const startKey = `${roomLobby.roomCode}:${matchIdRef.current}`;
+    if (autoStartedRematchKeyRef.current === startKey) return;
+    autoStartedRematchKeyRef.current = startKey;
+    handleStartRoomMatch(true);
+  }, [handleStartRoomMatch, isRoomHost, mode, roomLobby, screen]);
 
   const settleMoveEffects = useCallback(
     (payload: TokenMovePayload) => {
@@ -1262,7 +1475,7 @@ export default function App() {
    */
   const playMoveAnimation = useCallback(
     (payload: TokenMovePayload, broadcastFinalState: boolean) => {
-      if (lastAnimatedMoveIdRef.current === payload.moveId) return;
+      if (lastAnimatedMoveIdsRef.current.has(payload.moveId)) return;
 
       // Flush any previous in-flight move cleanly so no token ever freezes mid-air
       if (activeMoveIdRef.current && pendingStateRef.current) {
@@ -1270,13 +1483,22 @@ export default function App() {
         const prevFinal = pendingStateRef.current;
         pendingStateRef.current = null;
         activeMoveIdRef.current = null;
+        activeMoveStartedAtRef.current = 0;
         setHoppingTokenId(null);
         stateRef.current = prevFinal;
         setGameState(prevFinal);
       }
 
-      lastAnimatedMoveIdRef.current = payload.moveId;
+      // If a roll animation was still lingering, clear it cleanly so hop takes over
+      if (activeRollIdRef.current) {
+        clearRollTimers();
+        activeRollIdRef.current = null;
+        activeRollStartedAtRef.current = 0;
+      }
+
+      rememberBoundedId(lastAnimatedMoveIdsRef.current, payload.moveId);
       activeMoveIdRef.current = payload.moveId;
+      activeMoveStartedAtRef.current = Date.now();
       pendingStateRef.current = payload.nextState;
 
       // Synchronously enter moving phase and clear bounce hints so board stays crisp
@@ -1289,7 +1511,7 @@ export default function App() {
       stateRef.current = movingState;
       setGameState(movingState);
 
-      const steps = payload.pathSteps;
+      const steps = Array.isArray(payload.pathSteps) ? payload.pathSteps : [];
       steps.forEach((stepProgress, idx) => {
         const hopTimer = scheduleTimeout(() => {
           soundEngine.playTokenHop(idx);
@@ -1309,40 +1531,62 @@ export default function App() {
       const settleTimer = scheduleTimeout(() => {
         moveTimersRef.current = [];
         activeMoveIdRef.current = null;
+        activeMoveStartedAtRef.current = 0;
         setHoppingTokenId(null);
         settleMoveEffects(payload);
 
-        const finalState = pendingStateRef.current ?? payload.nextState;
+        const candidatePending = pendingStateRef.current;
         pendingStateRef.current = null;
+        const baseFinal =
+          candidatePending &&
+          getStateProgressSeq(candidatePending) >= getStateProgressSeq(payload.nextState)
+            ? candidatePending
+            : payload.nextState;
+        const finalState = lobbyRef.current
+          ? syncPlayerConnectionInState(baseFinal, lobbyRef.current)
+          : baseFinal;
         if (!broadcastFinalState) {
           rolledLocallyRef.current = false;
         }
         stateRef.current = finalState;
         setGameState(finalState);
 
-        if (broadcastFinalState) {
-          broadcastStateIfRoom(finalState);
-        }
+        // NOTE: Do NOT re-broadcast `game_state` after animation in room mode —
+        // `token_move` already sent the authoritative `nextState` immediately.
+        // Re-sending it late can clobber the next player's roll spin!
 
         if (payload.gameEnded || finalState.turnPhase === 'finished') {
+          if (lobbyRef.current && lobbyRef.current.status !== 'finished') {
+            const finishedLobby: RoomLobbyState = {
+              ...lobbyRef.current,
+              status: 'finished',
+              rematchReadyIds: [],
+              updatedAt: Date.now(),
+            };
+            lobbyRef.current = finishedLobby;
+            setRoomLobby(finishedLobby);
+          }
           scheduleTimeout(() => setScreen('gameover'), 480);
         }
       }, settleDelay);
       moveTimersRef.current.push(settleTimer);
     },
-    [broadcastStateIfRoom, clearMoveTimers, scheduleTimeout, settleMoveEffects],
+    [clearMoveTimers, clearRollTimers, scheduleTimeout, settleMoveEffects],
   );
 
   // Keep remote WebSocket/BroadcastChannel handlers pointed at fresh callbacks
   remoteHandlersRef.current = {
     onDiceRoll: (payload: DiceRollPayload) => {
+      if (stateRef.current.turnPhase === 'finished') return;
       if (activeRollIdRef.current === payload.rollId) return;
+      if (lastLandedRollIdsRef.current.has(payload.rollId)) return;
       // Flush any finished hop immediately so the new roll animates on the right die
       if (activeMoveIdRef.current && pendingStateRef.current) {
         clearMoveTimers();
         const prevFinal = pendingStateRef.current;
         pendingStateRef.current = null;
         activeMoveIdRef.current = null;
+        activeMoveStartedAtRef.current = 0;
         setHoppingTokenId(null);
         stateRef.current = prevFinal;
       }
@@ -1362,22 +1606,40 @@ export default function App() {
       setGameState(rollingState);
     },
     onDiceLand: (payload: DiceLandPayload) => {
-      if (lastLandedRollIdRef.current === payload.rollId) return;
-      lastLandedRollIdRef.current = payload.rollId;
+      if (lastLandedRollIdsRef.current.has(payload.rollId)) return;
+      const incomingSeq = getStateProgressSeq(payload.nextState);
+      const currentSeq = getStateProgressSeq(stateRef.current);
+      if (incomingSeq > 0 && currentSeq > 0 && incomingSeq < currentSeq) {
+        rememberBoundedId(lastLandedRollIdsRef.current, payload.rollId);
+        return;
+      }
+      rememberBoundedId(lastLandedRollIdsRef.current, payload.rollId);
 
       const finishLand = () => {
         clearRollTimers();
         if (activeRollIdRef.current === payload.rollId) {
           activeRollIdRef.current = null;
+          activeRollStartedAtRef.current = 0;
         }
+        // If a hop was still open when dice_land finalized, close it cleanly first
+        if (activeMoveIdRef.current) {
+          clearMoveTimers();
+          activeMoveIdRef.current = null;
+          activeMoveStartedAtRef.current = 0;
+          setHoppingTokenId(null);
+        }
+        pendingStateRef.current = null;
         setLastDiceByColor((prev) => ({ ...prev, [payload.color]: payload.value }));
         soundEngine.playDiceLand(payload.value);
         if (payload.forfeited) {
           soundEngine.playForfeit();
         }
         rolledLocallyRef.current = false;
-        stateRef.current = payload.nextState;
-        setGameState(payload.nextState);
+        const synced = lobbyRef.current
+          ? syncPlayerConnectionInState(payload.nextState, lobbyRef.current)
+          : payload.nextState;
+        stateRef.current = synced;
+        setGameState(synced);
       };
 
       // If `dice_land` arrived slightly early, let the 3D cube finish its tumble cleanly
@@ -1406,7 +1668,9 @@ export default function App() {
   const triggerRoll = useCallback(
     (allowAwayOverride = false) => {
       const current = stateRef.current;
-      if (screen !== 'playing' || current.turnPhase !== 'await_roll') return;
+      const activeScreenAllowed =
+        screen === 'playing' || (mode === 'room' && screen === 'paused');
+      if (!activeScreenAllowed || current.turnPhase !== 'await_roll') return;
       const roller = getActivePlayer(current);
       if (
         mode === 'room' &&
@@ -1443,17 +1707,25 @@ export default function App() {
       setGameState(rollingState);
 
       const landTimer = scheduleTimeout(() => {
+        if (activeRollIdRef.current !== rollId) return;
         rollTimersRef.current = [];
         activeRollIdRef.current = null;
-        lastLandedRollIdRef.current = rollId;
+        activeRollStartedAtRef.current = 0;
+        rememberBoundedId(lastLandedRollIdsRef.current, rollId);
         soundEngine.playDiceLand(rolledValue);
         const latest = stateRef.current;
-        if (latest.turnPhase !== 'rolling') return;
+        if (latest.turnPhase === 'finished') return;
 
-        const resolved = applyDiceRoll(latest, rolledValue);
+        const baseForLand =
+          latest.turnPhase === 'rolling' ? latest : rollingState;
+        const resolvedRaw = applyDiceRoll(baseForLand, rolledValue);
+        const resolved = lobbyRef.current
+          ? syncPlayerConnectionInState(resolvedRaw, lobbyRef.current)
+          : resolvedRaw;
         if (resolved.lastRollWasForfeited) {
           soundEngine.playForfeit();
         }
+        pendingStateRef.current = null;
         stateRef.current = resolved;
         setGameState(resolved);
 
@@ -1479,7 +1751,9 @@ export default function App() {
   const executeMove = useCallback(
     (tokenId: string, allowAwayOverride = false) => {
       const current = stateRef.current;
-      if (screen !== 'playing' || current.turnPhase !== 'await_move') return;
+      const activeScreenAllowed =
+        screen === 'playing' || (mode === 'room' && screen === 'paused');
+      if (!activeScreenAllowed || current.turnPhase !== 'await_move') return;
       if (!current.movableTokenIds.includes(tokenId)) return;
       const mover = getActivePlayer(current);
       if (
@@ -1518,11 +1792,75 @@ export default function App() {
     [isRoomHost, mode, playMoveAnimation, screen],
   );
 
-  // Automatic AI Bot turn handling (only host runs bots in Room mode!)
+  // Safety watchdog in Room mode: recover automatically if a roll or hop ever stalls
+  // due to dropped packets or mobile background tab throttling.
   useEffect(() => {
-    if (screen !== 'playing' || rulesOpen) return;
-    const active = getActivePlayer(gameState);
-    if (!active || !active.isBot) return;
+    if (mode !== 'room' || (screen !== 'playing' && screen !== 'paused')) return;
+    const interval = window.setInterval(() => {
+      const current = stateRef.current;
+      const now = Date.now();
+      if (current.turnPhase === 'rolling' && now - activeRollStartedAtRef.current > 3500) {
+        clearRollTimers();
+        activeRollIdRef.current = null;
+        activeRollStartedAtRef.current = 0;
+        const pending = pendingStateRef.current;
+        pendingStateRef.current = null;
+        if (pending && getStateProgressSeq(pending) >= getStateProgressSeq(current)) {
+          const synced = lobbyRef.current
+            ? syncPlayerConnectionInState(pending, lobbyRef.current)
+            : pending;
+          stateRef.current = synced;
+          setGameState(synced);
+        } else {
+          const recovered: LudoGameState = {
+            ...current,
+            turnPhase: 'await_roll',
+          };
+          stateRef.current = recovered;
+          setGameState(recovered);
+        }
+        transportRef.current?.send('request_sync', null);
+        return;
+      }
+
+      if (current.turnPhase === 'moving') {
+        const stalledNoTimer = !activeMoveIdRef.current;
+        const stalledTooLong =
+          Boolean(activeMoveIdRef.current) && now - activeMoveStartedAtRef.current > 5500;
+        if (stalledNoTimer || stalledTooLong) {
+          clearMoveTimers();
+          activeMoveIdRef.current = null;
+          activeMoveStartedAtRef.current = 0;
+          setHoppingTokenId(null);
+          const pending = pendingStateRef.current;
+          pendingStateRef.current = null;
+          if (pending) {
+            const synced = lobbyRef.current
+              ? syncPlayerConnectionInState(pending, lobbyRef.current)
+              : pending;
+            stateRef.current = synced;
+            setGameState(synced);
+          } else {
+            transportRef.current?.send('request_sync', null);
+          }
+        }
+      }
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [clearMoveTimers, clearRollTimers, mode, screen]);
+
+  const activePlayer = getActivePlayer(gameState);
+  const activeTurnKey = `${gameState.turnNumber}:${gameState.activePlayerIndex}:${gameState.turnPhase}:${gameState.diceValue}:${gameState.movableTokenIds.join(',')}`;
+  const activeIsAiControlled = Boolean(activePlayer?.isBot || activePlayer?.aiTakeover);
+  const activeConnected = activePlayer?.connected !== false;
+  const activeOwnerPeerId = activePlayer?.ownerPeerId ?? '';
+
+  // Automatic AI Bot & AI Takeover turn handling (only host runs them in Room mode!)
+  // Uses primitive deps so unrelated lobby/connection updates never cancel or restart active timers.
+  useEffect(() => {
+    const canRun = screen === 'playing' || (mode === 'room' && screen === 'paused');
+    if (!canRun || (mode !== 'room' && rulesOpen)) return;
+    if (!activeIsAiControlled) return;
     if (mode === 'room' && !isRoomHost) return;
 
     if (gameState.turnPhase === 'await_roll') {
@@ -1531,42 +1869,71 @@ export default function App() {
     }
 
     if (gameState.turnPhase === 'await_move') {
-      const choice = chooseAiMove(gameState, difficulty);
+      const choice = chooseAiMove(stateRef.current, difficulty);
       if (choice) {
         const id = scheduleTimeout(() => executeMove(choice), 540);
         return () => cancelTimeout(id);
       }
     }
-  }, [cancelTimeout, difficulty, executeMove, gameState, isRoomHost, mode, rulesOpen, scheduleTimeout, screen, triggerRoll]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    activeIsAiControlled,
+    activeTurnKey,
+    cancelTimeout,
+    difficulty,
+    executeMove,
+    isRoomHost,
+    mode,
+    rulesOpen,
+    scheduleTimeout,
+    screen,
+    triggerRoll,
+  ]);
 
   // Away-player turn safeguard: if a human opponent is temporarily disconnected in Room mode,
   // host auto-plays their turn after 15s so the match never stalls while waiting for them.
   useEffect(() => {
-    if (mode !== 'room' || !isRoomHost || screen !== 'playing' || rulesOpen) return;
-    const active = getActivePlayer(gameState);
-    if (!active || active.isBot || active.connected !== false) return;
-    if (active.ownerPeerId === peerIdRef.current) return;
+    const canRun = screen === 'playing' || screen === 'paused';
+    if (mode !== 'room' || !isRoomHost || !canRun) return;
+    if (activeIsAiControlled || activeConnected) return;
+    if (activeOwnerPeerId === peerIdRef.current) return;
 
     if (gameState.turnPhase === 'await_roll') {
       const id = scheduleTimeout(() => triggerRoll(true), 15_000);
       return () => cancelTimeout(id);
     }
     if (gameState.turnPhase === 'await_move') {
-      const choice = chooseAiMove(gameState, 'medium') ?? gameState.movableTokenIds[0];
+      const choice =
+        chooseAiMove(stateRef.current, 'medium') ?? stateRef.current.movableTokenIds[0];
       if (choice) {
         const id = scheduleTimeout(() => executeMove(choice, true), 4_000);
         return () => cancelTimeout(id);
       }
     }
-  }, [cancelTimeout, executeMove, gameState, isRoomHost, mode, rulesOpen, scheduleTimeout, screen, triggerRoll]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    activeConnected,
+    activeIsAiControlled,
+    activeOwnerPeerId,
+    activeTurnKey,
+    cancelTimeout,
+    executeMove,
+    isRoomHost,
+    mode,
+    scheduleTimeout,
+    screen,
+    triggerRoll,
+  ]);
 
   // Smart automatic move execution when a player has exactly one eligible playable token
-  const activePlayer = getActivePlayer(gameState);
   const isMyHumanTurn =
-    mode !== 'room' || (!activePlayer.isBot && activePlayer.ownerPeerId === peerIdRef.current);
+    mode !== 'room' ||
+    (!activePlayer.isBot &&
+      !activePlayer.aiTakeover &&
+      activePlayer.ownerPeerId === peerIdRef.current);
   const autoMoveTokenId = useMemo(
-    () => (activePlayer.isBot || !isMyHumanTurn ? null : getAutoMoveTokenId(gameState)),
-    [activePlayer.isBot, gameState, isMyHumanTurn],
+    () => (activeIsAiControlled || !isMyHumanTurn ? null : getAutoMoveTokenId(gameState)),
+    [activeIsAiControlled, gameState, isMyHumanTurn],
   );
 
   useEffect(() => {
@@ -1917,6 +2284,7 @@ export default function App() {
         const allowed =
           active &&
           !active.isBot &&
+          !active.aiTakeover &&
           stateRef.current.turnPhase === 'await_roll' &&
           (mode !== 'room' || active.ownerPeerId === peerIdRef.current);
         if (allowed) {
@@ -1976,8 +2344,10 @@ export default function App() {
     const isActive = activePlayer.color === color && gameState.turnPhase !== 'finished';
     const isRolling = isActive && gameState.turnPhase === 'rolling';
     const isLocalOwner =
-      mode !== 'room' || (!player.isBot && player.ownerPeerId === peerIdRef.current);
-    const canRoll = isActive && !player.isBot && isLocalOwner && gameState.turnPhase === 'await_roll';
+      mode !== 'room' ||
+      (!player.isBot && !player.aiTakeover && player.ownerPeerId === peerIdRef.current);
+    const canRoll =
+      isActive && !player.isBot && !player.aiTakeover && isLocalOwner && gameState.turnPhase === 'await_roll';
     const finishedCount = getFinishedCount(gameState, color);
     const rankIdx = gameState.rankings.indexOf(color);
     const rank = rankIdx >= 0 ? rankIdx + 1 : undefined;
@@ -2279,6 +2649,22 @@ export default function App() {
 
   const isRoomMode = mode === 'room';
   const isChatOpen = isRoomMode && chatOpen;
+  const myAiTakeoverEnabled = Boolean(
+    isRoomMode && roomLobby?.aiTakeoverPeerIds?.includes(peerIdRef.current),
+  );
+  const rematchStatus = getRematchStatus(isRoomMode ? roomLobby : null);
+  const iVotedRematch = rematchStatus.readyPeerIds.includes(peerIdRef.current);
+  const readySet = new Set(rematchStatus.readyPeerIds);
+  const otherRematchVoters = isRoomMode && roomLobby
+    ? roomLobby.members
+        .filter((m) => m.connected !== false && m.peerId !== peerIdRef.current && readySet.has(m.peerId))
+        .map((m) => m.name)
+    : [];
+  const waitingForRematchNames = isRoomMode && roomLobby
+    ? roomLobby.members
+        .filter((m) => m.connected !== false && !readySet.has(m.peerId))
+        .map((m) => m.name)
+    : [];
 
   return (
     <div
@@ -2326,6 +2712,29 @@ export default function App() {
           >
             <HelpCircle className="w-4 h-4" />
           </button>
+          {isRoomMode && gameState.turnPhase !== 'finished' && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                handleToggleAiTakeover();
+              }}
+              aria-pressed={myAiTakeoverEnabled}
+              aria-label={myAiTakeoverEnabled ? 'Disable AI takeover and take back control' : 'Enable AI takeover'}
+              data-testid="ai-takeover-toggle"
+              className={`h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl border flex items-center gap-1.5 text-xs font-semibold shadow-md transition-colors cursor-pointer whitespace-nowrap ${
+                myAiTakeoverEnabled
+                  ? 'bg-emerald-400 hover:bg-emerald-300 border-emerald-200 text-slate-950'
+                  : 'bg-[#083875]/90 hover:bg-[#0b4ca0] border-white/25 text-white'
+              }`}
+            >
+              <Bot className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">
+                {myAiTakeoverEnabled ? 'AI On' : 'AI Takeover'}
+              </span>
+              <span className="sm:hidden">{myAiTakeoverEnabled ? 'AI On' : 'AI'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={(e) => {
@@ -2394,7 +2803,11 @@ export default function App() {
           <div className="ludo-board-col-landscape flex-1 min-w-0 max-w-[min(92vw,74vh,640px)] flex items-center justify-center">
             <LudoBoard
               tokens={gameState.tokens}
-              movableTokenIds={activePlayer.isBot || !isMyHumanTurn ? [] : gameState.movableTokenIds}
+              movableTokenIds={
+                activePlayer.isBot || activePlayer.aiTakeover || !isMyHumanTurn
+                  ? []
+                  : gameState.movableTokenIds
+              }
               activeColor={activePlayer.color}
               onTokenClick={(tokenId) => executeMove(tokenId, false)}
               captureShake={captureShake}
@@ -2433,7 +2846,11 @@ export default function App() {
         </span>
         <span aria-hidden="true">·</span>
         <span className="whitespace-nowrap tabular-nums">Turn {gameState.turnNumber}</span>
-        {activePlayer.isBot ? (
+        {activePlayer.aiTakeover ? (
+          <span className="whitespace-nowrap text-emerald-200 font-semibold">
+            · AI is playing for {activePlayer.ownerPeerId === peerIdRef.current ? 'you' : activePlayer.name}
+          </span>
+        ) : activePlayer.isBot ? (
           <span className="whitespace-nowrap text-blue-100/90">
             · {activePlayer.name} is thinking…
           </span>
@@ -2469,6 +2886,8 @@ export default function App() {
       {screen === 'paused' && (
         <PauseModal
           confirmExitOnLeave={isLudoMatchActive}
+          hideRestart={isRoomMode}
+          leaveLabel={isRoomMode ? 'Leave Room' : 'Back to Lobby'}
           onResume={() => setScreen('playing')}
           onRestart={() => startNewMatch()}
           onExitToTitle={() => {
@@ -2486,7 +2905,20 @@ export default function App() {
       {screen === 'gameover' && (
         <VictoryModal
           state={gameState}
-          onPlayAgain={() => startNewMatch()}
+          isRoomMode={isRoomMode}
+          rematchReadyCount={rematchStatus.readyCount}
+          rematchTotalCount={rematchStatus.totalCount}
+          iVotedRematch={iVotedRematch}
+          otherRematchVoters={otherRematchVoters}
+          waitingForNames={waitingForRematchNames}
+          onPlayAgain={() => {
+            if (isRoomMode) {
+              handleVoteRematch(true);
+            } else {
+              startNewMatch();
+            }
+          }}
+          onCancelRematch={() => handleVoteRematch(false)}
           onExitToTitle={() => {
             if (mode === 'room') {
               handleLeaveRoom();

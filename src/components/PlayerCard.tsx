@@ -139,7 +139,15 @@ export function PlayerCard({
             </span>
           </div>
           <span className="flex items-center gap-1 text-[10px] font-medium text-blue-100/90 shrink-0">
-            {!player.isBot && player.connected === false ? (
+            {!player.isBot && player.aiTakeover ? (
+              <span
+                data-testid={`player-ai-takeover-${player.color}`}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/25 border border-emerald-300/60 text-[10px] font-bold text-emerald-100"
+              >
+                <Bot className="w-3 h-3 text-emerald-300" />
+                AI
+              </span>
+            ) : !player.isBot && player.connected === false ? (
               <span
                 data-testid={`player-away-${player.color}`}
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/25 border border-amber-300/55 text-[10px] font-bold text-amber-200"
@@ -189,9 +197,11 @@ export function PlayerCard({
             {canRoll
               ? 'Roll!'
               : isActive
-                ? player.isBot || !isLocalOwner
-                  ? 'Playing…'
-                  : 'Your move'
+                ? player.aiTakeover
+                  ? 'AI Playing…'
+                  : player.isBot || !isLocalOwner
+                    ? 'Playing…'
+                    : 'Your move'
                 : `Lvl ${player.level}`}
           </span>
         </div>
